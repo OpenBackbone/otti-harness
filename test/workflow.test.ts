@@ -80,10 +80,15 @@ function createReview(overrides: Partial<ReviewState> = {}): ReviewState {
   }
 }
 
+function createReviewingState(): TaskState {
+  return applyOpenedPullRequest(
+    applyPlan(createState(), "Plan", TEST_NOW),
+    pullRequest,
+    TEST_NOW,
+  )
+}
 function createReviewedState(): TaskState {
-  const planned = applyPlan(createState(), "Plan", TEST_NOW)
-  const reviewing = applyOpenedPullRequest(planned, pullRequest, TEST_LATER)
-  return applyReview(reviewing, createReview(), TEST_LATER)
+  return applyReview(createReviewingState(), createReview(), TEST_LATER)
 }
 
 describe("task lifecycle transitions", () => {
@@ -132,11 +137,7 @@ describe("task lifecycle transitions", () => {
   })
 
   test("records reviewer verdicts bound to the current head", () => {
-    const reviewing = applyOpenedPullRequest(
-      applyPlan(createState(), "Plan", TEST_NOW),
-      pullRequest,
-      TEST_NOW,
-    )
+    const reviewing = createReviewingState()
     const approved = applyReview(reviewing, createReview(), TEST_LATER)
     expect(approved.stage).toBe(STAGE_APPROVED)
     expect(getActivePullRequest(approved)?.review?.verdict).toBe(VERDICT_APPROVE)
@@ -199,11 +200,7 @@ describe("merge approval preflight", () => {
   })
 
   test("requires an approval when review is required", () => {
-    const reviewing = applyOpenedPullRequest(
-      applyPlan(createState(), "Plan", TEST_NOW),
-      pullRequest,
-      TEST_NOW,
-    )
+    const reviewing = createReviewingState()
     expect(getApprovalBlocker(reviewing, TEST_SHA_A)).toContain("approved review is required")
     const approved = createReviewedState()
     expect(getApprovalBlocker(approved, TEST_SHA_A)).toBeUndefined()
@@ -242,11 +239,7 @@ describe("merge approval preflight", () => {
   })
 
   test("skips approval when review is disabled but still requires matching heads", () => {
-    const reviewing = applyOpenedPullRequest(
-      applyPlan(createState(), "Plan", TEST_NOW),
-      pullRequest,
-      TEST_NOW,
-    )
+    const reviewing = createReviewingState()
     expect(getApprovalBlocker(reviewing, TEST_SHA_A, false)).toBeUndefined()
     expect(getApprovalBlocker(reviewing, TEST_SHA_B, false)).toContain("no longer matches")
   })
