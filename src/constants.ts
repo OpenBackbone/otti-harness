@@ -97,7 +97,12 @@ export const GIT_WORKTREE = "worktree"
 export const GIT_ADD = "add"
 export const GIT_REMOVE = "remove"
 export const GIT_BRANCH = "branch"
+export const GIT_SHOW_CURRENT = "--show-current"
 export const GIT_FORCE_DELETE = "-D"
+export const GIT_MERGE = "merge"
+export const GIT_FF_ONLY = "--ff-only"
+export const GIT_MERGE_BASE = "merge-base"
+export const GIT_IS_ANCESTOR = "--is-ancestor"
 export const GIT_PUSH = "push"
 export const GIT_SET_UPSTREAM = "-u"
 export const GIT_STATUS = "status"
@@ -128,8 +133,8 @@ export const FLAG_YES = "--yes"
 
 /** JSON fields requested from forge CLIs. */
 export const ISSUE_JSON_FIELDS = "state,title,labels"
-export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body"
-export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body"
+export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body,baseRefName"
+export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body,base"
 export const CHECKS_JSON_FIELDS = "name,state"
 
 /** Check states that count as passing. */
@@ -465,4 +470,3 @@ export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 export const DIRECT_FORGE_MERGE_PATTERN = /(?:^|[\s;&|(/])(?:gh|gt)\s+pr\s+merge(?:\s|$)/
 export const DIRECT_FORGE_MERGE_DENIAL =
   "direct `gh pr merge` / `gt pr merge` is disabled by otti-harness: use the otti_task_merge tool, which runs the merge preflight"
-

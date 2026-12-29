@@ -182,12 +182,22 @@ function nonEmptyLines(output: string): string[] {
     .filter((line) => line.length > 0)
 }
 
+/** Decodes Git's C-style quoted path when a path field was printed quoted. */
+function decodeGitPath(path: string): string {
+  return path.startsWith(QUOTED_PATH_PREFIX) ? decodeQuotedPath(path) : path
+}
+
+/** Parses a numstat path field that may hold a quoted rename target. */
+function parseNumstatPath(rawPath: string): string {
+  return decodeGitPath(getNumstatTargetPath(rawPath))
+}
+
 /** Parses `git diff --numstat` output; binary rows with `-` counts add zero lines. */
 export function parseNumstat(output: string): NumstatEntry[] {
   return nonEmptyLines(output)
     .map((line) => {
       const [added, deleted, ...pathParts] = line.split("\t")
-      const path = getNumstatTargetPath(pathParts.join("\t"))
+      const path = parseNumstatPath(pathParts.join("\t"))
       const additions = added === "-" ? 0 : Number.parseInt(added, 10)
       const deletions = deleted === "-" ? 0 : Number.parseInt(deleted, 10)
       if (!path || Number.isNaN(additions) || Number.isNaN(deletions)) {
@@ -214,12 +224,12 @@ export function parseNameStatus(output: string): ChangeFile[] {
       const code = parts[0]?.[0] ?? ""
       const status = NAME_STATUS_CODES[code] ?? "other"
       if (status === "renamed" || status === "copied") {
-        const previousPath = parts[1] ?? ""
-        const path = parts[2] ?? ""
+        const previousPath = decodeGitPath(parts[1] ?? "")
+        const path = decodeGitPath(parts[2] ?? "")
         if (!previousPath || !path) throw new HarnessError(`unexpected name-status row: ${line}`)
         return { status, path, previousPath }
       }
-      const path = parts[1] ?? ""
+      const path = decodeGitPath(parts[1] ?? "")
       if (!path) throw new HarnessError(`unexpected name-status row: ${line}`)
       return { status, path }
     })
@@ -323,7 +333,7 @@ function parseDiffTargetPath(line: string): string | undefined {
   let target = line.slice(TARGET_FILE_PREFIX.length)
   if (target === TARGET_NULL_PATH) return undefined
   if (target.endsWith(TAB_SEPARATOR)) target = target.slice(0, -1)
-  if (target.startsWith(QUOTED_PATH_PREFIX)) target = decodeQuotedPath(target)
+  target = decodeGitPath(target)
   if (target.startsWith(TARGET_REPOSITORY_PREFIX)) return target.slice(TARGET_REPOSITORY_PREFIX.length)
   return target
 }

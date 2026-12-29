@@ -18,18 +18,28 @@ import {
 } from "../constants"
 import { HarnessError } from "../errors"
 import type { HarnessOptions } from "../options"
-import { createForge, parseTaskRef, type ForgeCallOptions } from "./forge"
+import {
+  createForge,
+  parseTaskRef,
+  type Forge,
+  type ForgeCallOptions,
+  type ForgePullRequest,
+} from "./forge"
 import {
   createWorktree,
   deleteLocalBranch,
   doesLocalBranchExist,
   fetchOrigin,
   getBaseRef,
+  getCurrentBranch,
   getDiffOutput,
   getHeadSha,
+  getLocalBranchSha,
   getRemoteUrl,
   getRepositoryRoot,
+  isAncestor,
   isWorktreeClean,
+  mergeFastForward,
   pushBranch,
   removeWorktree,
 } from "./git"
@@ -453,22 +463,7 @@ export class TaskService {
     const worktree = requireWorktreeForPullRequest(state, pr)
     const binaries = this.options.binaries
     const forge = createForge(pr.forge, this.runner)
-    let headSHA: string
-    if (pr.forge === FORGE_LOCAL) {
-      headSHA = await getHeadSha(this.runner, binaries, worktree.path)
-    } else {
-      const remotePull = await forge.viewPullRequest(pr.number, {
-        cwd: pr.worktreePath,
-        binaries,
-      })
-      if (remotePull.state !== "open") {
-        throw new HarnessError(`pull request ${pr.repo}#${pr.number} is ${remotePull.state}; expected open`)
-      }
-      headSHA = remotePull.headSHA
-    }
-    if (!SHA_PATTERN.test(headSHA)) {
-      throw new HarnessError(`pull request ${pr.repo}#${pr.number} has no full head commit: ${headSHA}`)
-    }
+    const { headSHA } = await this.loadOpenPullRequest(pr, forge, worktree)
     const family = await this.resolveFamily(context.agent, context.sessionID)
     const implementerFamily = state.implementerFamily
     if (family !== undefined && implementerFamily !== undefined && family === implementerFamily) {
@@ -509,26 +504,10 @@ export class TaskService {
     const forge = createForge(pr.forge, this.runner)
     const callOptions: ForgeCallOptions = { cwd: pr.worktreePath, binaries }
     const now = this.now()
-    let headSHA: string
-    let labels: string[]
-    let body = ""
-    if (pr.forge === FORGE_LOCAL) {
-      headSHA = await getHeadSha(this.runner, binaries, worktree.path)
-      labels = []
-    } else {
-      const remotePull = await forge.viewPullRequest(pr.number, callOptions)
-      if (remotePull.state !== "open") {
-        throw new HarnessError(
-          `pull request ${pr.repo}#${pr.number} is ${remotePull.state}; expected open`,
-        )
-      }
-      headSHA = remotePull.headSHA
-      labels = remotePull.labels
-      body = remotePull.body
-    }
-    if (!SHA_PATTERN.test(headSHA)) {
-      throw new HarnessError(`pull request ${pr.repo}#${pr.number} has no full head commit: ${headSHA}`)
-    }
+    const { headSHA, pull: remotePull } = await this.loadOpenPullRequest(pr, forge, worktree)
+    const labels = remotePull?.labels ?? []
+    const body = remotePull?.body ?? ""
+    const baseBranch = this.resolveBaseBranch(pr, remotePull)
     const synced = applyPullRequestHead(state, pr.key, headSHA, now)
     if (synced !== state) {
       state = synced
@@ -553,17 +532,19 @@ export class TaskService {
       const checks = await forge.getChecks(pr.number, callOptions)
       if (!checks.green) throw new HarnessError(`merge refused: CI not green: ${checks.detail}`)
     }
-    await this.checkDiffPolicy(pr, worktree)
-    await forge.mergePullRequest(
-      {
-        number: pr.number,
-        sha: headSHA,
-        method: this.options.task.mergeMethod,
-        deleteBranch: this.options.task.deleteBranchOnMerge,
-      },
-      callOptions,
-    )
-    if (pr.forge !== FORGE_LOCAL) {
+    await this.checkDiffPolicy(pr, worktree, baseBranch)
+    if (pr.forge === FORGE_LOCAL) {
+      await this.mergeLocalBranch(worktree, state.branch, headSHA, baseBranch)
+    } else {
+      await forge.mergePullRequest(
+        {
+          number: pr.number,
+          sha: headSHA,
+          method: this.options.task.mergeMethod,
+          deleteBranch: this.options.task.deleteBranchOnMerge,
+        },
+        callOptions,
+      )
       const merged = await forge.viewPullRequest(pr.number, callOptions)
       if (merged.state !== "merged") {
         throw new HarnessError(
@@ -584,6 +565,7 @@ export class TaskService {
     assertCanFinish(state)
     const binaries = this.options.binaries
     const leftovers: string[] = []
+    const preservedBranches: string[] = []
     for (const worktree of state.worktrees) {
       if (existsSync(worktree.path)) {
         const clean = await isWorktreeClean(this.runner, binaries, worktree.path)
@@ -598,24 +580,115 @@ export class TaskService {
         }
         await removeWorktree(this.runner, binaries, worktree.sourceRepo, worktree.path)
       }
-      if (
-        this.options.task.deleteLocalBranchOnFinish &&
-        (await doesLocalBranchExist(this.runner, binaries, worktree.sourceRepo, state.branch))
-      ) {
-        await deleteLocalBranch(this.runner, binaries, worktree.sourceRepo, state.branch)
+      if (this.options.task.deleteLocalBranchOnFinish) {
+        const branchSha = await getLocalBranchSha(
+          this.runner,
+          binaries,
+          worktree.sourceRepo,
+          state.branch,
+        )
+        if (branchSha === undefined) continue
+        if (await this.isBranchMerged(state, worktree, branchSha)) {
+          await deleteLocalBranch(this.runner, binaries, worktree.sourceRepo, state.branch)
+        } else {
+          preservedBranches.push(`${state.branch} (${worktree.sourceRepo})`)
+        }
       }
     }
     const updated = applyFinished(state, this.now())
     await this.store.save(updated)
-    const summary = formatTaskSummary(updated)
-    if (leftovers.length === 0) return summary
-    return `${summary}\nLeft behind dirty worktrees: ${leftovers.join(", ")}`
+    const lines = [formatTaskSummary(updated)]
+    if (leftovers.length > 0) lines.push(`Left behind dirty worktrees: ${leftovers.join(", ")}`)
+    if (preservedBranches.length > 0) {
+      lines.push(`Preserved local branches with unmerged commits: ${preservedBranches.join(", ")}`)
+    }
+    return lines.join("\n")
   }
 
   async status(): Promise<string> {
     const state = await this.store.load()
     if (!state) return `No active task. Start one with ${fullToolName(TOOL_NAMES.taskStart)}.`
     return formatTaskSummary(state)
+  }
+
+  private async loadOpenPullRequest(
+    pr: PullRequestState,
+    forge: Forge,
+    worktree: WorktreeState,
+  ): Promise<{ headSHA: string; pull?: ForgePullRequest }> {
+    let headSHA: string
+    let pull: ForgePullRequest | undefined
+    if (pr.forge === FORGE_LOCAL) {
+      headSHA = await getHeadSha(this.runner, this.options.binaries, worktree.path)
+    } else {
+      pull = await forge.viewPullRequest(pr.number, {
+        cwd: pr.worktreePath,
+        binaries: this.options.binaries,
+      })
+      if (pull.state !== "open") {
+        throw new HarnessError(`pull request ${pr.repo}#${pr.number} is ${pull.state}; expected open`)
+      }
+      headSHA = pull.headSHA
+    }
+    if (!SHA_PATTERN.test(headSHA)) {
+      throw new HarnessError(`pull request ${pr.repo}#${pr.number} has no full head commit: ${headSHA}`)
+    }
+    return { headSHA, pull }
+  }
+
+  private resolveBaseBranch(pr: PullRequestState, pull: ForgePullRequest | undefined): string {
+    const baseBranch = pull?.baseBranch ?? this.options.task.baseBranch
+    if (!isValidBranchName(baseBranch)) {
+      throw new HarnessError(
+        `pull request ${pr.repo}#${pr.number} has invalid base branch: ${baseBranch || "missing"}`,
+      )
+    }
+    return baseBranch
+  }
+
+  private async mergeLocalBranch(
+    worktree: WorktreeState,
+    branch: string,
+    headSHA: string,
+    baseBranch: string,
+  ): Promise<void> {
+    const binaries = this.options.binaries
+    if (!(await isWorktreeClean(this.runner, binaries, worktree.sourceRepo))) {
+      throw new HarnessError(
+        `merge refused: source repository ${worktree.sourceRepo} has uncommitted changes`,
+      )
+    }
+    const current = await getCurrentBranch(this.runner, binaries, worktree.sourceRepo)
+    if (current !== baseBranch) {
+      throw new HarnessError(
+        `merge refused: source repository ${worktree.sourceRepo} is on ${current || "a detached HEAD"}; checkout ${baseBranch} first`,
+      )
+    }
+    await mergeFastForward(this.runner, binaries, worktree.sourceRepo, branch)
+    if (!(await isAncestor(this.runner, binaries, worktree.sourceRepo, headSHA, baseBranch))) {
+      throw new HarnessError(
+        `merge not complete: ${headSHA} is not reachable from ${baseBranch} in ${worktree.sourceRepo}`,
+      )
+    }
+  }
+
+  private async isBranchMerged(
+    state: TaskState,
+    worktree: WorktreeState,
+    branchSha: string,
+  ): Promise<boolean> {
+    const mergedRemote = state.pullRequests.some(
+      (candidate) =>
+        candidate.forge !== FORGE_LOCAL &&
+        candidate.worktreePath === worktree.path &&
+        candidate.state === "merged" &&
+        candidate.headSHA === branchSha,
+    )
+    if (mergedRemote) return true
+    const binaries = this.options.binaries
+    const hasOrigin = (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
+    const baseRef = getBaseRef(hasOrigin, this.options.task.baseBranch)
+    return isAncestor(this.runner, binaries, worktree.sourceRepo, branchSha, baseRef)
   }
 
   private async resolveFamily(agent: string, sessionID: string): Promise<string | undefined> {
@@ -688,7 +761,11 @@ export class TaskService {
     if (label) throw new HarnessError(`merge refused: task issue has label ${label}`)
   }
 
-  private async checkDiffPolicy(pr: PullRequestState, worktree: WorktreeState): Promise<void> {
+  private async checkDiffPolicy(
+    pr: PullRequestState,
+    worktree: WorktreeState,
+    baseBranch: string,
+  ): Promise<void> {
     const binaries = this.options.binaries
     const hasOrigin = (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
     if (hasOrigin) await fetchOrigin(this.runner, binaries, worktree.path)
@@ -696,7 +773,7 @@ export class TaskService {
       this.runner,
       binaries,
       worktree.path,
-      getBaseRef(hasOrigin, this.options.task.baseBranch),
+      getBaseRef(hasOrigin, baseBranch),
     )
     const violations = [
       ...evaluateMergePolicy({

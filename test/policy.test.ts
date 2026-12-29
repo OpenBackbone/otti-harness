@@ -169,6 +169,52 @@ describe("git diff parsing", () => {
   test("decodes quoted file paths in real unified diff output", () => {
     expect(checkSkipMarkers(readFixture("quoted-path.diff"), [])).toEqual([])
   })
+
+  test("decodes quoted paths in name-status and numstat output", () => {
+    expect(parseNameStatus(readFixture("quoted-name-status.txt"))).toEqual([
+      { status: "renamed", path: "nêw.txt", previousPath: "old.txt" },
+      { status: "deleted", path: "removed.txt" },
+      { status: "added", path: "requirementsé.txt" },
+      { status: "added", path: "ta\tb.txt" },
+    ])
+    expect(parseNumstat(readFixture("quoted-numstat.txt"))).toEqual([
+      { path: "nêw.txt", additions: 0, deletions: 0 },
+      { path: "removed.txt", additions: 0, deletions: 1 },
+      { path: "requirementsé.txt", additions: 1, deletions: 0 },
+      { path: "ta\tb.txt", additions: 1, deletions: 0 },
+    ])
+  })
+
+  test("decodes mixed quoted and unquoted rename sides", () => {
+    expect(parseNameStatus(readFixture("mixed-quoted-name-status.txt"))).toEqual([
+      { status: "renamed", path: 'a"new.txt', previousPath: 'a"old.txt' },
+      { status: "renamed", path: "dir é/nêw.txt", previousPath: "dir é/old.txt" },
+      { status: "renamed", path: "tab-new.txt", previousPath: "tab\told.txt" },
+    ])
+    expect(parseNumstat(readFixture("mixed-quoted-numstat.txt"))).toEqual([
+      { path: 'a"new.txt', additions: 0, deletions: 0 },
+      { path: "dir é/nêw.txt", additions: 0, deletions: 0 },
+      { path: "tab-new.txt", additions: 0, deletions: 0 },
+    ])
+  })
+
+  test("matches protected paths through quoted name-status rows", () => {
+    const files = parseNameStatus(readFixture("quoted-name-status.txt")).filter(
+      (file) => file.path === "requirementsé.txt",
+    )
+    const numstat = parseNumstat(readFixture("quoted-numstat.txt")).filter(
+      (entry) => entry.path === "requirementsé.txt",
+    )
+    const violations = evaluateMergePolicy({
+      files,
+      numstat,
+      protectedPaths: ["requirements*.txt"],
+      generatedPaths: [],
+      maxChangedLines: 20,
+      protectTests: true,
+    })
+    expect(violations).toEqual(["protected path: requirementsé.txt"])
+  })
 })
 
 describe("merge policy", () => {

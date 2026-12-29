@@ -1,16 +1,20 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
-import { runOrThrow, type CommandRunner } from "../command"
+import { commandFailureDetail, runOrThrow, type CommandResult, type CommandRunner } from "../command"
 import {
   GIT_ADD,
   GIT_BRANCH,
   GIT_DIFF,
   GIT_FETCH,
+  GIT_FF_ONLY,
   GIT_FIND_RENAMES,
   GIT_FORCE_DELETE,
   GIT_GET_URL,
   GIT_HEAD,
+  GIT_IS_ANCESTOR,
   GIT_LOCAL_BRANCH_PREFIX,
+  GIT_MERGE,
+  GIT_MERGE_BASE,
   GIT_NAME_STATUS,
   GIT_NUMSTAT,
   GIT_PORCELAIN,
@@ -20,6 +24,7 @@ import {
   GIT_REMOVE,
   GIT_REV_PARSE,
   GIT_SET_UPSTREAM,
+  GIT_SHOW_CURRENT,
   GIT_SHOW_TOPLEVEL,
   GIT_STATUS,
   GIT_THREE_DOT,
@@ -150,6 +155,19 @@ export async function removeWorktree(
   })
 }
 
+async function verifyLocalBranch(
+  runner: CommandRunner,
+  binaries: BinariesOptions,
+  sourceRepo: string,
+  branch: string,
+): Promise<CommandResult> {
+  return runner(
+    binaries.git,
+    [GIT_REV_PARSE, GIT_VERIFY, GIT_QUIET, `${GIT_LOCAL_BRANCH_PREFIX}${branch}`],
+    { cwd: sourceRepo },
+  )
+}
+
 /** Reports whether the repository still has a local branch with this exact name. */
 export async function doesLocalBranchExist(
   runner: CommandRunner,
@@ -157,12 +175,20 @@ export async function doesLocalBranchExist(
   sourceRepo: string,
   branch: string,
 ): Promise<boolean> {
-  const result = await runner(
-    binaries.git,
-    [GIT_REV_PARSE, GIT_VERIFY, GIT_QUIET, `${GIT_LOCAL_BRANCH_PREFIX}${branch}`],
-    { cwd: sourceRepo },
-  )
-  return result.exitCode === 0
+  return (await verifyLocalBranch(runner, binaries, sourceRepo, branch)).exitCode === 0
+}
+
+/** Returns the commit SHA of a local branch, or undefined when the branch is absent. */
+export async function getLocalBranchSha(
+  runner: CommandRunner,
+  binaries: BinariesOptions,
+  sourceRepo: string,
+  branch: string,
+): Promise<string | undefined> {
+  const result = await verifyLocalBranch(runner, binaries, sourceRepo, branch)
+  if (result.exitCode !== 0) return undefined
+  const sha = result.stdout.trim()
+  return sha.length > 0 ? sha : undefined
 }
 
 /** Force-deletes a local branch after its work has been merged or rolled back. */
@@ -176,6 +202,43 @@ export async function deleteLocalBranch(
     cwd: sourceRepo,
     purpose: "git branch -D",
   })
+}
+
+/** Returns the branch currently checked out in a repository, or an empty string when detached. */
+export async function getCurrentBranch(
+  runner: CommandRunner,
+  binaries: BinariesOptions,
+  cwd: string,
+): Promise<string> {
+  return runGit(runner, binaries, cwd, [GIT_BRANCH, GIT_SHOW_CURRENT], "git branch --show-current")
+}
+
+/** Fast-forwards the checked-out branch to another local branch. */
+export async function mergeFastForward(
+  runner: CommandRunner,
+  binaries: BinariesOptions,
+  cwd: string,
+  branch: string,
+): Promise<void> {
+  await runGit(runner, binaries, cwd, [GIT_MERGE, GIT_FF_ONLY, branch], "git merge --ff-only")
+}
+
+/** Reports whether one commit is an ancestor of another; other git failures throw. */
+export async function isAncestor(
+  runner: CommandRunner,
+  binaries: BinariesOptions,
+  cwd: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  const result = await runner(
+    binaries.git,
+    [GIT_MERGE_BASE, GIT_IS_ANCESTOR, ancestor, descendant],
+    { cwd },
+  )
+  if (result.exitCode === 0) return true
+  if (result.exitCode === 1) return false
+  throw new HarnessError(`git merge-base --is-ancestor failed: ${commandFailureDetail(result)}`)
 }
 
 /** Pushes the current branch to origin and sets its upstream. */

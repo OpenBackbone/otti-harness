@@ -1,6 +1,6 @@
 ---
 name: coding-rules
-description: Must use whenever you write, refactor or review code. 
+description: Must use whenever you write, refactor or review code.
 ---
 
 ## Layout

@@ -77,8 +77,8 @@ All tools are registered in the `otti` namespace and appear as `otti_task_*`:
 | `otti_task_plan` | `plan` | Posts the plan as an `Auto-Plan` comment on the task issue and unlocks edits in the task worktrees. |
 | `otti_task_open_pr` | `title`, `body`, `repo?` | Checks the worktree is clean and has changes, pushes the branch, opens the pull request with an `Auto-Task: owner/repo#N` marker in the body, and moves the task to `reviewing`. |
 | `otti_task_review` | `verdict`, `findings?` | Records `approve` or `changes` for the current pull request head and posts an `Auto-Review: <sha>` comment. `findings` is required for `changes`. The reviewer must be from a different model family than the implementer when both families are known. |
-| `otti_task_merge` | — | Runs the merge preflight and merges the approved pull request. |
-| `otti_task_finish` | — | Removes clean task worktrees and local branches, then marks the task `finished`. Requires no open pull request. |
+| `otti_task_merge` | — | Runs the merge preflight and merges the approved pull request. For the local forge, it fast-forwards `<baseBranch>` in the clean source checkout. |
+| `otti_task_finish` | — | Removes clean task worktrees, deletes local branches only when merged, preserves unmerged branches in the result, and marks the task `finished`. Requires no open pull request. |
 | `otti_task_status` | — | Shows the active task stage, worktrees, pull requests, and the next step. |
 
 The active task summary is injected into session instructions, so the model
@@ -117,14 +117,17 @@ The default branch is `main`. With a remote, branches start from
 6. For non-local forges, the task issue is still open and has no blocking label.
 7. CI is green unless `task.requireCi` is false. At least one check is required
    for non-local forges, and pending or failing checks block the merge.
-8. The diff passes the policy:
+8. The diff passes the policy, computed against the pull request's actual base
+   branch (or `task.baseBranch` for the local forge):
    - no path matching `task.protectedPaths` or the repository-specific
      `task.repositoryProtectedPaths`;
    - no deleted test files (unless `task.protectTests` is false);
    - no added skip/ignore markers in non-generated source files;
    - non-generated changed lines do not exceed `task.maxChangedLines`.
 9. The forge merge command is called with the reviewed commit as
-   `--match-head-commit`, and the result is verified as merged.
+   `--match-head-commit`, and the result is verified as merged. For the local
+   forge, the clean source checkout must be on `<baseBranch>` and is
+   fast-forwarded to the reviewed commit.
 
 ### Editing gate
 

@@ -56,6 +56,7 @@ export interface ForgePullRequest {
   number: number
   url: string
   headSHA: string
+  baseBranch: string
   state: "open" | "merged" | "closed"
   labels: string[]
   body: string
@@ -170,11 +171,11 @@ class LocalForge implements Forge {
   async commentIssue(): Promise<void> {}
 
   async createPullRequest(): Promise<ForgePullRequest> {
-    return { number: 0, url: "", headSHA: "", state: "open", labels: [], body: "" }
+    return { number: 0, url: "", headSHA: "", baseBranch: "", state: "open", labels: [], body: "" }
   }
 
   async viewPullRequest(): Promise<ForgePullRequest> {
-    return { number: 0, url: "", headSHA: "", state: "open", labels: [], body: "" }
+    return { number: 0, url: "", headSHA: "", baseBranch: "", state: "open", labels: [], body: "" }
   }
 
   async commentPullRequest(): Promise<void> {}
@@ -287,6 +288,8 @@ class CliForge implements Forge {
       url?: string
       headRefOid?: string
       head_sha?: string
+      baseRefName?: string
+      base?: string
       state?: string
       labels?: unknown
       merged?: boolean
@@ -296,6 +299,7 @@ class CliForge implements Forge {
       number: pull.number ?? number,
       url: pull.url ?? "",
       headSHA: (this.kind === FORGE_GITHUB ? pull.headRefOid : pull.head_sha) ?? "",
+      baseBranch: (this.kind === FORGE_GITHUB ? pull.baseRefName : pull.base) ?? "",
       state: normalizeState(pull.state, pull.merged),
       labels: normalizeLabels(pull.labels),
       body: pull.body ?? "",

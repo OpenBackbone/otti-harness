@@ -3,20 +3,7 @@ import * as fs from "node:fs"
 import * as os from "node:os"
 import * as path from "node:path"
 import type { CommandResult, CommandRunner } from "../src/command"
-import {
-  createWorktree,
-  deleteLocalBranch,
-  doesLocalBranchExist,
-  fetchOrigin,
-  getBaseRef,
-  getDiffOutput,
-  getHeadSha,
-  getRemoteUrl,
-  getRepositoryRoot,
-  isWorktreeClean,
-  pushBranch,
-  removeWorktree,
-} from "../src/task/git"
+import * as git from "../src/task/git"
 import {
   TEST_BRANCH,
   TEST_GITHUB_URL,
@@ -25,7 +12,6 @@ import {
   TEST_TEMP_PREFIX,
   TEST_WORKTREE_PATH,
 } from "./constants"
-
 import { binaries, fail, ok } from "./helpers"
 
 describe("git helpers", () => {
@@ -37,9 +23,11 @@ describe("git helpers", () => {
       if (args[1] === "get-url") return ok(`${TEST_GITHUB_URL}\n`)
       return ok("")
     }
-    expect(await getRepositoryRoot(runner, binaries, TEST_SOURCE_REPO)).toBe(TEST_SOURCE_REPO)
-    expect(await getRemoteUrl(runner, binaries, TEST_SOURCE_REPO)).toBe(TEST_GITHUB_URL)
-    expect(await getRemoteUrl(async () => fail("no remote"), binaries, TEST_SOURCE_REPO)).toBeUndefined()
+    expect(await git.getRepositoryRoot(runner, binaries, TEST_SOURCE_REPO)).toBe(TEST_SOURCE_REPO)
+    expect(await git.getRemoteUrl(runner, binaries, TEST_SOURCE_REPO)).toBe(TEST_GITHUB_URL)
+    expect(
+      await git.getRemoteUrl(async () => fail("no remote"), binaries, TEST_SOURCE_REPO),
+    ).toBeUndefined()
     expect(calls[0]).toEqual({
       args: ["rev-parse", "--show-toplevel"],
       cwd: TEST_SOURCE_REPO,
@@ -52,25 +40,27 @@ describe("git helpers", () => {
 
   test("fails when the directory is not a git repository", async () => {
     await expect(
-      getRepositoryRoot(async () => ok(""), binaries, TEST_SOURCE_REPO),
+      git.getRepositoryRoot(async () => ok(""), binaries, TEST_SOURCE_REPO),
     ).rejects.toThrow(/no git repository/)
     await expect(
-      getRepositoryRoot(async () => fail("not a git repository"), binaries, TEST_SOURCE_REPO),
+      git.getRepositoryRoot(async () => fail("not a git repository"), binaries, TEST_SOURCE_REPO),
     ).rejects.toThrow(/git rev-parse --show-toplevel failed/)
   })
 
   test("computes base refs and validates HEAD commit", async () => {
-    expect(getBaseRef(true, "main")).toBe("origin/main")
-    expect(getBaseRef(false, "main")).toBe("main")
-    expect(await getHeadSha(async () => ok(`${TEST_SHA_A}\n`), binaries, "/repo")).toBe(TEST_SHA_A)
+    expect(git.getBaseRef(true, "main")).toBe("origin/main")
+    expect(git.getBaseRef(false, "main")).toBe("main")
+    expect(await git.getHeadSha(async () => ok(`${TEST_SHA_A}\n`), binaries, "/repo")).toBe(
+      TEST_SHA_A,
+    )
     await expect(
-      getHeadSha(async () => ok("short-sha"), binaries, "/repo"),
+      git.getHeadSha(async () => ok("short-sha"), binaries, "/repo"),
     ).rejects.toThrow(/unexpected HEAD commit/)
   })
 
   test("detects clean worktrees", async () => {
-    expect(await isWorktreeClean(async () => ok(""), binaries, "/repo")).toBe(true)
-    expect(await isWorktreeClean(async () => ok(" M file.ts\n"), binaries, "/repo")).toBe(false)
+    expect(await git.isWorktreeClean(async () => ok(""), binaries, "/repo")).toBe(true)
+    expect(await git.isWorktreeClean(async () => ok(" M file.ts\n"), binaries, "/repo")).toBe(false)
   })
 
   test("creates and removes worktrees", async () => {
@@ -79,7 +69,14 @@ describe("git helpers", () => {
       ;(calls as Array<readonly string[]>).push(args)
       return ok("")
     }
-    await createWorktree(runner, binaries, TEST_SOURCE_REPO, TEST_WORKTREE_PATH, TEST_BRANCH, "origin/main")
+    await git.createWorktree(
+      runner,
+      binaries,
+      TEST_SOURCE_REPO,
+      TEST_WORKTREE_PATH,
+      TEST_BRANCH,
+      "origin/main",
+    )
     expect(calls[0]).toEqual([
       "worktree",
       "add",
@@ -93,7 +90,7 @@ describe("git helpers", () => {
       const existingWorktree = path.join(root, "existing")
       fs.mkdirSync(existingWorktree)
       await expect(
-        createWorktree(
+        git.createWorktree(
           runner,
           binaries,
           TEST_SOURCE_REPO,
@@ -102,9 +99,9 @@ describe("git helpers", () => {
           "origin/main",
         ),
       ).rejects.toThrow(/worktree path already exists/)
-      await removeWorktree(runner, binaries, TEST_SOURCE_REPO, path.join(root, "missing"))
+      await git.removeWorktree(runner, binaries, TEST_SOURCE_REPO, path.join(root, "missing"))
       expect(calls).toHaveLength(1)
-      await removeWorktree(runner, binaries, TEST_SOURCE_REPO, existingWorktree)
+      await git.removeWorktree(runner, binaries, TEST_SOURCE_REPO, existingWorktree)
       expect(calls[1]).toEqual(["worktree", "remove", existingWorktree])
     } finally {
       fs.rmSync(root, { recursive: true, force: true })
@@ -118,10 +115,10 @@ describe("git helpers", () => {
       if (args[1] === "--verify") return ok("")
       return ok("")
     }
-    await fetchOrigin(runner, binaries, "/repo")
-    await pushBranch(runner, binaries, "/repo")
-    expect(await doesLocalBranchExist(runner, binaries, "/repo", TEST_BRANCH)).toBe(true)
-    await deleteLocalBranch(runner, binaries, "/repo", TEST_BRANCH)
+    await git.fetchOrigin(runner, binaries, "/repo")
+    await git.pushBranch(runner, binaries, "/repo")
+    expect(await git.doesLocalBranchExist(runner, binaries, "/repo", TEST_BRANCH)).toBe(true)
+    await git.deleteLocalBranch(runner, binaries, "/repo", TEST_BRANCH)
     expect(calls).toEqual([
       ["fetch", "origin"],
       ["push", "-u", "origin", "HEAD"],
@@ -129,7 +126,47 @@ describe("git helpers", () => {
       ["branch", "-D", TEST_BRANCH],
     ])
     const missing = async (): Promise<CommandResult> => fail("missing")
-    expect(await doesLocalBranchExist(missing, binaries, "/repo", TEST_BRANCH)).toBe(false)
+    expect(await git.doesLocalBranchExist(missing, binaries, "/repo", TEST_BRANCH)).toBe(false)
+    expect(await git.getLocalBranchSha(missing, binaries, "/repo", TEST_BRANCH)).toBeUndefined()
+  })
+
+  test("reads branch state, verifies ancestry, and fast-forwards", async () => {
+    const calls: Array<readonly string[]> = []
+    const runner: CommandRunner = async (_command, args) => {
+      calls.push(args)
+      if (args[0] === "rev-parse") return ok(`${TEST_SHA_A}\n`)
+      if (args[0] === "branch") return ok("main\n")
+      if (args[0] === "merge-base") return args.includes("--is-ancestor") ? ok("") : fail("bad")
+      return ok("")
+    }
+    expect(await git.getLocalBranchSha(runner, binaries, "/repo", TEST_BRANCH)).toBe(TEST_SHA_A)
+    expect(await git.getCurrentBranch(runner, binaries, "/repo")).toBe("main")
+    await git.mergeFastForward(runner, binaries, "/repo", TEST_BRANCH)
+    expect(await git.isAncestor(runner, binaries, "/repo", TEST_SHA_A, "main")).toBe(true)
+    expect(
+      await git.isAncestor(
+        async () => ({ exitCode: 1, stdout: "", stderr: "" }),
+        binaries,
+        "/repo",
+        TEST_SHA_A,
+        "main",
+      ),
+    ).toBe(false)
+    await expect(
+      git.isAncestor(
+        async () => ({ exitCode: 2, stdout: "", stderr: "not a repository" }),
+        binaries,
+        "/repo",
+        TEST_SHA_A,
+        "main",
+      ),
+    ).rejects.toThrow(/merge-base --is-ancestor failed/)
+    expect(calls).toEqual([
+      ["rev-parse", "--verify", "--quiet", `refs/heads/${TEST_BRANCH}`],
+      ["branch", "--show-current"],
+      ["merge", "--ff-only", TEST_BRANCH],
+      ["merge-base", "--is-ancestor", TEST_SHA_A, "main"],
+    ])
   })
 
   test("reads diff outputs in three formats", async () => {
@@ -140,7 +177,7 @@ describe("git helpers", () => {
       if (args.includes("--numstat")) return ok("2\t1\tsrc/app.ts\n")
       return ok("diff --git a/src/app.ts b/src/app.ts\n")
     }
-    const diff = await getDiffOutput(runner, binaries, "/repo", "origin/main")
+    const diff = await git.getDiffOutput(runner, binaries, "/repo", "origin/main")
     expect(diff).toEqual({
       nameStatus: "M\tsrc/app.ts",
       numstat: "2\t1\tsrc/app.ts",

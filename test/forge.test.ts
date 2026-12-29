@@ -15,6 +15,7 @@ import {
 import {
   TEST_GITHUB_URL,
   TEST_ISSUE_URL,
+  TEST_RELEASE_BRANCH,
   TEST_REPO_LABEL,
   TEST_SHA_A,
   TEST_TASK_REF,
@@ -105,6 +106,7 @@ describe("GitHub forge adapter", () => {
       number: 7,
       url: "https://github.com/acme/widget/pull/7",
       headRefOid: TEST_SHA_A,
+      baseRefName: "main",
       state: "OPEN",
       labels: [],
       body: "Body\n\nAuto-Task: acme/widget#42",
@@ -119,6 +121,7 @@ describe("GitHub forge adapter", () => {
       number: 7,
       url: "https://github.com/acme/widget/pull/7",
       headSHA: TEST_SHA_A,
+      baseBranch: "main",
       state: "open",
       labels: [],
       body: "Body\n\nAuto-Task: acme/widget#42",
@@ -204,6 +207,7 @@ describe("Gitea forge adapter", () => {
       number: 9,
       url: "https://git.example.test/acme/widget/pulls/9",
       head_sha: TEST_SHA_A,
+      base: TEST_RELEASE_BRANCH,
       state: "open",
       labels: ["needs-human"],
       merged: false,
@@ -226,6 +230,7 @@ describe("Gitea forge adapter", () => {
     const pull = await forge.createPullRequest(createPullRequestInput, callOptions)
     expect(pull.number).toBe(9)
     expect(pull.headSHA).toBe(TEST_SHA_A)
+    expect(pull.baseBranch).toBe(TEST_RELEASE_BRANCH)
     expect(pull.labels).toEqual(["needs-human"])
     await forge.commentPullRequest(9, "Review", callOptions)
     expect(await forge.getChecks(9, callOptions)).toEqual({

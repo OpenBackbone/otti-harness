@@ -26,6 +26,7 @@ import {
   TEST_GITHUB_URL,
   TEST_IMPLEMENTER_AGENT,
   TEST_ISSUE_URL,
+  TEST_RELEASE_BRANCH,
   TEST_REPO_LABEL,
   TEST_REVIEWER_AGENT,
   TEST_SESSION_ID,
@@ -50,7 +51,10 @@ interface FakeForgeState {
   prLabels: string[]
   prBody: string
   prHeadSHA?: string
+  prBaseBranch: string
   headSHA: string
+  sourceBranch: string
+  branchMerged: boolean
   checks: Array<{ name: string; state: string }>
   dirty: boolean
   diff: DiffFixture
@@ -115,9 +119,17 @@ function handleGit(
   if (args[0] === "rev-parse" && args[1] === "--verify") {
     return state.localBranchExists ? ok(`${state.headSHA}\n`) : fail("missing branch")
   }
+  if (args[0] === "branch" && args[1] === "--show-current") return ok(`${state.sourceBranch}\n`)
   if (args[0] === "branch" && args[1] === "-D") {
     state.localBranchExists = false
     return ok("")
+  }
+  if (args[0] === "merge" && args[1] === "--ff-only") {
+    state.branchMerged = true
+    return ok("")
+  }
+  if (args[0] === "merge-base" && args[1] === "--is-ancestor") {
+    return state.branchMerged ? ok("") : { exitCode: 1, stdout: "", stderr: "" }
   }
   return fail(`unexpected git command: ${args.join(" ")}`)
 }
@@ -149,6 +161,7 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
         number: state.prNumber,
         url: `https://github.com/${TEST_REPO_LABEL}/pull/${state.prNumber}`,
         headRefOid: state.prHeadSHA ?? state.headSHA,
+        baseRefName: state.prBaseBranch,
         state: state.prState,
         labels: state.prLabels,
         body: state.prBody,
@@ -190,7 +203,10 @@ function createHarness(input: HarnessInput = {}) {
     prState: "OPEN",
     prLabels: [],
     prBody: "",
+    prBaseBranch: "main",
     headSHA: TEST_SHA_A,
+    sourceBranch: "main",
+    branchMerged: false,
     checks: [{ name: "ci", state: "SUCCESS" }],
     dirty: false,
     diff: {
@@ -244,6 +260,13 @@ async function startTask(
     { issue, repos: [harness.sourceRepo] },
     { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
   )
+}
+
+async function createPlannedHarness(): Promise<ReturnType<typeof createHarness>> {
+  const harness = createHarness()
+  await startTask(harness)
+  await harness.service.plan({ plan: "Plan" })
+  return harness
 }
 
 async function createReviewingHarness(input: HarnessInput = {}) {
@@ -359,10 +382,30 @@ describe("task service happy path", () => {
         { verdict: VERDICT_APPROVE },
         { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
       )
+      harness.state.sourceBranch = "feature"
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /on feature; checkout main first/,
+      )
+      expect(harness.state.branchMerged).toBe(false)
+      harness.state.sourceBranch = "main"
+      harness.state.dirty = true
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /source repository .* has uncommitted changes/,
+      )
+      harness.state.dirty = false
+      harness.state.localBranchExists = true
       await harness.service.merge({ sessionID: TEST_SESSION_ID })
+      expect(
+        harness.state.commands.some(
+          (command) =>
+            command.command === "git" &&
+            command.args.join(" ") === `merge --ff-only ${TEST_BRANCH}`,
+        ),
+      ).toBe(true)
       expect((await harness.service.loadState())?.stage).toBe(STAGE_PLANNED)
       await harness.service.finish()
       expect((await harness.service.loadState())?.stage).toBe(STAGE_FINISHED)
+      expect(harness.state.localBranchExists).toBe(false)
       expect(harness.state.commands.some((command) => command.command === "gh")).toBe(false)
     } finally {
       harness.cleanup()
@@ -393,10 +436,8 @@ describe("task service validation", () => {
   })
 
   test("rejects dirty or empty worktrees before opening a pull request", async () => {
-    const harness = createHarness()
+    const harness = await createPlannedHarness()
     try {
-      await startTask(harness)
-      await harness.service.plan({ plan: "Plan" })
       harness.state.dirty = true
       await expect(
         harness.service.openPullRequest({ title: "Title", body: "Body" }),
@@ -507,6 +548,31 @@ describe("task service merge preflight", () => {
     }
   })
 
+  test("diffs against the pull request's actual base branch", async () => {
+    const harness = await createApprovedHarness()
+    try {
+      harness.state.prBaseBranch = TEST_RELEASE_BRANCH
+      await harness.service.merge({ sessionID: TEST_SESSION_ID })
+      const diffs = harness.state.commands.filter(
+        (command) => command.command === "git" && command.args.includes("--name-status"),
+      )
+      expect(diffs[diffs.length - 1]?.args).toContain(`origin/${TEST_RELEASE_BRANCH}...HEAD`)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("refuses a pull request without a valid base branch", async () => {
+    const harness = await createApprovedHarness()
+    try {
+      harness.state.prBaseBranch = ""
+      await expect(harness.service.merge()).rejects.toThrow(/invalid base branch: missing/)
+      expect(harness.state.prState).toBe("OPEN")
+    } finally {
+      harness.cleanup()
+    }
+  })
+
   test("refuses a closed issue or a needs-human issue label", async () => {
     const closed = await createApprovedHarness()
     try {
@@ -526,6 +592,38 @@ describe("task service merge preflight", () => {
 })
 
 describe("task service finish", () => {
+  test("preserves a branch when finish runs without a pull request", async () => {
+    const harness = await createPlannedHarness()
+    try {
+      harness.state.localBranchExists = true
+      const summary = await harness.service.finish()
+      expect(summary).toContain("Preserved local branches with unmerged commits")
+      expect(harness.state.localBranchExists).toBe(true)
+      expect((await harness.service.loadState())?.stage).toBe(STAGE_FINISHED)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("preserves a branch when commits arrive after a merged pull request", async () => {
+    const harness = await createApprovedHarness()
+    try {
+      await harness.service.merge({ sessionID: TEST_SESSION_ID })
+      harness.state.localBranchExists = true
+      harness.state.headSHA = TEST_SHA_B
+      const summary = await harness.service.finish()
+      expect(summary).toContain("Preserved local branches with unmerged commits")
+      expect(harness.state.localBranchExists).toBe(true)
+      expect(
+        harness.state.commands.some(
+          (command) => command.command === "git" && command.args[0] === "branch" && command.args[1] === "-D",
+        ),
+      ).toBe(false)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
   test("refuses dirty worktrees unless cleanup is relaxed", async () => {
     const strict = await createApprovedHarness()
     try {
