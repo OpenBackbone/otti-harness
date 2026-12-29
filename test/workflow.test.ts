@@ -30,6 +30,7 @@ import {
   TEST_BRANCH,
   TEST_LATER,
   TEST_NOW,
+  TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
   TEST_SHA_A,
   TEST_SHA_B,
@@ -58,17 +59,7 @@ function createState(requirePlan = true): TaskState {
   })
 }
 
-const pullRequest = {
-  key: `${TEST_REPO_LABEL}#7`,
-  number: 7,
-  url: "https://github.com/acme/widget/pull/7",
-  forge: FORGE_GITHUB,
-  repo: TEST_REPO_LABEL,
-  worktreePath: TEST_WORKTREE_PATH,
-  title: "Add widget",
-  headSHA: TEST_SHA_A,
-  state: "open" as const,
-}
+const pullRequest = TEST_PULL_REQUEST
 
 function createReview(overrides: Partial<ReviewState> = {}): ReviewState {
   return {

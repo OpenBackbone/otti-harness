@@ -8,6 +8,7 @@ import {
   fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
+import { isRecord } from "../validation"
 import type { OpenPullRequestInput, ReviewInput, StartInput, TaskService } from "./service"
 
 /** The subset of the OpenCode tool editor the task tools need. */
@@ -104,10 +105,6 @@ const REVIEW_INPUT_SCHEMA = {
   },
   required: ["verdict"],
   additionalProperties: false,
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function readInputObject(input: unknown): Record<string, unknown> {

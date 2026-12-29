@@ -1,15 +1,12 @@
 import { STAGE_FINISHED, STAGES, STORAGE_KEY_TASK, VERDICTS } from "../constants"
 import { HarnessError } from "../errors"
+import { isRecord } from "../validation"
 import type { TaskState } from "./workflow"
 
 /** The slice of OpenCode storage the task store needs. */
 export interface KeyValueStorage {
   get(key: string): Promise<unknown>
   set(key: string, value: unknown): Promise<void>
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function requireString(value: unknown, field: string): string {

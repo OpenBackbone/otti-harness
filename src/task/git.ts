@@ -37,6 +37,17 @@ export interface GitCallOptions {
   binaries: BinariesOptions
 }
 
+/** Runs one git command through the configured binary and the shared runner. */
+function runGit(
+  runner: CommandRunner,
+  binaries: BinariesOptions,
+  cwd: string,
+  args: readonly string[],
+  purpose: string,
+): Promise<string> {
+  return runOrThrow(runner, binaries.git, args, { cwd, purpose })
+}
+
 /** Resolves a directory to the absolute root of its git checkout. */
 export async function getRepositoryRoot(
   runner: CommandRunner,
@@ -63,17 +74,17 @@ export async function getRemoteUrl(
   return url.length > 0 ? url : undefined
 }
 
-/** Fetches origin so base branches and diff ranges are current. */
-export async function fetchOrigin(
-  runner: CommandRunner,
-  binaries: BinariesOptions,
-  cwd: string,
-): Promise<void> {
-  await runOrThrow(runner, binaries.git, [GIT_FETCH, ORIGIN_REMOTE], {
-    cwd,
-    purpose: "git fetch origin",
-  })
+type GitCommand = (runner: CommandRunner, binaries: BinariesOptions, cwd: string) => Promise<void>
+
+/** Builds a git command that ignores stdout and resolves when the command succeeds. */
+function createGitCommand(args: readonly string[], purpose: string): GitCommand {
+  return async (runner, binaries, cwd) => {
+    await runGit(runner, binaries, cwd, args, purpose)
+  }
 }
+
+/** Fetches origin so base branches and diff ranges are current. */
+export const fetchOrigin: GitCommand = createGitCommand([GIT_FETCH, ORIGIN_REMOTE], "git fetch origin")
 
 /** Returns the base ref used for diffs: the remote-tracking branch when origin exists. */
 export function getBaseRef(hasOrigin: boolean, baseBranch: string): string {
@@ -168,16 +179,10 @@ export async function deleteLocalBranch(
 }
 
 /** Pushes the current branch to origin and sets its upstream. */
-export async function pushBranch(
-  runner: CommandRunner,
-  binaries: BinariesOptions,
-  cwd: string,
-): Promise<void> {
-  await runOrThrow(runner, binaries.git, [GIT_PUSH, GIT_SET_UPSTREAM, ORIGIN_REMOTE, GIT_HEAD], {
-    cwd,
-    purpose: "git push",
-  })
-}
+export const pushBranch: GitCommand = createGitCommand(
+  [GIT_PUSH, GIT_SET_UPSTREAM, ORIGIN_REMOTE, GIT_HEAD],
+  "git push",
+)
 
 export interface DiffOutput {
   nameStatus: string

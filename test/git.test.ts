@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import * as fs from "node:fs"
+import * as os from "node:os"
+import * as path from "node:path"
 import type { CommandResult, CommandRunner } from "../src/command"
 import {
   createWorktree,
@@ -26,15 +26,7 @@ import {
   TEST_WORKTREE_PATH,
 } from "./constants"
 
-function ok(stdout: string): CommandResult {
-  return { exitCode: 0, stdout, stderr: "" }
-}
-
-function fail(stderr: string): CommandResult {
-  return { exitCode: 1, stdout: "", stderr }
-}
-
-const binaries = { git: "git", gh: "gh", gt: "gt" }
+import { binaries, fail, ok } from "./helpers"
 
 describe("git helpers", () => {
   test("resolves repository roots and remote URLs", async () => {
@@ -96,10 +88,10 @@ describe("git helpers", () => {
       TEST_BRANCH,
       "origin/main",
     ])
-    const root = mkdtempSync(join(tmpdir(), TEST_TEMP_PREFIX))
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), TEST_TEMP_PREFIX))
     try {
-      const existingWorktree = join(root, "existing")
-      mkdirSync(existingWorktree)
+      const existingWorktree = path.join(root, "existing")
+      fs.mkdirSync(existingWorktree)
       await expect(
         createWorktree(
           runner,
@@ -110,12 +102,12 @@ describe("git helpers", () => {
           "origin/main",
         ),
       ).rejects.toThrow(/worktree path already exists/)
-      await removeWorktree(runner, binaries, TEST_SOURCE_REPO, join(root, "missing"))
+      await removeWorktree(runner, binaries, TEST_SOURCE_REPO, path.join(root, "missing"))
       expect(calls).toHaveLength(1)
       await removeWorktree(runner, binaries, TEST_SOURCE_REPO, existingWorktree)
       expect(calls[1]).toEqual(["worktree", "remove", existingWorktree])
     } finally {
-      rmSync(root, { recursive: true, force: true })
+      fs.rmSync(root, { recursive: true, force: true })
     }
   })
 

@@ -174,12 +174,17 @@ export function getNumstatTargetPath(path: string): string {
   return arrow >= 0 ? path.slice(arrow + 4) : path
 }
 
-/** Parses `git diff --numstat` output; binary rows with `-` counts add zero lines. */
-export function parseNumstat(output: string): NumstatEntry[] {
+/** Splits text output into trimmed non-empty lines. */
+function nonEmptyLines(output: string): string[] {
   return output
     .split("\n")
     .map((line) => line.trimEnd())
     .filter((line) => line.length > 0)
+}
+
+/** Parses `git diff --numstat` output; binary rows with `-` counts add zero lines. */
+export function parseNumstat(output: string): NumstatEntry[] {
+  return nonEmptyLines(output)
     .map((line) => {
       const [added, deleted, ...pathParts] = line.split("\t")
       const path = getNumstatTargetPath(pathParts.join("\t"))
@@ -203,10 +208,7 @@ const NAME_STATUS_CODES: Readonly<Record<string, ChangeFile["status"]>> = {
 
 /** Parses `git diff --name-status --find-renames` output. */
 export function parseNameStatus(output: string): ChangeFile[] {
-  return output
-    .split("\n")
-    .map((line) => line.trimEnd())
-    .filter((line) => line.length > 0)
+  return nonEmptyLines(output)
     .map((line) => {
       const parts = line.split("\t")
       const code = parts[0]?.[0] ?? ""

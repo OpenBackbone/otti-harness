@@ -21,6 +21,7 @@ import {
 } from "../src/guards/loop-guard/request"
 import { VerdictLog } from "../src/guards/loop-guard/verdict-log"
 import { TEST_TEMP_PREFIX } from "./constants"
+import { duplicateReadExchange, toolExchange } from "./helpers"
 
 function loopGuardOptions(overrides: Record<string, unknown> = {}) {
   return parseOptions({ guards: { loopGuard: overrides } }).guards.loopGuard
@@ -152,22 +153,7 @@ describe("loop guard", () => {
 
   test("replaces duplicate reads with a pointer to the earlier result", () => {
     const options = loopGuardOptions()
-    const messages: RequestMessage[] = [
-      {
-        role: "assistant",
-        content: [
-          { type: "tool-call", id: "c1", name: "read", input: { path: "a.ts" } },
-          { type: "tool-call", id: "c2", name: "read", input: { path: "a.ts" } },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          { type: "tool-result", id: "c1", name: "read", result: { type: "text", value: "same" } },
-          { type: "tool-result", id: "c2", name: "read", result: { type: "text", value: "same" } },
-        ],
-      },
-    ]
+    const messages = duplicateReadExchange()
     const verdicts = reviewRequest(messages, options)
     expect(verdicts).toHaveLength(1)
     expect(verdicts[0]).toMatchObject({
@@ -187,24 +173,11 @@ describe("loop guard", () => {
 
   test("escalates repeated non-read calls from warning to correction", () => {
     const options = loopGuardOptions()
-    const messages: RequestMessage[] = [
-      {
-        role: "assistant",
-        content: [
-          { type: "tool-call", id: "s1", name: "shell", input: { command: "ls" } },
-          { type: "tool-call", id: "s2", name: "shell", input: { command: "ls" } },
-          { type: "tool-call", id: "s3", name: "shell", input: { command: "ls" } },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          { type: "tool-result", id: "s1", name: "shell", result: { type: "text", value: "out" } },
-          { type: "tool-result", id: "s2", name: "shell", result: { type: "text", value: "out" } },
-          { type: "tool-result", id: "s3", name: "shell", result: { type: "text", value: "out" } },
-        ],
-      },
-    ]
+    const ids = ["s1", "s2", "s3"]
+    const messages = toolExchange(
+      ids.map((id) => ({ id, name: "shell", input: { command: "ls" } })),
+      ids.map((id) => ({ id, name: "shell", result: { type: "text", value: "out" } })),
+    )
     const verdicts = reviewRequest(messages, options)
     expect(verdicts.map((verdict) => verdict.repeat)).toEqual([
       RepeatLevel.Warn,

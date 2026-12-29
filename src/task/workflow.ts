@@ -125,12 +125,8 @@ export function applyPlan(state: TaskState, plan: string, now: string): TaskStat
   return { ...state, stage: STAGE_PLANNED, plan, updatedAt: now }
 }
 
-/** Opens a pull request and moves the task into review. */
-export function applyOpenedPullRequest(
-  state: TaskState,
-  pullRequest: PullRequestState,
-  now: string,
-): TaskState {
+/** Throws unless the task is planned and has no open pull request. */
+export function assertCanOpenPullRequest(state: TaskState): void {
   if (state.stage !== STAGE_PLANNED) {
     throw new HarnessError(
       `cannot open a pull request in stage ${state.stage}; expected ${STAGE_PLANNED}`,
@@ -139,6 +135,15 @@ export function applyOpenedPullRequest(
   if (state.pullRequests.some((pr) => pr.state === "open")) {
     throw new HarnessError("a pull request is already open; review and merge it before opening another")
   }
+}
+
+/** Opens a pull request and moves the task into review. */
+export function applyOpenedPullRequest(
+  state: TaskState,
+  pullRequest: PullRequestState,
+  now: string,
+): TaskState {
+  assertCanOpenPullRequest(state)
   return {
     ...state,
     stage: STAGE_REVIEWING,
@@ -168,8 +173,8 @@ export function applyPullRequestHead(
   }
 }
 
-/** Records a reviewer verdict on the active pull request and updates the stage. */
-export function applyReview(state: TaskState, review: ReviewState, now: string): TaskState {
+/** Returns the open pull request awaiting review, or throws when the task is not reviewable. */
+export function getReviewablePullRequest(state: TaskState): PullRequestState {
   if (state.stage !== STAGE_REVIEWING && state.stage !== STAGE_APPROVED) {
     throw new HarnessError(
       `cannot record a review in stage ${state.stage}; expected ${STAGE_REVIEWING} or ${STAGE_APPROVED}`,
@@ -177,6 +182,12 @@ export function applyReview(state: TaskState, review: ReviewState, now: string):
   }
   const active = getActivePullRequest(state)
   if (!active || active.state !== "open") throw new HarnessError("no open pull request to review")
+  return active
+}
+
+/** Records a reviewer verdict on the active pull request and updates the stage. */
+export function applyReview(state: TaskState, review: ReviewState, now: string): TaskState {
+  const active = getReviewablePullRequest(state)
   if (review.sha !== active.headSHA) {
     throw new HarnessError(
       `review is for ${review.sha}, pull request head is ${active.headSHA}; review the current head`,
@@ -217,8 +228,8 @@ export function applyEdit(state: TaskState, now: string): TaskState {
   }
 }
 
-/** Marks the task finished once no pull request is open. */
-export function applyFinished(state: TaskState, now: string): TaskState {
+/** Throws unless the task is planned and has no open pull request. */
+export function assertCanFinish(state: TaskState): void {
   if (state.stage !== STAGE_PLANNED) {
     throw new HarnessError(
       `cannot finish a task in stage ${state.stage}; expected ${STAGE_PLANNED}`,
@@ -227,6 +238,11 @@ export function applyFinished(state: TaskState, now: string): TaskState {
   if (state.pullRequests.some((pr) => pr.state === "open")) {
     throw new HarnessError("cannot finish a task with an open pull request")
   }
+}
+
+/** Marks the task finished once no pull request is open. */
+export function applyFinished(state: TaskState, now: string): TaskState {
+  assertCanFinish(state)
   return { ...state, stage: STAGE_FINISHED, updatedAt: now }
 }
 

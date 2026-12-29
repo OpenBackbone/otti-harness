@@ -186,132 +186,64 @@ class LocalForge implements Forge {
   async mergePullRequest(): Promise<void> {}
 }
 
-class GithubForge implements Forge {
-  readonly name = FORGE_GITHUB
+class CliForge implements Forge {
+  readonly name: string
 
-  constructor(private readonly runner: CommandRunner) {}
-
-  private issueUrl(ref: string): string {
-    const parsed = parseTaskRef(ref)
-    if (!parsed) throw new HarnessError(`invalid task reference: ${ref}`)
-    return parsed.url ?? `https://${GITHUB_HOSTNAME}/${parsed.repo}/issues/${parsed.number}`
+  constructor(
+    private readonly runner: CommandRunner,
+    private readonly kind: typeof FORGE_GITHUB | typeof FORGE_GITEA,
+  ) {
+    this.name = kind
   }
 
-  async viewIssue(ref: string, options: ForgeCallOptions): Promise<ForgeIssue> {
-    const output = await runOrThrow(
-      this.runner,
-      options.binaries.gh,
-      [FORGE_ISSUE, FORGE_VIEW, this.issueUrl(ref), FLAG_JSON, ISSUE_JSON_FIELDS],
-      { cwd: options.cwd, purpose: "gh issue view" },
-    )
-    const issue = parseJsonOutput<{ state?: unknown; title?: unknown; labels?: unknown }>(
-      output,
-      "gh issue view",
-    )
-    return {
-      state: String(issue.state ?? "").toLowerCase(),
-      title: String(issue.title ?? ""),
-      labels: normalizeLabels(issue.labels),
-    }
+  private get binaryKey(): "gh" | "gt" {
+    return this.kind === FORGE_GITHUB ? "gh" : "gt"
   }
 
-  async commentIssue(ref: string, body: string, options: ForgeCallOptions): Promise<void> {
-    await runOrThrow(
-      this.runner,
-      options.binaries.gh,
-      [FORGE_ISSUE, FORGE_COMMENT, this.issueUrl(ref), ARG_BODY, body],
-      { cwd: options.cwd, purpose: "gh issue comment" },
-    )
+  private get purposePrefix(): string {
+    return this.binaryKey
   }
 
-  async createPullRequest(input: CreatePullRequestInput, options: ForgeCallOptions): Promise<ForgePullRequest> {
-    const url = await runOrThrow(
-      this.runner,
-      options.binaries.gh,
-      [FORGE_PR, FORGE_CREATE, ARG_TITLE, input.title, ARG_BODY, input.body, ARG_BASE, input.base, ARG_HEAD, input.head],
-      { cwd: options.cwd, purpose: "gh pr create" },
-    )
-    const number = getPullRequestNumberFromUrl(url.split("\n").filter(Boolean).pop() ?? "")
-    if (!number) throw new HarnessError(`could not parse pull request number from gh output: ${url}`)
-    return this.viewPullRequest(number, options)
+  private get yesArgs(): readonly string[] {
+    return this.kind === FORGE_GITEA ? [FLAG_YES] : []
   }
 
-  async viewPullRequest(number: number, options: ForgeCallOptions): Promise<ForgePullRequest> {
-    const output = await runOrThrow(
-      this.runner,
-      options.binaries.gh,
-      [FORGE_PR, FORGE_VIEW, String(number), FLAG_JSON, GITHUB_PR_JSON_FIELDS],
-      { cwd: options.cwd, purpose: "gh pr view" },
-    )
-    const pull = parseJsonOutput<{
-      number?: number
-      url?: string
-      headRefOid?: string
-      state?: string
-      labels?: unknown
-      body?: string
-    }>(output, "gh pr view")
-    return {
-      number: pull.number ?? number,
-      url: pull.url ?? "",
-      headSHA: pull.headRefOid ?? "",
-      state: normalizeState(pull.state),
-      labels: normalizeLabels(pull.labels),
-      body: pull.body ?? "",
-    }
+  private binary(options: ForgeCallOptions): string {
+    return options.binaries[this.binaryKey]
   }
-
-  async commentPullRequest(number: number, body: string, options: ForgeCallOptions): Promise<void> {
-    await runOrThrow(this.runner, options.binaries.gh, [FORGE_PR, FORGE_COMMENT, String(number), ARG_BODY, body], {
-      cwd: options.cwd,
-      purpose: "gh pr comment",
-    })
-  }
-
-  async getChecks(number: number, options: ForgeCallOptions): Promise<ForgeChecks> {
-    const result = await this.runner(
-      options.binaries.gh,
-      [FORGE_PR, FORGE_CHECKS, String(number), FLAG_JSON, CHECKS_JSON_FIELDS],
-      { cwd: options.cwd },
-    )
-    try {
-      return evaluateChecks(parseJsonOutput<Array<{ name?: string; state?: string }>>(result.stdout, "gh pr checks"))
-    } catch (error) {
-      return { green: false, detail: result.exitCode === 0 ? (error as Error).message : commandFailureDetail(result) }
-    }
-  }
-
-  async mergePullRequest(input: MergePullRequestInput, options: ForgeCallOptions): Promise<void> {
-    const args = [FORGE_PR, FORGE_MERGE, String(input.number), ARG_MATCH_HEAD_COMMIT, input.sha]
-    const methodFlag = MERGE_METHOD_FLAGS[input.method]
-    if (methodFlag) args.push(methodFlag)
-    if (input.deleteBranch) args.push(ARG_DELETE_BRANCH)
-    await runOrThrow(this.runner, options.binaries.gh, args, { cwd: options.cwd, purpose: "gh pr merge" })
-  }
-}
-
-class GiteaForge implements Forge {
-  readonly name = FORGE_GITEA
-
-  constructor(private readonly runner: CommandRunner) {}
 
   private issueArgument(ref: string): string {
     const parsed = parseTaskRef(ref)
     if (!parsed) throw new HarnessError(`invalid task reference: ${ref}`)
     if (parsed.url) return parsed.url
+    if (this.kind === FORGE_GITHUB) {
+      return `https://${GITHUB_HOSTNAME}/${parsed.repo}/issues/${parsed.number}`
+    }
     return `${parsed.repo}${TASK_REF_SEPARATOR}${parsed.number}`
   }
 
+  private run(
+    options: ForgeCallOptions,
+    args: string[],
+    command: string,
+    withYes = false,
+  ): Promise<string> {
+    const fullArgs = withYes ? [...args, ...this.yesArgs] : args
+    return runOrThrow(this.runner, this.binary(options), fullArgs, {
+      cwd: options.cwd,
+      purpose: `${this.purposePrefix} ${command}`,
+    })
+  }
+
   async viewIssue(ref: string, options: ForgeCallOptions): Promise<ForgeIssue> {
-    const output = await runOrThrow(
-      this.runner,
-      options.binaries.gt,
+    const output = await this.run(
+      options,
       [FORGE_ISSUE, FORGE_VIEW, this.issueArgument(ref), FLAG_JSON, ISSUE_JSON_FIELDS],
-      { cwd: options.cwd, purpose: "gt issue view" },
+      "issue view",
     )
     const issue = parseJsonOutput<{ state?: unknown; title?: unknown; labels?: unknown }>(
       output,
-      "gt issue view",
+      `${this.purposePrefix} issue view`,
     )
     return {
       state: String(issue.state ?? "").toLowerCase(),
@@ -321,58 +253,49 @@ class GiteaForge implements Forge {
   }
 
   async commentIssue(ref: string, body: string, options: ForgeCallOptions): Promise<void> {
-    await runOrThrow(
-      this.runner,
-      options.binaries.gt,
-      [FORGE_ISSUE, FORGE_COMMENT, this.issueArgument(ref), ARG_BODY, body, FLAG_YES],
-      { cwd: options.cwd, purpose: "gt issue comment" },
+    await this.run(
+      options,
+      [FORGE_ISSUE, FORGE_COMMENT, this.issueArgument(ref), ARG_BODY, body],
+      "issue comment",
+      true,
     )
   }
 
   async createPullRequest(input: CreatePullRequestInput, options: ForgeCallOptions): Promise<ForgePullRequest> {
-    const url = await runOrThrow(
-      this.runner,
-      options.binaries.gt,
-      [
-        FORGE_PR,
-        FORGE_CREATE,
-        ARG_TITLE,
-        input.title,
-        ARG_BODY,
-        input.body,
-        ARG_BASE,
-        input.base,
-        ARG_HEAD,
-        input.head,
-        FLAG_YES,
-      ],
-      { cwd: options.cwd, purpose: "gt pr create" },
+    const url = await this.run(
+      options,
+      [FORGE_PR, FORGE_CREATE, ARG_TITLE, input.title, ARG_BODY, input.body, ARG_BASE, input.base, ARG_HEAD, input.head],
+      "pr create",
+      true,
     )
     const number = getPullRequestNumberFromUrl(url.split("\n").filter(Boolean).pop() ?? "")
-    if (!number) throw new HarnessError(`could not parse pull request number from gt output: ${url}`)
+    if (!number) {
+      throw new HarnessError(`could not parse pull request number from ${this.purposePrefix} output: ${url}`)
+    }
     return this.viewPullRequest(number, options)
   }
 
   async viewPullRequest(number: number, options: ForgeCallOptions): Promise<ForgePullRequest> {
-    const output = await runOrThrow(
-      this.runner,
-      options.binaries.gt,
-      [FORGE_PR, FORGE_VIEW, String(number), FLAG_JSON, GITEA_PR_JSON_FIELDS],
-      { cwd: options.cwd, purpose: "gt pr view" },
+    const fields = this.kind === FORGE_GITHUB ? GITHUB_PR_JSON_FIELDS : GITEA_PR_JSON_FIELDS
+    const output = await this.run(
+      options,
+      [FORGE_PR, FORGE_VIEW, String(number), FLAG_JSON, fields],
+      "pr view",
     )
     const pull = parseJsonOutput<{
       number?: number
       url?: string
+      headRefOid?: string
       head_sha?: string
       state?: string
       labels?: unknown
       merged?: boolean
       body?: string
-    }>(output, "gt pr view")
+    }>(output, `${this.purposePrefix} pr view`)
     return {
       number: pull.number ?? number,
       url: pull.url ?? "",
-      headSHA: pull.head_sha ?? "",
+      headSHA: (this.kind === FORGE_GITHUB ? pull.headRefOid : pull.head_sha) ?? "",
       state: normalizeState(pull.state, pull.merged),
       labels: normalizeLabels(pull.labels),
       body: pull.body ?? "",
@@ -380,22 +303,23 @@ class GiteaForge implements Forge {
   }
 
   async commentPullRequest(number: number, body: string, options: ForgeCallOptions): Promise<void> {
-    await runOrThrow(
-      this.runner,
-      options.binaries.gt,
-      [FORGE_PR, FORGE_COMMENT, String(number), ARG_BODY, body, FLAG_YES],
-      { cwd: options.cwd, purpose: "gt pr comment" },
+    await this.run(
+      options,
+      [FORGE_PR, FORGE_COMMENT, String(number), ARG_BODY, body],
+      "pr comment",
+      true,
     )
   }
 
   async getChecks(number: number, options: ForgeCallOptions): Promise<ForgeChecks> {
     const result = await this.runner(
-      options.binaries.gt,
+      this.binary(options),
       [FORGE_PR, FORGE_CHECKS, String(number), FLAG_JSON, CHECKS_JSON_FIELDS],
       { cwd: options.cwd },
     )
+    const purpose = `${this.purposePrefix} pr checks`
     try {
-      return evaluateChecks(parseJsonOutput<Array<{ name?: string; state?: string }>>(result.stdout, "gt pr checks"))
+      return evaluateChecks(parseJsonOutput<Array<{ name?: string; state?: string }>>(result.stdout, purpose))
     } catch (error) {
       return { green: false, detail: result.exitCode === 0 ? (error as Error).message : commandFailureDetail(result) }
     }
@@ -406,8 +330,7 @@ class GiteaForge implements Forge {
     const methodFlag = MERGE_METHOD_FLAGS[input.method]
     if (methodFlag) args.push(methodFlag)
     if (input.deleteBranch) args.push(ARG_DELETE_BRANCH)
-    args.push(FLAG_YES)
-    await runOrThrow(this.runner, options.binaries.gt, args, { cwd: options.cwd, purpose: "gt pr merge" })
+    await this.run(options, args, "pr merge", true)
   }
 }
 
@@ -415,9 +338,9 @@ class GiteaForge implements Forge {
 export function createForge(name: string, runner: CommandRunner): Forge {
   switch (name) {
     case FORGE_GITHUB:
-      return new GithubForge(runner)
+      return new CliForge(runner, FORGE_GITHUB)
     case FORGE_GITEA:
-      return new GiteaForge(runner)
+      return new CliForge(runner, FORGE_GITEA)
     case FORGE_LOCAL:
       return new LocalForge()
     default:

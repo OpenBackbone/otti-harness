@@ -1,3 +1,5 @@
+import { FORGE_GITHUB } from "../src/constants"
+
 export const TEST_SHA_A = "1111111111111111111111111111111111111111"
 export const TEST_SHA_B = "2222222222222222222222222222222222222222"
 export const TEST_TASK_REF = "acme/widget#42"
@@ -18,3 +20,14 @@ export const TEST_FAMILY_A = "deepseek"
 export const TEST_FAMILY_B = "openai"
 export const TEST_SESSION_ID = "session-test"
 export const TEST_LOCAL_REPO = "/workspace/local-repo"
+export const TEST_PULL_REQUEST = {
+  key: `${TEST_REPO_LABEL}#7`,
+  number: 7,
+  url: "https://github.com/acme/widget/pull/7",
+  forge: FORGE_GITHUB,
+  repo: TEST_REPO_LABEL,
+  worktreePath: TEST_WORKTREE_PATH,
+  title: "Add widget",
+  headSHA: TEST_SHA_A,
+  state: "open" as const,
+}

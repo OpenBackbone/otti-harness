@@ -10,6 +10,7 @@ import type { TaskState } from "../src/task/workflow"
 import {
   TEST_BRANCH,
   TEST_NOW,
+  TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
   TEST_SHA_A,
   TEST_SOURCE_REPO,
@@ -35,15 +36,7 @@ function createState(): TaskState {
     plan: "Plan",
     pullRequests: [
       {
-        key: `${TEST_REPO_LABEL}#7`,
-        number: 7,
-        url: "https://github.com/acme/widget/pull/7",
-        forge: FORGE_GITHUB,
-        repo: TEST_REPO_LABEL,
-        worktreePath: TEST_WORKTREE_PATH,
-        title: "Add widget",
-        headSHA: TEST_SHA_A,
-        state: "open",
+        ...TEST_PULL_REQUEST,
         review: {
           sha: TEST_SHA_A,
           reviewer: "reviewer",

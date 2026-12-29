@@ -11,8 +11,6 @@ import {
   SHA_PATTERN,
   STAGE_APPROVED,
   STAGE_FINISHED,
-  STAGE_PLANNED,
-  STAGE_REVIEWING,
   TOOL_NAMES,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
@@ -60,10 +58,13 @@ import {
   applyPlan,
   applyPullRequestHead,
   applyReview,
+  assertCanFinish,
+  assertCanOpenPullRequest,
   createTaskState,
   getActivePullRequest,
   getApprovalBlocker,
   getNextStep,
+  getReviewablePullRequest,
   type PullRequestState,
   type ReviewState,
   type TaskState,
@@ -377,14 +378,7 @@ export class TaskService {
 
   async openPullRequest(input: OpenPullRequestInput): Promise<string> {
     const state = await this.requireState()
-    if (state.stage !== STAGE_PLANNED) {
-      throw new HarnessError(
-        `cannot open a pull request in stage ${state.stage}; expected ${STAGE_PLANNED}`,
-      )
-    }
-    if (state.pullRequests.some((pr) => pr.state === "open")) {
-      throw new HarnessError("a pull request is already open; review and merge it before opening another")
-    }
+    assertCanOpenPullRequest(state)
     const title = input.title.trim()
     if (title.length === 0) throw new HarnessError("pull request title must not be empty")
     const worktree = findTargetWorktree(state, input.repo, this.workspaceRoot)
@@ -448,13 +442,7 @@ export class TaskService {
 
   async review(input: ReviewInput, context: ReviewContext): Promise<string> {
     const state = await this.requireState()
-    const pr = getActivePullRequest(state)
-    if (!pr || pr.state !== "open") throw new HarnessError("no open pull request to review")
-    if (state.stage !== STAGE_REVIEWING && state.stage !== STAGE_APPROVED) {
-      throw new HarnessError(
-        `cannot record a review in stage ${state.stage}; expected ${STAGE_REVIEWING} or ${STAGE_APPROVED}`,
-      )
-    }
+    const pr = getReviewablePullRequest(state)
     if (input.verdict !== VERDICT_APPROVE && input.verdict !== VERDICT_CHANGES) {
       throw new HarnessError(`unknown review verdict: ${input.verdict}; expected ${VERDICT_APPROVE} or ${VERDICT_CHANGES}`)
     }
@@ -593,14 +581,7 @@ export class TaskService {
 
   async finish(): Promise<string> {
     const state = await this.requireState()
-    if (state.stage !== STAGE_PLANNED) {
-      throw new HarnessError(
-        `cannot finish a task in stage ${state.stage}; expected ${STAGE_PLANNED}`,
-      )
-    }
-    if (state.pullRequests.some((pr) => pr.state === "open")) {
-      throw new HarnessError("cannot finish a task with an open pull request")
-    }
+    assertCanFinish(state)
     const binaries = this.options.binaries
     const leftovers: string[] = []
     for (const worktree of state.worktrees) {

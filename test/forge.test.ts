@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test"
-import type { CommandResult, CommandRunner } from "../src/command"
 import {
   CHECKS_JSON_FIELDS,
   FLAG_JSON,
@@ -20,31 +19,17 @@ import {
   TEST_SHA_A,
   TEST_TASK_REF,
 } from "./constants"
-
-interface RecordedCommand {
-  command: string
-  args: readonly string[]
-  cwd?: string
-}
-
-function makeRunner(
-  handler: (command: string, args: readonly string[]) => CommandResult | Promise<CommandResult>,
-): { runner: CommandRunner; commands: RecordedCommand[] } {
-  const commands: RecordedCommand[] = []
-  const runner: CommandRunner = async (command, args, options) => {
-    commands.push({ command, args, cwd: options?.cwd })
-    return handler(command, args)
-  }
-  return { runner, commands }
-}
-
-function ok(stdout: string): CommandResult {
-  return { exitCode: 0, stdout, stderr: "" }
-}
+import { makeRunner, ok } from "./helpers"
 
 const callOptions: ForgeCallOptions = {
   cwd: "/workspace",
   binaries: { git: "git", gh: "gh", gt: "gt" },
+}
+const createPullRequestInput = {
+  title: "Add widget",
+  body: "Body",
+  base: "main",
+  head: "42-add-widget",
 }
 
 describe("task reference parsing", () => {
@@ -129,10 +114,7 @@ describe("GitHub forge adapter", () => {
       return ok(pullJson)
     })
     const forge = createForge("github", runner)
-    const pull = await forge.createPullRequest(
-      { title: "Add widget", body: "Body", base: "main", head: "42-add-widget" },
-      callOptions,
-    )
+    const pull = await forge.createPullRequest(createPullRequestInput, callOptions)
     expect(pull).toEqual({
       number: 7,
       url: "https://github.com/acme/widget/pull/7",
@@ -241,10 +223,7 @@ describe("Gitea forge adapter", () => {
       labels: [],
     })
     await forge.commentIssue(TEST_TASK_REF, "Plan", callOptions)
-    const pull = await forge.createPullRequest(
-      { title: "Add widget", body: "Body", base: "main", head: "42-add-widget" },
-      callOptions,
-    )
+    const pull = await forge.createPullRequest(createPullRequestInput, callOptions)
     expect(pull.number).toBe(9)
     expect(pull.headSHA).toBe(TEST_SHA_A)
     expect(pull.labels).toEqual(["needs-human"])

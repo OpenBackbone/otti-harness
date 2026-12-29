@@ -51,6 +51,7 @@ import {
   TEST_GITEA_URL,
   TEST_GITHUB_URL,
   TEST_NOW,
+  TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
   TEST_SHA_A,
   TEST_SOURCE_REPO,
@@ -79,19 +80,7 @@ function buildState(stage: Stage): TaskState {
         forge: FORGE_GITHUB,
       },
     ],
-    pullRequests: [
-      {
-        key: `${TEST_REPO_LABEL}#7`,
-        number: 7,
-        url: "https://github.com/acme/widget/pull/7",
-        forge: FORGE_GITHUB,
-        repo: TEST_REPO_LABEL,
-        worktreePath: TEST_WORKTREE_PATH,
-        title: "Add widget",
-        headSHA: TEST_SHA_A,
-        state: "open",
-      },
-    ],
+    pullRequests: [TEST_PULL_REQUEST],
     activePullRequestKey: `${TEST_REPO_LABEL}#7`,
     createdAt: TEST_NOW,
     updatedAt: TEST_NOW,
@@ -183,20 +172,25 @@ describe("git diff parsing", () => {
 })
 
 describe("merge policy", () => {
+  const defaultPolicy = {
+    protectedPaths: ["AGENTS.md"],
+    generatedPaths: ["bun.lock"],
+    maxChangedLines: 20,
+    protectTests: true,
+  }
+
   test("passes a clean diff", () => {
     const violations = evaluateMergePolicy({
+      ...defaultPolicy,
       files: [{ status: "modified", path: "src/app.ts" }],
       numstat: [{ path: "src/app.ts", additions: 10, deletions: 2 }],
-      protectedPaths: ["AGENTS.md"],
-      generatedPaths: ["bun.lock"],
-      maxChangedLines: 20,
-      protectTests: true,
     })
     expect(violations).toEqual([])
   })
 
   test("flags protected paths, deleted tests, and oversized diffs while ignoring generated lines", () => {
     const violations = evaluateMergePolicy({
+      ...defaultPolicy,
       files: [
         { status: "modified", path: "AGENTS.md" },
         { status: "deleted", path: "tests/test_app.py" },
@@ -206,10 +200,6 @@ describe("merge policy", () => {
         { path: "src/app.ts", additions: 30, deletions: 0 },
         { path: "bun.lock", additions: 1000, deletions: 0 },
       ],
-      protectedPaths: ["AGENTS.md"],
-      generatedPaths: ["bun.lock"],
-      maxChangedLines: 20,
-      protectTests: true,
     })
     expect(violations).toEqual([
       "protected path: AGENTS.md",

@@ -6,10 +6,7 @@ import {
   TIMEOUT_FIELD,
 } from "../constants"
 import type { BackgroundShellOptions } from "../options"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
+import { isRecord } from "../validation"
 
 /** Returns the longest sleep duration in a shell command, in seconds, or zero when none has a numeric duration. */
 export function getLongestSleepSeconds(command: string): number {

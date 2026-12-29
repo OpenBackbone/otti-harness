@@ -24,6 +24,7 @@ import {
   TEST_TASK_REF,
   TEST_WORKTREE_PATH,
 } from "./constants"
+import { duplicateReadExchange } from "./helpers"
 
 type Hook = (event: Record<string, unknown>) => Promise<void> | void
 
@@ -275,22 +276,7 @@ describe("plugin setup", () => {
   test("runs the loop guard in the session context hook", async () => {
     const fake = createFakeContext()
     await setupPlugin(fake)
-    const messages = [
-      {
-        role: "assistant",
-        content: [
-          { type: "tool-call", id: "c1", name: "read", input: { path: "a.ts" } },
-          { type: "tool-call", id: "c2", name: "read", input: { path: "a.ts" } },
-        ],
-      },
-      {
-        role: "tool",
-        content: [
-          { type: "tool-result", id: "c1", name: "read", result: { type: "text", value: "same" } },
-          { type: "tool-result", id: "c2", name: "read", result: { type: "text", value: "same" } },
-        ],
-      },
-    ]
+    const messages = duplicateReadExchange()
     await fake.hooks.context!({
       sessionID: TEST_SESSION_ID,
       model: { providerID: "p", id: "m" },

@@ -33,12 +33,7 @@ import {
   TEST_SHA_B,
   TEST_TEMP_PREFIX,
 } from "./constants"
-
-interface RecordedCommand {
-  command: string
-  args: readonly string[]
-  cwd?: string
-}
+import { fail, ok, type RecordedCommand } from "./helpers"
 
 interface DiffFixture {
   nameStatus: string
@@ -75,14 +70,6 @@ class MemoryStorage implements KeyValueStorage {
   async set(_key: string, value: unknown): Promise<void> {
     this.value = value
   }
-}
-
-function ok(stdout: string): CommandResult {
-  return { exitCode: 0, stdout, stderr: "" }
-}
-
-function fail(stderr: string): CommandResult {
-  return { exitCode: 1, stdout: "", stderr }
 }
 
 function buildFakeForge(
@@ -275,6 +262,14 @@ async function createApprovedHarness(input: HarnessInput = {}) {
   )
   return harness
 }
+async function expectFamilyRejection(service: TaskService): Promise<void> {
+  await expect(
+    service.review(
+      { verdict: VERDICT_APPROVE },
+      { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+    ),
+  ).rejects.toThrow(/matches implementer family/)
+}
 
 describe("task service happy path", () => {
   test("runs start, plan, open, review, merge, and finish for a GitHub task", async () => {
@@ -426,12 +421,7 @@ describe("task service validation", () => {
       },
     })
     try {
-      await expect(
-        sameFamily.service.review(
-          { verdict: VERDICT_APPROVE },
-          { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
-        ),
-      ).rejects.toThrow(/matches implementer family/)
+      await expectFamilyRejection(sameFamily.service)
       await expect(
         sameFamily.service.review(
           { verdict: VERDICT_CHANGES },
@@ -448,12 +438,7 @@ describe("task service validation", () => {
       getSessionFamily: () => TEST_FAMILY_A,
     })
     try {
-      await expect(
-        sessionFamily.service.review(
-          { verdict: VERDICT_APPROVE },
-          { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
-        ),
-      ).rejects.toThrow(/matches implementer family/)
+      await expectFamilyRejection(sessionFamily.service)
     } finally {
       sessionFamily.cleanup()
     }
