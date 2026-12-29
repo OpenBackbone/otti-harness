@@ -1,0 +1,5 @@
+A	added.txt
+M	image.bin
+M	kept.txt
+R100	old.txt	new.txt
+D	removed.txt
