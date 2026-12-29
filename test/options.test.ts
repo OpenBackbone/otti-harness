@@ -1,0 +1,184 @@
+import { describe, expect, test } from "bun:test"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import {
+  DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
+  DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
+  DEFAULT_BASE_BRANCH,
+  DEFAULT_COMPACTION_INPUT_LIMIT,
+  DEFAULT_LOOP_GUARD_MESSAGES,
+  DEFAULT_MAX_CHANGED_LINES,
+  DEFAULT_MERGE_METHOD,
+  DEFAULT_NEEDS_HUMAN_LABELS,
+  DEFAULT_PROTECTED_PATHS,
+  DEFAULT_WORKTREE_ROOT,
+  FORGE_AUTO,
+  LOG_PREFIX,
+} from "../src/constants"
+import { InvalidOptionsError, parseOptions } from "../src/options"
+
+describe("plugin options", () => {
+  test("fills every default for an empty options object", () => {
+    const options = parseOptions({})
+    expect(options.task).toEqual({
+      enabled: true,
+      forge: FORGE_AUTO,
+      giteaHosts: [],
+      baseBranch: DEFAULT_BASE_BRANCH,
+      worktreeRoot: DEFAULT_WORKTREE_ROOT,
+      requirePlan: true,
+      requireReview: true,
+      requireCi: true,
+      mergeMethod: DEFAULT_MERGE_METHOD,
+      deleteBranchOnMerge: false,
+      protectedPaths: [...DEFAULT_PROTECTED_PATHS],
+      repositoryProtectedPaths: {},
+      generatedPaths: expect.any(Array),
+      maxChangedLines: DEFAULT_MAX_CHANGED_LINES,
+      protectTests: true,
+      needsHumanLabels: [...DEFAULT_NEEDS_HUMAN_LABELS],
+      requireCleanFinish: true,
+      deleteLocalBranchOnFinish: true,
+      autoCompact: false,
+    })
+    expect(options.guards.compactionCap).toEqual({
+      enabled: true,
+      inputLimit: DEFAULT_COMPACTION_INPUT_LIMIT,
+      exclude: [],
+    })
+    expect(options.guards.backgroundShell).toEqual({
+      enabled: true,
+      maxForegroundTimeoutMs: DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
+      minimumSleepSeconds: DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
+    })
+    expect(options.guards.loopGuard).toMatchObject({
+      enabled: true,
+      observeOnly: false,
+      modelPattern: /.*/i,
+      readDeduplication: { enabled: true, tools: new Set(["read"]) },
+      repeatDetection: {
+        enabled: true,
+        warnAt: 2,
+        correctAt: 3,
+        exemptTools: new Set(["question"]),
+      },
+      messages: DEFAULT_LOOP_GUARD_MESSAGES,
+      verdictLog: {
+        enabled: false,
+        directory: join(homedir(), ".local/share/opencode/otti-harness"),
+        retentionDays: 30,
+      },
+    })
+    expect(options.codingRules).toEqual({ enabled: true })
+    expect(options.reviewers).toEqual({ agents: {}, providerFamilies: {} })
+    expect(options.binaries).toEqual({ git: "git", gh: "gh", gt: "gt" })
+  })
+
+  test("accepts a complete custom configuration", () => {
+    const options = parseOptions({
+      task: {
+        enabled: false,
+        forge: "gitea",
+        giteaHosts: ["git.example.test"],
+        baseBranch: "trunk",
+        worktreeRoot: "worktrees",
+        requirePlan: false,
+        requireReview: false,
+        requireCi: false,
+        mergeMethod: "squash",
+        deleteBranchOnMerge: true,
+        protectedPaths: ["AGENTS.md", "deploy/**"],
+        repositoryProtectedPaths: { widget: ["src/secrets/**"] },
+        generatedPaths: ["bun.lock"],
+        maxChangedLines: 50,
+        protectTests: false,
+        needsHumanLabels: ["owner"],
+        requireCleanFinish: false,
+        deleteLocalBranchOnFinish: false,
+        autoCompact: true,
+      },
+      guards: {
+        compactionCap: { enabled: false, inputLimit: 1000, exclude: ["p/m"] },
+        backgroundShell: {
+          enabled: false,
+          maxForegroundTimeoutMs: 5000,
+          minimumSleepSeconds: 5,
+        },
+        loopGuard: {
+          enabled: false,
+          modelPattern: "^openai/",
+          observeOnly: true,
+          readDeduplication: { enabled: false, tools: ["grep"] },
+          repeatDetection: { enabled: false, warnAt: 4, correctAt: 5, exemptTools: ["read"] },
+          messages: {
+            unchangedRead: "same",
+            repeatWarning: "warn {tool} {count}",
+            repeatCorrection: "correct {tool} {count}",
+          },
+          verdictLog: {
+            enabled: true,
+            directory: "/tmp/otti-verdicts",
+            retentionDays: 7,
+          },
+        },
+      },
+      codingRules: { enabled: false },
+      reviewers: {
+        agents: { "reviewer-astra": "openai" },
+        providerFamilies: { "opencode-go": "deepseek" },
+      },
+      binaries: { git: "/usr/bin/git", gh: "/usr/bin/gh", gt: "/usr/bin/gt" },
+    })
+    expect(options.task.enabled).toBe(false)
+    expect(options.task.forge).toBe("gitea")
+    expect(options.task.giteaHosts).toEqual(["git.example.test"])
+    expect(options.task.repositoryProtectedPaths).toEqual({ widget: ["src/secrets/**"] })
+    expect(options.task.autoCompact).toBe(true)
+    expect(options.guards.compactionCap.inputLimit).toBe(1000)
+    expect(options.guards.loopGuard.modelPattern.test("openai/gpt")).toBe(true)
+    expect(options.guards.loopGuard.readDeduplication.tools.has("grep")).toBe(true)
+    expect(options.guards.loopGuard.verdictLog.enabled).toBe(true)
+    expect(options.codingRules.enabled).toBe(false)
+    expect(options.reviewers.agents["reviewer-astra"]).toBe("openai")
+    expect(options.binaries.gh).toBe("/usr/bin/gh")
+  })
+
+  test("expands a leading home directory prefix", () => {
+    const options = parseOptions({
+      guards: { loopGuard: { verdictLog: { directory: "~/verdicts" } } },
+    })
+    expect(options.guards.loopGuard.verdictLog.directory).toBe(join(homedir(), "verdicts"))
+  })
+
+  test("rejects invalid option types and ranges", () => {
+    const invalidInputs: unknown[] = [
+      null,
+      [],
+      "text",
+      { task: [] },
+      { task: { forge: "gitlab" } },
+      { task: { mergeMethod: "fast-forward" } },
+      { task: { maxChangedLines: 0 } },
+      { task: { maxChangedLines: 1.5 } },
+      { task: { baseBranch: "" } },
+      { task: { requirePlan: "yes" } },
+      { task: { protectedPaths: ["ok", ""] } },
+      { task: { repositoryProtectedPaths: { widget: "not-a-list" } } },
+      { reviewers: { agents: { reviewer: "" } } },
+      { guards: { compactionCap: { inputLimit: 0 } } },
+      { guards: { backgroundShell: { minimumSleepSeconds: 0 } } },
+      { guards: { loopGuard: { modelPattern: "[" } } },
+      { guards: { loopGuard: { repeatDetection: { warnAt: 1 } } } },
+      { guards: { loopGuard: { repeatDetection: { warnAt: 4, correctAt: 3 } } } },
+      { guards: { loopGuard: { verdictLog: { retentionDays: 0 } } } },
+      { codingRules: { enabled: "no" } },
+    ]
+    for (const input of invalidInputs) {
+      expect(() => parseOptions(input)).toThrow(InvalidOptionsError)
+    }
+  })
+
+  test("uses the plugin log prefix", () => {
+    expect(LOG_PREFIX).toBe("otti-harness:")
+  })
+})

@@ -1,0 +1,389 @@
+import { homedir } from "node:os"
+import { join } from "node:path"
+import {
+  DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
+  DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
+  DEFAULT_BASE_BRANCH,
+  DEFAULT_BINARIES,
+  DEFAULT_COMPACTION_INPUT_LIMIT,
+  DEFAULT_FORGE,
+  DEFAULT_GENERATED_PATHS,
+  DEFAULT_LOOP_GUARD_CORRECT_AT,
+  DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
+  DEFAULT_LOOP_GUARD_MESSAGES,
+  DEFAULT_LOOP_GUARD_MODEL_PATTERN,
+  DEFAULT_LOOP_GUARD_READ_TOOLS,
+  DEFAULT_LOOP_GUARD_RETENTION_DAYS,
+  DEFAULT_LOOP_GUARD_VERDICT_DIRECTORY,
+  DEFAULT_LOOP_GUARD_WARN_AT,
+  DEFAULT_MAX_CHANGED_LINES,
+  DEFAULT_MERGE_METHOD,
+  DEFAULT_NEEDS_HUMAN_LABELS,
+  DEFAULT_PROTECTED_PATHS,
+  DEFAULT_WORKTREE_ROOT,
+  FIRST_REPEAT_COUNT,
+  FORGE_NAMES,
+  HOME_DIRECTORY_PREFIX,
+  LOOP_GUARD_MODEL_FLAGS,
+  MERGE_METHODS,
+  MIN_RETENTION_DAYS,
+} from "./constants"
+
+export interface TaskOptions {
+  enabled: boolean
+  forge: string
+  giteaHosts: string[]
+  baseBranch: string
+  worktreeRoot: string
+  requirePlan: boolean
+  requireReview: boolean
+  requireCi: boolean
+  mergeMethod: string
+  deleteBranchOnMerge: boolean
+  protectedPaths: string[]
+  repositoryProtectedPaths: Record<string, string[]>
+  generatedPaths: string[]
+  maxChangedLines: number
+  protectTests: boolean
+  needsHumanLabels: string[]
+  requireCleanFinish: boolean
+  deleteLocalBranchOnFinish: boolean
+  autoCompact: boolean
+}
+
+export interface ReviewersOptions {
+  /** Maps an agent ID to its model family, overriding the model seen in the session. */
+  agents: Record<string, string>
+  /** Maps a provider ID to its model family; an unmapped provider is its own family. */
+  providerFamilies: Record<string, string>
+}
+
+export interface BinariesOptions {
+  git: string
+  gh: string
+  gt: string
+}
+
+export interface CompactionCapOptions {
+  enabled: boolean
+  inputLimit: number
+  exclude: string[]
+}
+
+export interface BackgroundShellOptions {
+  enabled: boolean
+  maxForegroundTimeoutMs: number
+  minimumSleepSeconds: number
+}
+
+export interface LoopGuardOptions {
+  enabled: boolean
+  modelPattern: RegExp
+  observeOnly: boolean
+  readDeduplication: { enabled: boolean; tools: ReadonlySet<string> }
+  repeatDetection: {
+    enabled: boolean
+    warnAt: number
+    correctAt: number
+    exemptTools: ReadonlySet<string>
+  }
+  messages: { unchangedRead: string; repeatWarning: string; repeatCorrection: string }
+  verdictLog: { enabled: boolean; directory: string; retentionDays: number }
+}
+
+export interface GuardsOptions {
+  compactionCap: CompactionCapOptions
+  backgroundShell: BackgroundShellOptions
+  loopGuard: LoopGuardOptions
+}
+
+export interface CodingRulesOptions {
+  enabled: boolean
+}
+
+export interface HarnessOptions {
+  task: TaskOptions
+  guards: GuardsOptions
+  codingRules: CodingRulesOptions
+  reviewers: ReviewersOptions
+  binaries: BinariesOptions
+}
+
+/** Raised when plugin options are missing a field or hold a value of the wrong type. */
+export class InvalidOptionsError extends Error {}
+
+function readRecord(value: unknown, field: string): Record<string, unknown> {
+  if (value === undefined) return {}
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new InvalidOptionsError(`${field} must be an object`)
+  }
+  return value as Record<string, unknown>
+}
+
+function readBoolean(value: unknown, field: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback
+  if (typeof value !== "boolean") throw new InvalidOptionsError(`${field} must be true or false`)
+  return value
+}
+
+function readString(value: unknown, field: string, fallback: string): string {
+  if (value === undefined) return fallback
+  if (typeof value !== "string" || value.length === 0) {
+    throw new InvalidOptionsError(`${field} must be a non-empty string`)
+  }
+  return value
+}
+
+function readStringArray(value: unknown, field: string, fallback: readonly string[]): string[] {
+  if (value === undefined) return [...fallback]
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.length === 0)) {
+    throw new InvalidOptionsError(`${field} must be a list of non-empty strings`)
+  }
+  return [...value]
+}
+
+function readStringMap(value: unknown, field: string): Record<string, string> {
+  const record = readRecord(value, field)
+  for (const [key, item] of Object.entries(record)) {
+    if (typeof item !== "string" || item.length === 0) {
+      throw new InvalidOptionsError(`${field}.${key} must be a non-empty string`)
+    }
+  }
+  return { ...(record as Record<string, string>) }
+}
+
+function readStringListMap(value: unknown, field: string): Record<string, string[]> {
+  const record = readRecord(value, field)
+  const result: Record<string, string[]> = {}
+  for (const [key, item] of Object.entries(record)) {
+    result[key] = readStringArray(item, `${field}.${key}`, [])
+  }
+  return result
+}
+
+function readInteger(value: unknown, field: string, fallback: number, minimum: number): number {
+  if (value === undefined) return fallback
+  if (typeof value !== "number" || !Number.isInteger(value) || value < minimum) {
+    throw new InvalidOptionsError(`${field} must be an integer of at least ${minimum}`)
+  }
+  return value
+}
+
+function readRegex(value: unknown, field: string, fallback: string, flags: string): RegExp {
+  const pattern = readString(value, field, fallback)
+  try {
+    return new RegExp(pattern, flags)
+  } catch (error) {
+    throw new InvalidOptionsError(`${field} is not a valid regular expression: ${(error as Error).message}`)
+  }
+}
+
+function expandHomeDirectory(directory: string): string {
+  if (!directory.startsWith(HOME_DIRECTORY_PREFIX)) return directory
+  return join(homedir(), directory.slice(HOME_DIRECTORY_PREFIX.length))
+}
+
+function parseTaskOptions(raw: unknown): TaskOptions {
+  const options = readRecord(raw, "task")
+  const forge = readString(options.forge, "task.forge", DEFAULT_FORGE)
+  if (!FORGE_NAMES.includes(forge as (typeof FORGE_NAMES)[number])) {
+    throw new InvalidOptionsError(`task.forge must be one of ${FORGE_NAMES.join(", ")}`)
+  }
+  const mergeMethod = readString(options.mergeMethod, "task.mergeMethod", DEFAULT_MERGE_METHOD)
+  if (!MERGE_METHODS.includes(mergeMethod as (typeof MERGE_METHODS)[number])) {
+    throw new InvalidOptionsError(`task.mergeMethod must be one of ${MERGE_METHODS.join(", ")}`)
+  }
+  return {
+    enabled: readBoolean(options.enabled, "task.enabled", true),
+    forge,
+    giteaHosts: readStringArray(options.giteaHosts, "task.giteaHosts", []),
+    baseBranch: readString(options.baseBranch, "task.baseBranch", DEFAULT_BASE_BRANCH),
+    worktreeRoot: readString(options.worktreeRoot, "task.worktreeRoot", DEFAULT_WORKTREE_ROOT),
+    requirePlan: readBoolean(options.requirePlan, "task.requirePlan", true),
+    requireReview: readBoolean(options.requireReview, "task.requireReview", true),
+    requireCi: readBoolean(options.requireCi, "task.requireCi", true),
+    mergeMethod,
+    deleteBranchOnMerge: readBoolean(options.deleteBranchOnMerge, "task.deleteBranchOnMerge", false),
+    protectedPaths: readStringArray(options.protectedPaths, "task.protectedPaths", DEFAULT_PROTECTED_PATHS),
+    repositoryProtectedPaths: readStringListMap(
+      options.repositoryProtectedPaths,
+      "task.repositoryProtectedPaths",
+    ),
+    generatedPaths: readStringArray(options.generatedPaths, "task.generatedPaths", DEFAULT_GENERATED_PATHS),
+    maxChangedLines: readInteger(
+      options.maxChangedLines,
+      "task.maxChangedLines",
+      DEFAULT_MAX_CHANGED_LINES,
+      1,
+    ),
+    protectTests: readBoolean(options.protectTests, "task.protectTests", true),
+    needsHumanLabels: readStringArray(
+      options.needsHumanLabels,
+      "task.needsHumanLabels",
+      DEFAULT_NEEDS_HUMAN_LABELS,
+    ),
+    requireCleanFinish: readBoolean(options.requireCleanFinish, "task.requireCleanFinish", true),
+    deleteLocalBranchOnFinish: readBoolean(
+      options.deleteLocalBranchOnFinish,
+      "task.deleteLocalBranchOnFinish",
+      true,
+    ),
+    autoCompact: readBoolean(options.autoCompact, "task.autoCompact", false),
+  }
+}
+
+function parseReviewersOptions(raw: unknown): ReviewersOptions {
+  const options = readRecord(raw, "reviewers")
+  return {
+    agents: readStringMap(options.agents, "reviewers.agents"),
+    providerFamilies: readStringMap(options.providerFamilies, "reviewers.providerFamilies"),
+  }
+}
+
+function parseBinariesOptions(raw: unknown): BinariesOptions {
+  const options = readRecord(raw, "binaries")
+  return {
+    git: readString(options.git, "binaries.git", DEFAULT_BINARIES.git),
+    gh: readString(options.gh, "binaries.gh", DEFAULT_BINARIES.gh),
+    gt: readString(options.gt, "binaries.gt", DEFAULT_BINARIES.gt),
+  }
+}
+
+function parseCompactionCapOptions(raw: unknown): CompactionCapOptions {
+  const options = readRecord(raw, "guards.compactionCap")
+  return {
+    enabled: readBoolean(options.enabled, "guards.compactionCap.enabled", true),
+    inputLimit: readInteger(
+      options.inputLimit,
+      "guards.compactionCap.inputLimit",
+      DEFAULT_COMPACTION_INPUT_LIMIT,
+      1,
+    ),
+    exclude: readStringArray(options.exclude, "guards.compactionCap.exclude", []),
+  }
+}
+
+function parseBackgroundShellOptions(raw: unknown): BackgroundShellOptions {
+  const options = readRecord(raw, "guards.backgroundShell")
+  return {
+    enabled: readBoolean(options.enabled, "guards.backgroundShell.enabled", true),
+    maxForegroundTimeoutMs: readInteger(
+      options.maxForegroundTimeoutMs,
+      "guards.backgroundShell.maxForegroundTimeoutMs",
+      DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
+      1,
+    ),
+    minimumSleepSeconds: readInteger(
+      options.minimumSleepSeconds,
+      "guards.backgroundShell.minimumSleepSeconds",
+      DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
+      1,
+    ),
+  }
+}
+
+function parseLoopGuardOptions(raw: unknown): LoopGuardOptions {
+  const options = readRecord(raw, "guards.loopGuard")
+  const read = readRecord(options.readDeduplication, "guards.loopGuard.readDeduplication")
+  const repeat = readRecord(options.repeatDetection, "guards.loopGuard.repeatDetection")
+  const messages = readRecord(options.messages, "guards.loopGuard.messages")
+  const log = readRecord(options.verdictLog, "guards.loopGuard.verdictLog")
+  const warnAt = readInteger(
+    repeat.warnAt,
+    "guards.loopGuard.repeatDetection.warnAt",
+    DEFAULT_LOOP_GUARD_WARN_AT,
+    FIRST_REPEAT_COUNT,
+  )
+  const correctAt = readInteger(
+    repeat.correctAt,
+    "guards.loopGuard.repeatDetection.correctAt",
+    DEFAULT_LOOP_GUARD_CORRECT_AT,
+    FIRST_REPEAT_COUNT,
+  )
+  if (correctAt < warnAt) {
+    throw new InvalidOptionsError("guards.loopGuard.repeatDetection.correctAt must not be below warnAt")
+  }
+  return {
+    enabled: readBoolean(options.enabled, "guards.loopGuard.enabled", true),
+    modelPattern: readRegex(
+      options.modelPattern,
+      "guards.loopGuard.modelPattern",
+      DEFAULT_LOOP_GUARD_MODEL_PATTERN,
+      LOOP_GUARD_MODEL_FLAGS,
+    ),
+    observeOnly: readBoolean(options.observeOnly, "guards.loopGuard.observeOnly", false),
+    readDeduplication: {
+      enabled: readBoolean(read.enabled, "guards.loopGuard.readDeduplication.enabled", true),
+      tools: new Set(
+        readStringArray(read.tools, "guards.loopGuard.readDeduplication.tools", DEFAULT_LOOP_GUARD_READ_TOOLS),
+      ),
+    },
+    repeatDetection: {
+      enabled: readBoolean(repeat.enabled, "guards.loopGuard.repeatDetection.enabled", true),
+      warnAt,
+      correctAt,
+      exemptTools: new Set(
+        readStringArray(
+          repeat.exemptTools,
+          "guards.loopGuard.repeatDetection.exemptTools",
+          DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
+        ),
+      ),
+    },
+    messages: {
+      unchangedRead: readString(
+        messages.unchangedRead,
+        "guards.loopGuard.messages.unchangedRead",
+        DEFAULT_LOOP_GUARD_MESSAGES.unchangedRead,
+      ),
+      repeatWarning: readString(
+        messages.repeatWarning,
+        "guards.loopGuard.messages.repeatWarning",
+        DEFAULT_LOOP_GUARD_MESSAGES.repeatWarning,
+      ),
+      repeatCorrection: readString(
+        messages.repeatCorrection,
+        "guards.loopGuard.messages.repeatCorrection",
+        DEFAULT_LOOP_GUARD_MESSAGES.repeatCorrection,
+      ),
+    },
+    verdictLog: {
+      enabled: readBoolean(log.enabled, "guards.loopGuard.verdictLog.enabled", false),
+      directory: expandHomeDirectory(
+        readString(
+          log.directory,
+          "guards.loopGuard.verdictLog.directory",
+          DEFAULT_LOOP_GUARD_VERDICT_DIRECTORY,
+        ),
+      ),
+      retentionDays: readInteger(
+        log.retentionDays,
+        "guards.loopGuard.verdictLog.retentionDays",
+        DEFAULT_LOOP_GUARD_RETENTION_DAYS,
+        MIN_RETENTION_DAYS,
+      ),
+    },
+  }
+}
+
+function parseGuardsOptions(raw: unknown): GuardsOptions {
+  const options = readRecord(raw, "guards")
+  return {
+    compactionCap: parseCompactionCapOptions(options.compactionCap),
+    backgroundShell: parseBackgroundShellOptions(options.backgroundShell),
+    loopGuard: parseLoopGuardOptions(options.loopGuard),
+  }
+}
+
+/** Validates the `opencode.json` plugin options and fills every default. */
+export function parseOptions(raw: unknown): HarnessOptions {
+  const options = readRecord(raw, "options")
+  const codingRules = readRecord(options.codingRules, "codingRules")
+  return {
+    task: parseTaskOptions(options.task),
+    guards: parseGuardsOptions(options.guards),
+    codingRules: { enabled: readBoolean(codingRules.enabled, "codingRules.enabled", true) },
+    reviewers: parseReviewersOptions(options.reviewers),
+    binaries: parseBinariesOptions(options.binaries),
+  }
+}

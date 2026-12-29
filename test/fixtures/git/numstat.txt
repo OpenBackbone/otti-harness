@@ -1,0 +1,5 @@
+1	0	added.txt
+-	-	image.bin
+1	1	kept.txt
+0	0	old.txt => new.txt
+0	1	removed.txt
