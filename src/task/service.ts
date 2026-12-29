@@ -534,7 +534,7 @@ export class TaskService {
     }
     await this.checkDiffPolicy(pr, worktree, baseBranch)
     if (pr.forge === FORGE_LOCAL) {
-      await this.mergeLocalBranch(worktree, state.branch, headSHA, baseBranch)
+      await this.mergeLocalBranch(worktree, headSHA, baseBranch)
     } else {
       await forge.mergePullRequest(
         {
@@ -648,7 +648,6 @@ export class TaskService {
 
   private async mergeLocalBranch(
     worktree: WorktreeState,
-    branch: string,
     headSHA: string,
     baseBranch: string,
   ): Promise<void> {
@@ -664,7 +663,7 @@ export class TaskService {
         `merge refused: source repository ${worktree.sourceRepo} is on ${current || "a detached HEAD"}; checkout ${baseBranch} first`,
       )
     }
-    await mergeFastForward(this.runner, binaries, worktree.sourceRepo, branch)
+    await mergeFastForward(this.runner, binaries, worktree.sourceRepo, headSHA)
     if (!(await isAncestor(this.runner, binaries, worktree.sourceRepo, headSHA, baseBranch))) {
       throw new HarnessError(
         `merge not complete: ${headSHA} is not reachable from ${baseBranch} in ${worktree.sourceRepo}`,
@@ -686,7 +685,9 @@ export class TaskService {
     )
     if (mergedRemote) return true
     const binaries = this.options.binaries
-    const hasOrigin = (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
+    const hasOrigin =
+      worktree.forge !== FORGE_LOCAL &&
+      (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
     const baseRef = getBaseRef(hasOrigin, this.options.task.baseBranch)
     return isAncestor(this.runner, binaries, worktree.sourceRepo, branchSha, baseRef)
   }
@@ -720,8 +721,9 @@ export class TaskService {
           branch,
           basename(spec.sourceRepo),
         )
-        if (spec.remoteUrl !== undefined) await fetchOrigin(this.runner, binaries, spec.sourceRepo)
-        const baseRef = getBaseRef(spec.remoteUrl !== undefined, this.options.task.baseBranch)
+        const hasOrigin = spec.forge !== FORGE_LOCAL && spec.remoteUrl !== undefined
+        if (hasOrigin) await fetchOrigin(this.runner, binaries, spec.sourceRepo)
+        const baseRef = getBaseRef(hasOrigin, this.options.task.baseBranch)
         await createWorktree(this.runner, binaries, spec.sourceRepo, worktreePath, branch, baseRef)
         created.push({ spec, path: worktreePath })
       }
@@ -767,7 +769,9 @@ export class TaskService {
     baseBranch: string,
   ): Promise<void> {
     const binaries = this.options.binaries
-    const hasOrigin = (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
+    const hasOrigin =
+      pr.forge !== FORGE_LOCAL &&
+      (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
     if (hasOrigin) await fetchOrigin(this.runner, binaries, worktree.path)
     const diff = await getDiffOutput(
       this.runner,

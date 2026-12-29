@@ -186,6 +186,7 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
 interface HarnessInput {
   task?: Record<string, unknown>
   reviewers?: Record<string, unknown>
+  remoteUrl?: string
   getSessionFamily?: (sessionID: string) => string | undefined
 }
 
@@ -194,7 +195,7 @@ function createHarness(input: HarnessInput = {}) {
   const sourceRepo = join(root, "widget")
   mkdirSync(sourceRepo, { recursive: true })
   const forge = input.task?.forge === FORGE_LOCAL ? FORGE_LOCAL : FORGE_GITHUB
-  const remoteUrl = forge === FORGE_LOCAL ? undefined : TEST_GITHUB_URL
+  const remoteUrl = input.remoteUrl ?? (forge === FORGE_LOCAL ? undefined : TEST_GITHUB_URL)
   const state: FakeForgeState = {
     issueState: "OPEN",
     issueTitle: "Add widget",
@@ -258,6 +259,13 @@ async function startTask(
 ): Promise<string> {
   return harness.service.start(
     { issue, repos: [harness.sourceRepo] },
+    { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+  )
+}
+
+async function startLocalTask(harness: ReturnType<typeof createHarness>): Promise<string> {
+  return harness.service.start(
+    { issue: "local", branch: TEST_BRANCH, repos: [harness.sourceRepo] },
     { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
   )
 }
@@ -368,10 +376,7 @@ describe("task service happy path", () => {
   test("runs the local forge flow without GitHub commands", async () => {
     const harness = createHarness({ task: { forge: FORGE_LOCAL } })
     try {
-      await harness.service.start(
-        { issue: "local", branch: TEST_BRANCH, repos: [harness.sourceRepo] },
-        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
-      )
+      await startLocalTask(harness)
       expect((await harness.service.loadState())?.stage).toBe(STAGE_STARTED)
       await harness.service.plan({ plan: "Local plan" })
       await harness.service.openPullRequest({ title: "Local change", body: "Body" })
@@ -399,7 +404,7 @@ describe("task service happy path", () => {
         harness.state.commands.some(
           (command) =>
             command.command === "git" &&
-            command.args.join(" ") === `merge --ff-only ${TEST_BRANCH}`,
+            command.args.join(" ") === `merge --ff-only ${TEST_SHA_A}`,
         ),
       ).toBe(true)
       expect((await harness.service.loadState())?.stage).toBe(STAGE_PLANNED)
@@ -407,6 +412,38 @@ describe("task service happy path", () => {
       expect((await harness.service.loadState())?.stage).toBe(STAGE_FINISHED)
       expect(harness.state.localBranchExists).toBe(false)
       expect(harness.state.commands.some((command) => command.command === "gh")).toBe(false)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("uses the local base branch for local forge tasks with an origin remote", async () => {
+    const harness = createHarness({
+      task: { forge: FORGE_LOCAL },
+      remoteUrl: TEST_GITHUB_URL,
+    })
+    try {
+      await startLocalTask(harness)
+      const worktreeAdd = harness.state.commands.find(
+        (command) =>
+          command.command === "git" &&
+          command.args[0] === "worktree" &&
+          command.args[1] === "add",
+      )
+      expect(worktreeAdd?.args[worktreeAdd.args.length - 1]).toBe("main")
+      expect(harness.state.commands.some((command) => command.args[0] === "fetch")).toBe(false)
+      await harness.service.plan({ plan: "Local plan" })
+      await harness.service.openPullRequest({ title: "Local change", body: "Body" })
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE },
+        { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+      )
+      await harness.service.merge({ sessionID: TEST_SESSION_ID })
+      const diffs = harness.state.commands.filter(
+        (command) => command.command === "git" && command.args.includes("--name-status"),
+      )
+      expect(diffs[diffs.length - 1]?.args).toContain("main...HEAD")
+      expect(harness.state.commands.some((command) => command.args[0] === "fetch")).toBe(false)
     } finally {
       harness.cleanup()
     }

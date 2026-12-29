@@ -97,9 +97,10 @@ When `branch` is omitted, it is derived from the issue number and title as
 `<number>-<slug>`. A branch is required when the task has no issue number,
 such as a local-forge task.
 
-The default branch is `main`. With a remote, branches start from
-`origin/<baseBranch>` and are pushed with upstream tracking; without a remote
-(local forge), they start from `<baseBranch>`.
+The default branch is `main`. With a non-local forge, branches start from
+`origin/<baseBranch>` and are pushed with upstream tracking. Local-forge tasks
+use the local `<baseBranch>` even when the repository has an origin remote, and
+local merges fast-forward `<baseBranch>` to the reviewed commit.
 
 ### Merge preflight
 
