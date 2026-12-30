@@ -6,6 +6,8 @@ import {
   STAGE_PLANNED,
   STAGE_REVIEWING,
   STAGE_STARTED,
+  TODO_KIND_IMPL,
+  TODO_KIND_STUB,
   TODO_SOURCE_FOLLOWUP,
   TODO_SOURCE_ISSUE,
   TODO_SOURCE_PLAN,
@@ -46,12 +48,16 @@ export type TodoSource =
   | typeof TODO_SOURCE_FOLLOWUP
   | typeof TODO_SOURCE_REVIEW
 
+/** Deliverable kind used to enforce merging stub PRs before implementation PRs. */
+export type TodoKind = typeof TODO_KIND_STUB | typeof TODO_KIND_IMPL
+
 /** One first-class tracked deliverable or follow-up item on a task. */
 export interface TaskTodo {
   id: string
   title: string
   status: TodoStatus
   source: TodoSource
+  kind?: TodoKind
   prKey?: string
   evidence?: string
   blockedBy?: string
@@ -67,6 +73,7 @@ export interface TaskNote {
 export interface AddTodoInput {
   title: string
   source?: TodoSource
+  kind?: TodoKind
   status?: TodoStatus
   blockedBy?: string
 }
@@ -390,6 +397,11 @@ export function getOpenTodos(_state: TaskState): TaskTodo[] {
 
 /** Reports whether any task todo is blocked waiting on human action. */
 export function hasBlockedTodos(_state: TaskState): boolean {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Reports whether any stub todo remains unmerged, gating implementation PRs behind merged stubs. */
+export function hasPendingStubTodos(_state: TaskState): boolean {
   throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
 }
 

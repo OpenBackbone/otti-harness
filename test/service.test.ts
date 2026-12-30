@@ -6,11 +6,13 @@ import type { CommandResult, CommandRunner } from "../src/command"
 import {
   FORGE_GITHUB,
   FORGE_LOCAL,
+  NOT_IMPLEMENTED_MESSAGE,
   STAGE_APPROVED,
   STAGE_FINISHED,
   STAGE_PLANNED,
   STAGE_REVIEWING,
   STAGE_STARTED,
+  TODO_ACTION_ADD,
   TOOL_NAMES,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
@@ -835,6 +837,62 @@ describe("task service session isolation", () => {
       ).rejects.toThrow(/network down/)
       expect(harness.state.prComments).toEqual([])
       expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_REVIEWING)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("rejects unimplemented stub inputs and methods before any side effects", async () => {
+    const harness = await createApprovedHarness()
+    try {
+      await expect(
+        harness.service.start(
+          { create: { title: "New", body: "Spec" } },
+          { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
+        ),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      expect(await harness.service.loadState("other-session")).toBeUndefined()
+
+      await expect(
+        harness.service.plan({ plan: "Updated", repos: ["."] }, { sessionID: TEST_SESSION_ID }),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      await expect(
+        harness.service.plan({ plan: "Updated", todos: ["T1"] }, { sessionID: TEST_SESSION_ID }),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      await expect(
+        harness.service.openPullRequest(
+          { title: "PR", body: "Body", todoIds: ["T1"] },
+          { sessionID: TEST_SESSION_ID },
+        ),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      await expect(
+        harness.service.review(
+          { verdict: VERDICT_APPROVE, followups: ["Add tests"] },
+          { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+        ),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+
+      await mergeAndMarkChecklistDone(harness)
+      await expect(
+        harness.service.finish({ sessionID: TEST_SESSION_ID }, { report: "Final report" }),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_PLANNED)
+
+      await expect(
+        harness.service.todo({ action: TODO_ACTION_ADD, title: "Follow up" }, { sessionID: TEST_SESSION_ID }),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      await expect(
+        harness.service.note({ note: "Remember this" }, { sessionID: TEST_SESSION_ID }),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      await expect(
+        harness.service.checkpoint({ note: "Before truncate" }, { sessionID: TEST_SESSION_ID }),
+      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+      await expect(harness.service.setManualMode(true, TEST_SESSION_ID)).rejects.toThrow(
+        NOT_IMPLEMENTED_MESSAGE,
+      )
+      await expect(harness.service.isManualMode(TEST_SESSION_ID)).rejects.toThrow(
+        NOT_IMPLEMENTED_MESSAGE,
+      )
     } finally {
       harness.cleanup()
     }

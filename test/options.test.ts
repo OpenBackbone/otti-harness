@@ -26,7 +26,7 @@ import {
   LOG_PREFIX,
 } from "../src/constants"
 import { InvalidOptionsError, parseOptions } from "../src/options"
-import { TEST_CUSTOM_IDENTITY_OPTIONS } from "./constants"
+import { TEST_CUSTOM_DISCUSSION_AGENTS, TEST_CUSTOM_IDENTITY_OPTIONS } from "./constants"
 
 describe("plugin options", () => {
   test("fills every default for an empty options object", () => {
@@ -125,7 +125,7 @@ describe("plugin options", () => {
         requireCleanFinish: false,
         deleteLocalBranchOnFinish: false,
         autoCompact: true,
-        discussionAgents: ["plan", "architect"],
+        discussionAgents: [...TEST_CUSTOM_DISCUSSION_AGENTS],
         deterministicTruncation: false,
         closeIssueOnFinish: false,
         idleGuard: false,
@@ -168,7 +168,7 @@ describe("plugin options", () => {
     expect(options.task.giteaHosts).toEqual(["git.example.test"])
     expect(options.task.repositoryProtectedPaths).toEqual({ widget: ["src/secrets/**"] })
     expect(options.task.autoCompact).toBe(true)
-    expect(options.task.discussionAgents).toEqual(["plan", "architect"])
+    expect(options.task.discussionAgents).toEqual(TEST_CUSTOM_DISCUSSION_AGENTS)
     expect(options.task.deterministicTruncation).toBe(false)
     expect(options.task.closeIssueOnFinish).toBe(false)
     expect(options.task.idleGuard).toBe(false)

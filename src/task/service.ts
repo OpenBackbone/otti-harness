@@ -22,6 +22,7 @@ import type { HarnessOptions } from "../options"
 import {
   createForge,
   parseTaskRef,
+  type CreateIssueInput,
   type Forge,
   type ForgeCallOptions,
   type ForgeIssue,
@@ -124,16 +125,9 @@ export interface TaskCallContext {
   agent?: string
 }
 
-/** Issue creation payload when graduating a discussion into an executable issue. */
-export interface StartCreateIssueInput {
-  title: string
-  body: string
-  labels?: string[]
-}
-
 export interface StartInput {
   issue?: string
-  create?: StartCreateIssueInput
+  create?: CreateIssueInput
   branch?: string
   repos?: string[]
 }
@@ -395,6 +389,7 @@ export class TaskService {
   }
 
   async start(input: StartInput, context: StartContext): Promise<string> {
+    if (input.create !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
     const existing = await this.store.load(context.sessionID)
     if (existing && existing.stage !== STAGE_FINISHED) {
       throw new HarnessError(
@@ -437,6 +432,9 @@ export class TaskService {
   }
 
   async plan(input: PlanInput, context?: TaskCallContext): Promise<string> {
+    if (input.repos !== undefined || input.todos !== undefined) {
+      throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    }
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
     const updated = applyPlan(state, input.plan.trim(), this.now())
@@ -453,6 +451,7 @@ export class TaskService {
   }
 
   async openPullRequest(input: OpenPullRequestInput, context?: TaskCallContext): Promise<string> {
+    if (input.todoIds !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
     assertCanOpenPullRequest(state)
@@ -518,6 +517,7 @@ export class TaskService {
   }
 
   async review(input: ReviewInput, context: ReviewContext): Promise<string> {
+    if (input.followups !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
     const resolved = await this.requireResolved(context.sessionID)
     const state = resolved.state
     const pr = getReviewablePullRequest(state)
@@ -635,7 +635,8 @@ export class TaskService {
     return formatTaskSummary(updated)
   }
 
-  async finish(context?: TaskCallContext, _input?: FinishInput): Promise<string> {
+  async finish(context?: TaskCallContext, input?: FinishInput): Promise<string> {
+    if (input?.report !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
     assertCanFinish(state)

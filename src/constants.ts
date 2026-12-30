@@ -10,9 +10,6 @@ export const TOOL_NAMESPACE_DESCRIPTION = "otti-harness deterministic task workf
 export const TOOL_NAMES = {
   taskStart: "task_start",
   taskPlan: "task_plan",
-  taskTodo: "task_todo",
-  taskNote: "task_note",
-  taskCheckpoint: "task_checkpoint",
   taskOpenPr: "task_open_pr",
   taskReview: "task_review",
   taskMerge: "task_merge",
@@ -23,24 +20,18 @@ export const TOOL_NAMES = {
 /** Tool descriptions shown to the model; each names its place in the workflow. */
 export const TOOL_DESCRIPTIONS = {
   taskStart:
-    "Start or attach a task: verify or create the issue, snapshot its spec, and hydrate any persisted issue state.",
+    "Start a task: verify the issue, create one worktree per repo on the task branch, and record the task. Call before any edit in a new task.",
   taskPlan:
-    "Record the implementation plan as an Auto-Plan comment, register todos, create task worktrees, and unlock edits (build mode only).",
-  taskTodo:
-    "Add a follow-up/review todo or update a todo's status with completion evidence; todos cannot be silently deleted.",
-  taskNote:
-    "Save a concise research finding, decision, or caveat into durable task state and persist it to the task issue.",
-  taskCheckpoint:
-    "Persist an optional note into durable task state and trigger deterministic context truncation.",
+    "Record the implementation plan as an Auto-Plan comment on the task issue and unlock edits in the task worktrees.",
   taskOpenPr:
-    "Push the task branch, check the diff policy, open the pull request linked to todos, and move the task to reviewing.",
+    "Push the task branch, check the diff policy, open the pull request, and move the task to reviewing.",
   taskReview:
     "Record a reviewer verdict for the current pull request head. The reviewer must come from a different model family than the implementer.",
   taskMerge:
-    "Run the merge preflight (approval at the current head, CI green, policy, labels) and merge the approved pull request unless /manual mode is active.",
+    "Run the merge preflight (approval at the current head, CI green, policy, labels) and merge the approved pull request.",
   taskFinish:
-    "Verify all todos are done and worktrees are clean, remove task worktrees and merged local branches, post the final report, and close the issue.",
-  taskStatus: "Show the active task stage, mode, todos, worktrees, pull requests, notes, and next step.",
+    "Remove clean task worktrees and local branches, then mark the task finished.",
+  taskStatus: "Show the active task stage, worktrees, pull requests, and next step.",
 } as const
 
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
@@ -113,6 +104,9 @@ export const TODO_SOURCES = [
   TODO_SOURCE_REVIEW,
 ] as const
 export const TODO_ID_PREFIX = "T"
+export const TODO_KIND_STUB = "stub"
+export const TODO_KIND_IMPL = "impl"
+export const TODO_KINDS = [TODO_KIND_STUB, TODO_KIND_IMPL] as const
 export const TODO_ACTION_ADD = "add"
 export const TODO_ACTION_UPDATE = "update"
 export const TODO_ACTIONS = [TODO_ACTION_ADD, TODO_ACTION_UPDATE] as const
@@ -187,7 +181,6 @@ export const FORGE_CREATE = "create"
 export const FORGE_VIEW = "view"
 export const FORGE_COMMENT = "comment"
 export const FORGE_LIST = "list"
-export const FORGE_EDIT = "edit"
 export const FORGE_CLOSE = "close"
 export const FORGE_CHECKS = "checks"
 export const FORGE_MERGE = "merge"
