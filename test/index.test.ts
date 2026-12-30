@@ -205,9 +205,13 @@ async function setupPlugin(fake: ReturnType<typeof createFakeContext>): Promise<
 }
 
 /** Creates and sets up a plugin context with a planned local-forge task. */
-async function setupPlannedLocalTaskContext(): Promise<ReturnType<typeof createFakeContext>> {
+async function setupPlannedLocalTaskContext(
+  input: FakeContextOptions = {},
+): Promise<ReturnType<typeof createFakeContext>> {
   const fake = createFakeContext({
-    initialState: buildTaskState({ issueForge: FORGE_LOCAL, plan: "Plan" }),
+    ...input,
+    initialState: input.initialState ?? buildTaskState({ issueForge: FORGE_LOCAL, plan: "Plan" }),
+    sessions: input.sessions ?? {},
   })
   await setupPlugin(fake)
   return fake
@@ -362,6 +366,9 @@ describe("plugin setup", () => {
     await fake.hooks.prompt!({ sessionID: TEST_SESSION_ID })
     expect(fake.instructionPuts.at(-1)?.value).toContain("stage reviewing")
     expect(fake.instructionPuts.at(-1)?.value).toContain("Names a stranger can read")
+    // No reviewers are configured in this context, so autonomous merge guidance must be withheld.
+    expect(fake.instructionPuts.at(-1)?.value).toContain("No cross-family reviewer is available")
+    expect(fake.instructionPuts.at(-1)?.value).not.toContain("merge approved PRs autonomously")
   })
 
   test("injects the worker brief and coding rules into a child worker session", async () => {
@@ -404,10 +411,16 @@ describe("plugin setup", () => {
     expect(fake.syntheticCalls.at(-1)?.text).toContain("Manual oversight mode is on.")
     await manual.execute({ sessionID: TEST_SESSION_ID, prompt: { text: "" } })
     expect(fake.syntheticCalls.at(-1)?.text).toContain("Manual oversight mode is now off")
+
+    await manual.execute({ sessionID: TEST_SESSION_ID, prompt: { text: "onn" } })
+    expect(fake.syntheticCalls.at(-1)?.text).toContain('Unknown argument "onn"')
+    expect((fake.storage.get(getSessionTaskStorageKey(TEST_SESSION_ID)) as TaskState).manualMode).toBe(false)
   })
 
   test("nudges an idle active task at most once until the next prompt or tool call", async () => {
-    const fake = await setupPlannedLocalTaskContext()
+    const fake = await setupPlannedLocalTaskContext({
+      rawOptions: { reviewers: { agents: { "reviewer-x": TEST_FAMILY_B } } },
+    })
     await fake.hooks["experimental.idle"]!({
       sessionID: TEST_SESSION_ID,
       background: [{ kind: "shell" }],
@@ -416,7 +429,8 @@ describe("plugin setup", () => {
 
     await fake.hooks["experimental.idle"]!({ sessionID: TEST_SESSION_ID, background: [] })
     expect(fake.syntheticCalls).toHaveLength(1)
-    expect(fake.syntheticCalls[0]?.text).toContain("idle at stage planned")
+    expect(fake.syntheticCalls[0]?.text).toContain(TEST_TASK_REF)
+    expect(fake.syntheticCalls[0]?.text).toContain("Next:")
     await fake.hooks["experimental.idle"]!({ sessionID: TEST_SESSION_ID, background: [] })
     expect(fake.syntheticCalls).toHaveLength(1)
 
@@ -431,6 +445,20 @@ describe("plugin setup", () => {
     })
     await fake.hooks["experimental.idle"]!({ sessionID: TEST_SESSION_ID, background: [] })
     expect(fake.syntheticCalls).toHaveLength(3)
+  })
+
+  test("does not nudge discussion-mode or subagent sessions when idle", async () => {
+    const discussion = await setupPlannedLocalTaskContext({
+      sessions: { [TEST_SESSION_ID]: { agent: "Plan" } },
+    })
+    await discussion.hooks["experimental.idle"]!({ sessionID: TEST_SESSION_ID, background: [] })
+    expect(discussion.syntheticCalls).toHaveLength(0)
+
+    const child = await setupPlannedLocalTaskContext({
+      sessions: { "child-1": { agent: "worker", parentID: TEST_SESSION_ID } },
+    })
+    await child.hooks["experimental.idle"]!({ sessionID: "child-1", background: [] })
+    expect(child.syntheticCalls).toHaveLength(0)
   })
 
   test("propagates parent session lookup failures during edit invalidation", async () => {

@@ -2,13 +2,10 @@ import { Plugin } from "@opencode/plugin"
 import { existsSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { createBunCommandRunner, type CommandRunner } from "./command"
+import { createBunCommandRunner } from "./command"
 import {
   DEFAULT_MAX_IDLE_NUDGES,
   DIRECT_FORGE_MERGE_DENIAL,
-  FORGE_API,
-  FORGE_API_USER_ENDPOINT,
-  FORGE_GITEA,
   FORGE_LOCAL,
   IDLE_NUDGE_DESCRIPTION,
   INSTRUCTION_ENTRY_KEY,
@@ -59,7 +56,7 @@ import {
   type LoopGuardOptions,
 } from "./options"
 import { getModelFamily, getEditDenial, isEditTool } from "./task/policy"
-import { createForge, normalizeIssueAuthor } from "./task/forge"
+import { createForge } from "./task/forge"
 import {
   formatRootInstruction,
   formatSubagentBrief,
@@ -68,10 +65,9 @@ import {
   resolveSubagentRole,
   type ReviewerCandidate,
 } from "./task/instructions"
-import { TaskService } from "./task/service"
+import { TaskService, isDiscussionAgent } from "./task/service"
 import { TaskStore } from "./task/store"
 import { registerTaskTools, type TaskToolEditor } from "./task/tools"
-import { getNextStep } from "./task/workflow"
 
 /** The OpenCode plugin context type for the promise API. */
 type PluginContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0]
@@ -146,39 +142,22 @@ async function getParentSessionID(
   }
 }
 
-/** Reads the agent name for a session, defaulting to an empty string when unavailable. */
+/** Reads the agent name for a session; lookup failures propagate like parent-session failures. */
 async function getSessionAgent(ctx: PluginContext, sessionID: string): Promise<string> {
   try {
     const session = await ctx.session.get({ sessionID: sessionID as never })
     return typeof session.agent === "string" && session.agent.length > 0 ? session.agent : ""
-  } catch {
-    return ""
+  } catch (error) {
+    throw new Error(
+      `failed to look up agent for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
   }
 }
 
-/** Builds reviewer candidates from the configured reviewer-agent families, if any. */
-function buildReviewerCandidates(options: HarnessOptions): ReviewerCandidate[] | undefined {
-  const candidates = Object.entries(options.reviewers.agents).map(([id, family]) => ({ id, family }))
-  return candidates.length > 0 ? candidates : undefined
-}
-
-/** Resolves the forge account login for a cwd through the forge CLI, when available. */
-async function getConfiguredForgeAuthor(
-  runner: CommandRunner,
-  options: HarnessOptions,
-  forge: string,
-  cwd: string,
-): Promise<string | undefined> {
-  if (forge === FORGE_LOCAL) return undefined
-  const binary = forge === FORGE_GITEA ? options.binaries.gt : options.binaries.gh
-  try {
-    const result = await runner(binary, [FORGE_API, FORGE_API_USER_ENDPOINT], { cwd })
-    if (result.exitCode !== 0) return undefined
-    const login = normalizeIssueAuthor(JSON.parse(result.stdout))
-    return login.length > 0 ? login : undefined
-  } catch {
-    return undefined
-  }
+/** Builds reviewer candidates from the configured reviewer-agent families, possibly empty. */
+function buildReviewerCandidates(options: HarnessOptions): ReviewerCandidate[] {
+  return Object.entries(options.reviewers.agents).map(([id, family]) => ({ id, family }))
 }
 
 async function syncSessionInstruction(
@@ -206,7 +185,7 @@ async function syncSessionInstruction(
       value += NOTE_SEPARATOR + getCodingRules()
     }
   } else {
-    const isDiscussionMode = options.task.discussionAgents.includes(agent)
+    const isDiscussionMode = isDiscussionAgent(agent, options.task.discussionAgents)
     const manualMode =
       (await store.loadManualMode(resolved.sessionID ?? sessionID)) ?? state.manualMode ?? false
     value = formatRootInstruction({
@@ -253,7 +232,6 @@ async function registerTaskWorkflow(
     workspaceRoot: ctx.location.directory,
     getSessionFamily: (sessionID) => getSessionFamily(ctx, options, sessionID),
     getParentSessionID: (sessionID) => getParentSessionID(ctx, sessionID),
-    getForgeAuthor: (forge, cwd) => getConfiguredForgeAuthor(runner, options, forge, cwd),
     compactSession: async (sessionID) => {
       await ctx.session.compact({ sessionID: sessionID as never })
     },
@@ -271,15 +249,29 @@ async function registerTaskWorkflow(
       description: MANUAL_COMMAND_DESCRIPTION,
       execute: async (invocation) => {
         const arg = invocation.prompt.text.trim().toLowerCase()
-        let enabled: boolean
-        if (arg === MANUAL_COMMAND_ARG_ON) enabled = true
-        else if (arg === MANUAL_COMMAND_ARG_OFF) enabled = false
-        else if (arg === MANUAL_COMMAND_ARG_STATUS) enabled = await service.isManualMode(invocation.sessionID)
-        else enabled = !(await service.isManualMode(invocation.sessionID))
-        const report =
-          arg === MANUAL_COMMAND_ARG_STATUS
-            ? `Manual oversight mode is ${enabled ? "on" : "off"}.`
-            : await service.setManualMode(enabled, invocation.sessionID)
+        let report: string
+        switch (arg) {
+          case MANUAL_COMMAND_ARG_ON:
+            report = await service.setManualMode(true, invocation.sessionID)
+            break
+          case MANUAL_COMMAND_ARG_OFF:
+            report = await service.setManualMode(false, invocation.sessionID)
+            break
+          case MANUAL_COMMAND_ARG_STATUS:
+            report = `Manual oversight mode is ${(await service.isManualMode(invocation.sessionID)) ? "on" : "off"}.`
+            break
+          case "":
+            report = await service.setManualMode(
+              !(await service.isManualMode(invocation.sessionID)),
+              invocation.sessionID,
+            )
+            break
+          default:
+            report =
+              `Unknown argument "${arg}" for /manual; usage: /manual [on|off|status] with no argument to toggle. ` +
+              `Manual oversight mode is currently ${(await service.isManualMode(invocation.sessionID)) ? "on" : "off"}.`
+            break
+        }
         await ctx.session.synthetic({ sessionID: invocation.sessionID, text: report })
         await syncSessionInstruction(ctx, options, store, invocation.sessionID, getCodingRules)
       },
@@ -313,13 +305,25 @@ async function registerTaskWorkflow(
       if (event.background.length > 0) return
       const resolved = await store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
       if (!resolved || resolved.state.stage === STAGE_FINISHED) return
+      // Only the root build session gets nudged: discussion is read-only and subagents inherit the root task.
+      if (await getParentSessionID(ctx, event.sessionID)) return
+      const agent = await getSessionAgent(ctx, event.sessionID)
+      if (isDiscussionAgent(agent, options.task.discussionAgents)) return
       const nudges = idleNudges.get(event.sessionID) ?? 0
       if (nudges >= DEFAULT_MAX_IDLE_NUDGES) return
       idleNudges.set(event.sessionID, nudges + 1)
       const state = resolved.state
+      const manualMode =
+        (await store.loadManualMode(resolved.sessionID ?? event.sessionID)) ?? state.manualMode ?? false
       await ctx.session.synthetic({
         sessionID: event.sessionID,
-        text: `Task ${state.taskRef} is idle at stage ${state.stage}. Next: ${getNextStep(state)}`,
+        text: formatRootInstruction({
+          state,
+          agent,
+          isDiscussionMode: false,
+          manualMode,
+          reviewers: buildReviewerCandidates(options),
+        }),
         description: IDLE_NUDGE_DESCRIPTION,
       })
     })
