@@ -46,6 +46,7 @@ import {
   REVIEW_VERDICT_CHANGES_LINE,
   REVIEW_VERDICT_PREFIX,
   SHA_PATTERN,
+  SKIP_LINE_BREAK_PATTERN,
   SKIP_MARKER_PATTERNS,
   SOURCE_SUFFIXES,
   STAGE_APPROVED,
@@ -99,7 +100,7 @@ export function normalizePath(path: string): string {
 }
 
 /** Returns the regex body of a glob: `**` crosses directories, `*` and `?` stay in one segment. */
-function globToRegExp(pattern: string): RegExp {
+function globToRegExp(pattern: string, caseInsensitive = false): RegExp {
   const normalized = normalizePath(pattern)
   let source = "^"
   let index = 0
@@ -128,17 +129,21 @@ function globToRegExp(pattern: string): RegExp {
     source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&")
     index++
   }
-  return new RegExp(`${source}$`)
+  return new RegExp(`${source}$`, caseInsensitive ? "i" : "")
 }
 
 /** Reports whether a slash-separated path matches a glob pattern. */
-export function matchesGlob(pattern: string, path: string): boolean {
-  return globToRegExp(pattern).test(normalizePath(path))
+export function matchesGlob(pattern: string, path: string, caseInsensitive = false): boolean {
+  return globToRegExp(pattern, caseInsensitive).test(normalizePath(path))
 }
 
 /** Reports whether a path matches any configured glob. */
-export function matchesAnyGlob(patterns: readonly string[], path: string): boolean {
-  return patterns.some((pattern) => matchesGlob(pattern, path))
+export function matchesAnyGlob(
+  patterns: readonly string[],
+  path: string,
+  caseInsensitive = false,
+): boolean {
+  return patterns.some((pattern) => matchesGlob(pattern, path, caseInsensitive))
 }
 
 /** Reports whether a path is under a test directory or has a test file name. */
@@ -146,7 +151,7 @@ export function isTestPath(path: string): boolean {
   const normalized = normalizePath(path)
   const segments = normalized.split("/")
   const directories = segments.slice(0, -1)
-  if (directories.some((segment) => TEST_DIRECTORY_NAMES.has(segment))) return true
+  if (directories.some((segment) => TEST_DIRECTORY_NAMES.has(segment.toLowerCase()))) return true
   const name = segments[segments.length - 1] ?? ""
   return TEST_FILE_PATTERNS.some((pattern) => pattern.test(name))
 }
@@ -270,7 +275,7 @@ export function evaluateMergePolicy(input: {
   if (input.files.length === 0) violations.push("empty diff")
   for (const file of input.files) {
     for (const path of getChangePaths(file)) {
-      if (matchesAnyGlob(input.protectedPaths, path)) violations.push(`protected path: ${path}`)
+      if (matchesAnyGlob(input.protectedPaths, path, true)) violations.push(`protected path: ${path}`)
     }
     if (!input.protectTests) continue
     if (file.status === "deleted" && isTestPath(file.path)) {
@@ -286,7 +291,7 @@ export function evaluateMergePolicy(input: {
     }
   }
   const changedLines = input.numstat
-    .filter((entry) => !matchesAnyGlob(input.generatedPaths, entry.path))
+    .filter((entry) => !matchesAnyGlob(input.generatedPaths, entry.path, true))
     .reduce((total, entry) => total + entry.additions + entry.deletions, 0)
   if (changedLines > input.maxChangedLines) {
     violations.push(`over ${input.maxChangedLines} changed non-generated lines: ${changedLines}`)
@@ -404,9 +409,14 @@ export function getAddedDiffLines(diffText: string): AddedLine[] {
 export function checkSkipMarkers(diffText: string, generatedPaths: readonly string[]): string[] {
   const violations: string[] = []
   for (const added of getAddedDiffLines(diffText)) {
-    if (matchesAnyGlob(generatedPaths, added.path)) continue
+    if (matchesAnyGlob(generatedPaths, added.path, true)) continue
     if (!SOURCE_SUFFIXES.has(extname(normalizePath(added.path)).toLowerCase())) continue
-    if (!SKIP_MARKER_PATTERNS.some((pattern) => pattern.test(added.text))) continue
+    const pieces = added.text.split(SKIP_LINE_BREAK_PATTERN)
+    if (
+      !pieces.some((piece) => SKIP_MARKER_PATTERNS.some((pattern) => pattern.test(piece)))
+    ) {
+      continue
+    }
     violations.push(`added skip/ignore marker: ${added.path}:${added.line}: ${added.text.trim()}`)
   }
   return violations
@@ -571,7 +581,8 @@ export function computeSpecHash(title: string, body: string): string {
     .digest(FINGERPRINT_ENCODING)
 }
 
-function matchOpeningFence(line: string): string | undefined {
+/** Matches an opening CommonMark fenced code block line and returns its marker, if valid. */
+export function matchOpeningFence(line: string): string | undefined {
   const match = FENCE_OPEN_PATTERN.exec(line)
   if (!match) return undefined
   const [, marker, info] = match
@@ -579,7 +590,8 @@ function matchOpeningFence(line: string): string | undefined {
   return marker
 }
 
-function isClosingFence(line: string, activeFence: string): boolean {
+/** Reports whether a line closes an active CommonMark fenced code block. */
+export function isClosingFence(line: string, activeFence: string): boolean {
   const match = FENCE_CLOSE_PATTERN.exec(line)
   if (!match) return false
   const marker = match[1]

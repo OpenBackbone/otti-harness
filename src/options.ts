@@ -59,7 +59,7 @@ export interface TaskOptions {
 }
 
 export interface ReviewersOptions {
-  /** Maps an agent ID to its model family, overriding the model seen in the session. */
+  /** Maps an agent ID to a fallback model family when the session does not report one. */
   agents: Record<string, string>
   /** Maps a provider ID to its model family; an unmapped provider is its own family. */
   providerFamilies: Record<string, string>

@@ -161,14 +161,29 @@ export const DEFAULT_BASE_BRANCH = "main"
 export const DEFAULT_WORKTREE_ROOT = ".worktrees"
 export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
-export const DEFAULT_PROTECTED_PATHS = [
+const SENSITIVE_PATH_NAMES = [
+  "auth",
+  "authn",
+  "authz",
+  "authentication",
+  "authorization",
+  "oauth",
+  "sso",
+  "rbac",
+  "security",
+  "crypto",
+  "secret",
+  "secrets",
+  "credential",
+  "credentials",
+  "migration",
+  "migrations",
+  "alembic",
+] as const
+const PROTECTED_PATH_BASENAMES = [
   "AGENTS.md",
   "SKILL.md",
   "CODEOWNERS",
-  "skills/**",
-  ".opencode/**",
-  ".gitea/**",
-  ".github/**",
   "opencode.json",
   "opencode.jsonc",
   ".jscpd.json",
@@ -197,26 +212,35 @@ export const DEFAULT_PROTECTED_PATHS = [
   "Dockerfile",
   "Dockerfile.*",
   "*.Dockerfile",
-  "compose*.yml",
-  "compose*.yaml",
-  "docker-compose*.yml",
-  "docker-compose*.yaml",
-  "deploy/**",
-  "migrations/**",
-  "**/migrations/**",
-  "*auth*/**",
-  "*secret*/**",
-  "*credential*/**",
-  "**/auth/**",
-  "**/authn/**",
-  "**/authz/**",
-  "**/oauth/**",
-  "**/sso/**",
-  "**/rbac/**",
-  "**/security/**",
-  "**/crypto/**",
-  "**/secrets/**",
-  "**/credentials/**",
+  "compose.yml",
+  "compose.yaml",
+  "compose.*.yml",
+  "compose.*.yaml",
+  "docker-compose.yml",
+  "docker-compose.yaml",
+  "docker-compose.*.yml",
+  "docker-compose.*.yaml",
+] as const
+const PROTECTED_PATH_DIRECTORIES = [
+  "skills",
+  ".opencode",
+  ".gitea",
+  ".github",
+  "deploy",
+] as const
+export const DEFAULT_PROTECTED_PATHS = [
+  ...PROTECTED_PATH_BASENAMES.map((name) => `**/${name}`),
+  ...PROTECTED_PATH_DIRECTORIES.map((dir) => `**/${dir}/**`),
+  ...SENSITIVE_PATH_NAMES.flatMap((name) => [
+    `**/${name}`,
+    `**/${name}/**`,
+    `**/${name}.*`,
+    `**/${name}.*/**`,
+    `**/${name}_*`,
+    `**/${name}_*/**`,
+    `**/${name}-*`,
+    `**/${name}-*/**`,
+  ]),
 ] as const
 export const DEFAULT_GENERATED_PATHS = [
   "Cargo.lock",
@@ -293,10 +317,21 @@ export const ISSUE_URL_PATH_PATTERN = /^\/([^/]+)\/([^/]+)\/(?:issues|pull)\/(\d
 export const PR_URL_NUMBER_PATTERN = /\/(?:pull|pulls)\/(\d+)\/?$/
 export const AUTO_PLAN_HEADER = "Auto-Plan"
 export const AUTO_REVIEW_PREFIX = "Auto-Review"
+export const AUTO_REVIEW_HEADER_PATTERN = /^Auto-Review: ([0-9a-f]{40})$/
 export const AUTO_TASK_PREFIX = "Auto-Task"
+export const DEFAULT_PRIOR_ART_HEADING = "## Prior art"
 export const REVIEW_VERDICT_PREFIX = "VERDICT:"
 export const REVIEW_VERDICT_APPROVE_LINE = "VERDICT: APPROVE"
 export const REVIEW_VERDICT_CHANGES_LINE = "VERDICT: CHANGES"
+export const VALID_PULL_FILE_STATUSES: ReadonlySet<string> = new Set([
+  "added",
+  "changed",
+  "deleted",
+  "renamed",
+])
+export const SKIP_LINE_BREAK_PATTERN = /[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029]/
+export const ATX_HEADING_PATTERN = /^\s*(#{1,6})[ \t]+(.+?)\s*$/
+export const EMPTY_LIST_ITEM_PATTERN = /^\s*(?:[-*+]|\d+[.)])\s*$/
 
 /** Diff policy patterns. */
 export const TEST_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
