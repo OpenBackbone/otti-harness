@@ -5,11 +5,15 @@ import {
   DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
   DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
   DEFAULT_BASE_BRANCH,
+  DEFAULT_CLOSE_ISSUE_ON_FINISH,
   DEFAULT_COMPACTION_INPUT_LIMIT,
+  DEFAULT_DETERMINISTIC_TRUNCATION,
+  DEFAULT_DISCUSSION_AGENTS,
   DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
   DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
+  DEFAULT_IDLE_GUARD,
   DEFAULT_LOOP_GUARD_MESSAGES,
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_MERGE_METHOD,
@@ -22,7 +26,7 @@ import {
   LOG_PREFIX,
 } from "../src/constants"
 import { InvalidOptionsError, parseOptions } from "../src/options"
-import { TEST_CUSTOM_IDENTITY_OPTIONS } from "./constants"
+import { TEST_CUSTOM_DISCUSSION_AGENTS, TEST_CUSTOM_IDENTITY_OPTIONS } from "./constants"
 
 describe("plugin options", () => {
   test("fills every default for an empty options object", () => {
@@ -50,6 +54,10 @@ describe("plugin options", () => {
       requireCleanFinish: true,
       deleteLocalBranchOnFinish: true,
       autoCompact: false,
+      discussionAgents: [...DEFAULT_DISCUSSION_AGENTS],
+      deterministicTruncation: DEFAULT_DETERMINISTIC_TRUNCATION,
+      closeIssueOnFinish: DEFAULT_CLOSE_ISSUE_ON_FINISH,
+      idleGuard: DEFAULT_IDLE_GUARD,
     })
     expect(options.guards.compactionCap).toEqual({
       enabled: true,
@@ -117,6 +125,10 @@ describe("plugin options", () => {
         requireCleanFinish: false,
         deleteLocalBranchOnFinish: false,
         autoCompact: true,
+        discussionAgents: [...TEST_CUSTOM_DISCUSSION_AGENTS],
+        deterministicTruncation: false,
+        closeIssueOnFinish: false,
+        idleGuard: false,
       },
       guards: {
         compactionCap: { enabled: false, inputLimit: 1000, exclude: ["p/m"] },
@@ -156,6 +168,10 @@ describe("plugin options", () => {
     expect(options.task.giteaHosts).toEqual(["git.example.test"])
     expect(options.task.repositoryProtectedPaths).toEqual({ widget: ["src/secrets/**"] })
     expect(options.task.autoCompact).toBe(true)
+    expect(options.task.discussionAgents).toEqual(TEST_CUSTOM_DISCUSSION_AGENTS)
+    expect(options.task.deterministicTruncation).toBe(false)
+    expect(options.task.closeIssueOnFinish).toBe(false)
+    expect(options.task.idleGuard).toBe(false)
     expect(options.guards.compactionCap.inputLimit).toBe(1000)
     expect(options.guards.loopGuard.modelPattern.test("openai/gpt")).toBe(true)
     expect(options.guards.loopGuard.readDeduplication.tools.has("grep")).toBe(true)
@@ -187,6 +203,10 @@ describe("plugin options", () => {
       { task: { maxChangedLines: 1.5 } },
       { task: { baseBranch: "" } },
       { task: { requirePlan: "yes" } },
+      { task: { discussionAgents: ["plan", ""] } },
+      { task: { deterministicTruncation: "yes" } },
+      { task: { closeIssueOnFinish: 1 } },
+      { task: { idleGuard: "no" } },
       { task: { protectedPaths: ["ok", ""] } },
       { task: { repositoryProtectedPaths: { widget: "not-a-list" } } },
       { task: { repositoryProtectedPaths: JSON.parse('{"__proto__":["a"]}') } },

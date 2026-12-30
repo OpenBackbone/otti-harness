@@ -26,6 +26,7 @@ import {
   ISSUE_JSON_FIELDS,
   ISSUE_URL_PATH_PATTERN,
   MERGE_METHOD_FLAGS,
+  NOT_IMPLEMENTED_MESSAGE,
   PR_URL_NUMBER_PATTERN,
   TASK_REF_PATTERN,
   TASK_REF_SEPARATOR,
@@ -69,6 +70,26 @@ export interface ForgeChecks {
   detail: string
 }
 
+export interface CreateIssueInput {
+  title: string
+  body: string
+  labels?: string[]
+}
+
+/** Reference returned after creating a new forge issue. */
+export interface CreatedIssue {
+  ref: string
+  number: number
+  url: string
+}
+
+/** One comment returned when listing an issue's comment thread. */
+export interface ForgeIssueComment {
+  id: number | string
+  author: string
+  body: string
+}
+
 export interface CreatePullRequestInput {
   title: string
   body: string
@@ -86,8 +107,12 @@ export interface MergePullRequestInput {
 /** Forge operations the task workflow needs, implemented over each host's CLI. */
 export interface Forge {
   readonly name: string
+  createIssue(input: CreateIssueInput, options: ForgeCallOptions): Promise<CreatedIssue>
   viewIssue(ref: string, options: ForgeCallOptions): Promise<ForgeIssue>
   commentIssue(ref: string, body: string, options: ForgeCallOptions): Promise<void>
+  listIssueComments(ref: string, options: ForgeCallOptions): Promise<ForgeIssueComment[]>
+  upsertStateComment(ref: string, marker: string, body: string, options: ForgeCallOptions): Promise<void>
+  closeIssue(ref: string, comment: string | undefined, options: ForgeCallOptions): Promise<void>
   createPullRequest(input: CreatePullRequestInput, options: ForgeCallOptions): Promise<ForgePullRequest>
   viewPullRequest(number: number, options: ForgeCallOptions): Promise<ForgePullRequest>
   commentPullRequest(number: number, body: string, options: ForgeCallOptions): Promise<void>
@@ -175,11 +200,27 @@ export function evaluateChecks(checks: ReadonlyArray<{ name?: string; state?: st
 class LocalForge implements Forge {
   readonly name = FORGE_LOCAL
 
+  async createIssue(): Promise<CreatedIssue> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
   async viewIssue(): Promise<ForgeIssue> {
     return { state: "open", title: "", labels: [], body: "", author: "" }
   }
 
   async commentIssue(): Promise<void> {}
+
+  async listIssueComments(): Promise<ForgeIssueComment[]> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  async upsertStateComment(): Promise<void> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  async closeIssue(): Promise<void> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
 
   async createPullRequest(): Promise<ForgePullRequest> {
     return { number: 0, url: "", headSHA: "", baseBranch: "", state: "open", labels: [], body: "" }
@@ -247,6 +288,10 @@ class CliForge implements Forge {
     })
   }
 
+  async createIssue(_input: CreateIssueInput, _options: ForgeCallOptions): Promise<CreatedIssue> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
   async viewIssue(ref: string, options: ForgeCallOptions): Promise<ForgeIssue> {
     const output = await this.run(
       options,
@@ -282,6 +327,27 @@ class CliForge implements Forge {
       "issue comment",
       true,
     )
+  }
+
+  async listIssueComments(_ref: string, _options: ForgeCallOptions): Promise<ForgeIssueComment[]> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  async upsertStateComment(
+    _ref: string,
+    _marker: string,
+    _body: string,
+    _options: ForgeCallOptions,
+  ): Promise<void> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  async closeIssue(
+    _ref: string,
+    _comment: string | undefined,
+    _options: ForgeCallOptions,
+  ): Promise<void> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
   }
 
   async createPullRequest(input: CreatePullRequestInput, options: ForgeCallOptions): Promise<ForgePullRequest> {

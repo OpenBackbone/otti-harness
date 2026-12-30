@@ -2,6 +2,7 @@ import { join } from "node:path"
 import {
   API_PATH_SEPARATOR,
   CORE_WORKTREE_CONFIG_KEY,
+  DEFAULT_DISCUSSION_AGENTS,
   FORGE_GITHUB,
   GIT_DIRECTORY_NAME,
   PULLS_PATH_SEGMENT,
@@ -172,3 +173,5 @@ export const TEST_UNTRACKED_LEAK_FILENAME = "untracked-leak.txt";
 export const TEST_IGNORED_LEAK_FILENAME = "ignored-leak.txt";
 export const TEST_LEAK_CONTENT = "secret";
 export const TEST_LEAK_DIRECTORY_NAME = "target";
+/** Custom discussion agent list used by options tests. */
+export const TEST_CUSTOM_DISCUSSION_AGENTS = [...DEFAULT_DISCUSSION_AGENTS, "architect"];

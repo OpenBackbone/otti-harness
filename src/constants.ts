@@ -41,9 +41,14 @@ export function fullToolName(name: string): string {
 
 /** Storage keys; each task record is one JSON value. */
 export const STORAGE_KEY_TASK = `${PLUGIN_ID}.task`
+export const STORAGE_KEY_MANUAL_MODE = `${PLUGIN_ID}.manual`
 
-/** Key of the per-session instruction entry that summarizes the active task. */
+/** Keys of per-session instruction entries managed by the plugin. */
 export const INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.task`
+export const CODING_RULES_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.coding-rules`
+
+/** Placeholder error message for stubbed signatures prior to build PRs. */
+export const NOT_IMPLEMENTED_MESSAGE = "not implemented"
 
 /** Built-in tool names the workflow gates or watches. */
 export const EDIT_TOOL_NAMES = ["write", "edit", "patch"] as const
@@ -74,6 +79,59 @@ export const EDITABLE_STAGES: ReadonlySet<string> = new Set([
 export const VERDICT_APPROVE = "approve"
 export const VERDICT_CHANGES = "changes"
 export const VERDICTS = [VERDICT_APPROVE, VERDICT_CHANGES] as const
+
+/** First-class task todo statuses, sources, and ID prefix. */
+export const TODO_STATUS_PENDING = "pending"
+export const TODO_STATUS_IN_PROGRESS = "in_progress"
+export const TODO_STATUS_REVIEWING = "reviewing"
+export const TODO_STATUS_BLOCKED = "blocked"
+export const TODO_STATUS_DONE = "done"
+export const TODO_STATUSES = [
+  TODO_STATUS_PENDING,
+  TODO_STATUS_IN_PROGRESS,
+  TODO_STATUS_REVIEWING,
+  TODO_STATUS_BLOCKED,
+  TODO_STATUS_DONE,
+] as const
+export const TODO_SOURCE_ISSUE = "issue"
+export const TODO_SOURCE_PLAN = "plan"
+export const TODO_SOURCE_FOLLOWUP = "followup"
+export const TODO_SOURCE_REVIEW = "review"
+export const TODO_SOURCES = [
+  TODO_SOURCE_ISSUE,
+  TODO_SOURCE_PLAN,
+  TODO_SOURCE_FOLLOWUP,
+  TODO_SOURCE_REVIEW,
+] as const
+export const TODO_ID_PREFIX = "T"
+export const TODO_KIND_STUB = "stub"
+export const TODO_KIND_IMPL = "impl"
+export const TODO_KINDS = [TODO_KIND_STUB, TODO_KIND_IMPL] as const
+export const TODO_ACTION_ADD = "add"
+export const TODO_ACTION_UPDATE = "update"
+export const TODO_ACTIONS = [TODO_ACTION_ADD, TODO_ACTION_UPDATE] as const
+
+/** Subagent roles recognized when injecting harness briefs. */
+export const SUBAGENT_ROLE_REVIEWER = "reviewer"
+export const SUBAGENT_ROLE_WORKER = "worker"
+export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
+export const SUBAGENT_ROLES = [
+  SUBAGENT_ROLE_REVIEWER,
+  SUBAGENT_ROLE_WORKER,
+  SUBAGENT_ROLE_ERRAND_RUNNER,
+] as const
+
+/** Slash command toggling owner oversight (manual merge) mode. */
+export const MANUAL_COMMAND_NAME = "manual"
+export const MANUAL_COMMAND_DESCRIPTION =
+  "Toggle manual PR oversight mode (on/off/status); blocks autonomous merges while active"
+export const MANUAL_COMMAND_ARG_ON = "on"
+export const MANUAL_COMMAND_ARG_OFF = "off"
+export const MANUAL_COMMAND_ARG_STATUS = "status"
+
+/** Marker and schema version for the harness-managed issue state comment. */
+export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
+export const TASK_STATE_SCHEMA_VERSION = 1
 
 /** Forge names and forge detection inputs. */
 export const FORGE_AUTO = "auto"
@@ -122,10 +180,15 @@ export const FORGE_PR = "pr"
 export const FORGE_CREATE = "create"
 export const FORGE_VIEW = "view"
 export const FORGE_COMMENT = "comment"
+export const FORGE_LIST = "list"
+export const FORGE_CLOSE = "close"
 export const FORGE_CHECKS = "checks"
 export const FORGE_MERGE = "merge"
 export const ARG_TITLE = "--title"
 export const ARG_BODY = "--body"
+export const ARG_LABEL = "--label"
+export const ARG_COMMENT = "--comment"
+export const ARG_EDIT_LAST = "--edit-last"
 export const ARG_BASE = "--base"
 export const ARG_HEAD = "--head"
 export const ARG_MATCH_HEAD_COMMIT = "--match-head-commit"
@@ -135,6 +198,8 @@ export const FLAG_YES = "--yes"
 
 /** JSON fields requested from forge CLIs. */
 export const ISSUE_JSON_FIELDS = "state,title,labels,body,author"
+export const GITHUB_ISSUE_COMMENTS_JSON_FIELDS = "comments"
+export const GITEA_ISSUE_COMMENTS_JSON_FIELDS = "id,author,body"
 export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body,baseRefName"
 export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body,base"
 export const CHECKS_JSON_FIELDS = "name,state"
@@ -154,6 +219,8 @@ export const TOOL_EXECUTE_AFTER_HOOK = "execute.after"
 export const PERMISSION_EVALUATE_HOOK = "evaluate"
 export const SESSION_CONTEXT_HOOK = "context"
 export const SESSION_PROMPT_HOOK = "prompt"
+export const SESSION_COMPACTION_HOOK = "compaction"
+export const SESSION_IDLE_HOOK = "experimental.idle"
 export const PERMISSION_EFFECT_DENY = "deny"
 
 /** Task workflow defaults. */
@@ -163,6 +230,11 @@ export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
 export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
+export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
+export const DEFAULT_DETERMINISTIC_TRUNCATION = true
+export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true
+export const DEFAULT_IDLE_GUARD = true
+export const DEFAULT_MAX_IDLE_NUDGES = 1
 const SENSITIVE_PATH_NAMES = [
   "auth",
   "authn",
