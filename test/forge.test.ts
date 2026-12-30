@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test"
 import {
   CHECKS_JSON_FIELDS,
+  DEFAULT_ISSUE_COMMENTS_LIMIT,
   FLAG_JSON,
+  GITEA_ISSUE_COMMENTS_JSON_FIELDS,
+  GITHUB_ISSUE_COMMENTS_JSON_FIELDS,
   GITHUB_PR_JSON_FIELDS,
   GITEA_PR_JSON_FIELDS,
   ISSUE_JSON_FIELDS,
+  LOCAL_ISSUE_REF,
+  TASK_STATE_COMMENT_MARKER,
 } from "../src/constants"
 import {
   createForge,
@@ -213,6 +218,81 @@ describe("GitHub forge adapter", () => {
   test("detects Gitea remotes in forge options", async () => {
     expect(TEST_GITHUB_URL).toContain("github.com")
   })
+
+  test("creates, lists comments, upserts state comments, and closes GitHub issues", async () => {
+    let listResponse = JSON.stringify({ comments: [] })
+    const { runner, commands } = makeRunner((_command, args) => {
+      if (args[0] === "issue" && args[1] === "create") return ok(`${TEST_ISSUE_URL}\n`)
+      if (args[0] === "issue" && args[1] === "view") return ok(listResponse)
+      return ok("")
+    })
+    const forge = createForge("github", runner)
+    const created = await forge.createIssue(
+      { title: "Add widget", body: "Spec body", labels: ["enhancement"] },
+      callOptions,
+    )
+    expect(created).toEqual({ ref: TEST_TASK_REF, number: 42, url: TEST_ISSUE_URL })
+    expect(commands[0]?.args).toEqual([
+      "issue",
+      "create",
+      "--title",
+      "Add widget",
+      "--body",
+      "Spec body",
+      "--label",
+      "enhancement",
+    ])
+
+    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv1`, callOptions)
+    expect(commands[1]?.args).toEqual([
+      "issue",
+      "view",
+      TEST_ISSUE_URL,
+      FLAG_JSON,
+      GITHUB_ISSUE_COMMENTS_JSON_FIELDS,
+    ])
+    expect(commands[2]?.args).toEqual([
+      "issue",
+      "comment",
+      TEST_ISSUE_URL,
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+    ])
+
+    listResponse = JSON.stringify({
+      comments: [
+        { id: "IC_1", author: { login: "bot" }, body: "Auto-Plan\n\nPlan" },
+        { id: "IC_2", author: { login: "bot" }, body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+      ],
+    })
+    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv2`, callOptions)
+    expect(commands[4]?.args).toEqual([
+      "issue",
+      "comment",
+      TEST_ISSUE_URL,
+      "--edit-last",
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv2`,
+    ])
+
+    listResponse = JSON.stringify({
+      comments: [
+        { id: "IC_2", author: { login: "bot" }, body: `${TASK_STATE_COMMENT_MARKER}\nv2` },
+        { id: "IC_3", author: { login: "bot" }, body: "Auto-Plan\n\nUpdated" },
+      ],
+    })
+    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv3`, callOptions)
+    expect(commands[6]?.args).toEqual([
+      "issue",
+      "comment",
+      TEST_ISSUE_URL,
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv3`,
+    ])
+
+    await forge.closeIssue(TEST_TASK_REF, "Done in #7", callOptions)
+    expect(commands[7]?.args).toEqual(["issue", "close", TEST_ISSUE_URL, "--comment", "Done in #7"])
+  })
 })
 
 describe("Gitea forge adapter", () => {
@@ -298,12 +378,64 @@ describe("Gitea forge adapter", () => {
       "--yes",
     ])
   })
+
+  test("creates, lists, edits state comments, and closes Gitea issues", async () => {
+    const giteaIssueUrl = "https://git.example.test/acme/widget/issues/42"
+    let commentListJson = JSON.stringify([
+      { id: 81, author: "bot", body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+    ])
+    const { runner, commands } = makeRunner((_command, args) => {
+      if (args[0] === "issue" && args[1] === "create") return ok(`${giteaIssueUrl}\n`)
+      if (args[0] === "issue" && args[1] === "comment" && args[2] === "list") return ok(commentListJson)
+      return ok("")
+    })
+    const forge = createForge("gitea", runner)
+    const created = await forge.createIssue(
+      { title: "Add widget", body: "Spec body", labels: ["org:change"] },
+      callOptions,
+    )
+    expect(created).toEqual({ ref: TEST_TASK_REF, number: 42, url: giteaIssueUrl })
+
+    const comments = await forge.listIssueComments(TEST_TASK_REF, callOptions)
+    expect(comments).toEqual([{ id: 81, author: "bot", body: `${TASK_STATE_COMMENT_MARKER}\nv1` }])
+    expect(commands[1]?.args).toEqual([
+      "issue",
+      "comment",
+      "list",
+      TEST_TASK_REF,
+      "--limit",
+      DEFAULT_ISSUE_COMMENTS_LIMIT,
+      FLAG_JSON,
+      GITEA_ISSUE_COMMENTS_JSON_FIELDS,
+    ])
+
+    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv2`, callOptions)
+    expect(commands[3]?.args).toEqual([
+      "issue",
+      "comment",
+      "edit",
+      "81",
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv2`,
+    ])
+
+    commentListJson = "null"
+    expect(await forge.listIssueComments(TEST_TASK_REF, callOptions)).toEqual([])
+
+    await forge.closeIssue(TEST_TASK_REF, undefined, callOptions)
+    expect(commands[5]?.args).toEqual(["issue", "close", TEST_TASK_REF])
+  })
 })
 
 describe("local forge adapter", () => {
   test("accepts local operations without forge commands", async () => {
     const { runner, commands } = makeRunner(() => ok(""))
     const forge = createForge("local", runner)
+    expect(await forge.createIssue({ title: "Local", body: "Spec" }, callOptions)).toEqual({
+      ref: LOCAL_ISSUE_REF,
+      number: 0,
+      url: "",
+    })
     expect(await forge.viewIssue(TEST_TASK_REF, callOptions)).toEqual({
       state: "open",
       title: "",
@@ -311,6 +443,9 @@ describe("local forge adapter", () => {
       body: "",
       author: "",
     })
+    expect(await forge.listIssueComments(TEST_TASK_REF, callOptions)).toEqual([])
+    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, "state", callOptions)
+    await forge.closeIssue(TEST_TASK_REF, "done", callOptions)
     expect(normalizeIssueAuthor("alice")).toBe("alice")
     expect(normalizeIssueAuthor({ login: "app/bot" })).toBe("app/bot")
     expect(normalizeIssueAuthor(null)).toBe("")

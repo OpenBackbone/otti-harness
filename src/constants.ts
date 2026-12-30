@@ -131,7 +131,11 @@ export const MANUAL_COMMAND_ARG_STATUS = "status"
 
 /** Marker and schema version for the harness-managed issue state comment. */
 export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
+export const TASK_STATE_JSON_START = "<!-- otti-task-state-json:start -->"
+export const TASK_STATE_JSON_END = "<!-- otti-task-state-json:end -->"
+export const TASK_STATE_HEADING = "### Otti Task State"
 export const TASK_STATE_SCHEMA_VERSION = 1
+export const LOCAL_ISSUE_REF = "local#0"
 
 /** Forge names and forge detection inputs. */
 export const FORGE_AUTO = "auto"
@@ -187,6 +191,7 @@ export const FORGE_MERGE = "merge"
 export const ARG_TITLE = "--title"
 export const ARG_BODY = "--body"
 export const ARG_LABEL = "--label"
+export const ARG_LIMIT = "--limit"
 export const ARG_COMMENT = "--comment"
 export const ARG_EDIT_LAST = "--edit-last"
 export const ARG_BASE = "--base"
@@ -230,6 +235,7 @@ export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
 export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
+export const DEFAULT_ISSUE_COMMENTS_LIMIT = "1000"
 export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
 export const DEFAULT_DETERMINISTIC_TRUNCATION = true
 export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true

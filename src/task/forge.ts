@@ -2,31 +2,41 @@ import { commandFailureDetail, runOrThrow, type CommandRunner } from "../command
 import {
   ARG_BASE,
   ARG_BODY,
+  ARG_COMMENT,
   ARG_DELETE_BRANCH,
+  ARG_EDIT_LAST,
   ARG_HEAD,
+  ARG_LABEL,
+  ARG_LIMIT,
   ARG_MATCH_HEAD_COMMIT,
   ARG_TITLE,
   CHECKS_JSON_FIELDS,
+  DEFAULT_ISSUE_COMMENTS_LIMIT,
   FLAG_JSON,
   FLAG_YES,
   FORGE_CHECKS,
+  FORGE_CLOSE,
   FORGE_COMMENT,
   FORGE_CREATE,
+  FORGE_EDIT_SUBCOMMAND,
   FORGE_GITEA,
   FORGE_GITHUB,
   FORGE_ISSUE,
   FORGE_JSON_SUCCESS_STATES,
+  FORGE_LIST,
   FORGE_LOCAL,
   FORGE_MERGE,
   FORGE_PR,
   FORGE_VIEW,
-  GITHUB_HOSTNAME,
-  GITHUB_PR_JSON_FIELDS,
+  GITEA_ISSUE_COMMENTS_JSON_FIELDS,
   GITEA_PR_JSON_FIELDS,
+  GITHUB_HOSTNAME,
+  GITHUB_ISSUE_COMMENTS_JSON_FIELDS,
+  GITHUB_PR_JSON_FIELDS,
   ISSUE_JSON_FIELDS,
   ISSUE_URL_PATH_PATTERN,
+  LOCAL_ISSUE_REF,
   MERGE_METHOD_FLAGS,
-  NOT_IMPLEMENTED_MESSAGE,
   PR_URL_NUMBER_PATTERN,
   TASK_REF_PATTERN,
   TASK_REF_SEPARATOR,
@@ -184,6 +194,24 @@ function normalizeState(raw: unknown, merged?: unknown): "open" | "merged" | "cl
   return "open"
 }
 
+function normalizeCommentId(raw: unknown): number | string {
+  if (typeof raw === "number" && Number.isSafeInteger(raw)) return raw
+  if (typeof raw === "string" && raw.trim().length > 0) return raw.trim()
+  return ""
+}
+
+function normalizeIssueComment(raw: unknown, purpose: string): ForgeIssueComment {
+  if (!raw || typeof raw !== "object" || typeof (raw as { body?: unknown }).body !== "string") {
+    throw new HarnessError(`${purpose} returned invalid comment entry`)
+  }
+  const entry = raw as { id?: unknown; databaseId?: unknown; author?: unknown; body: string }
+  return {
+    id: normalizeCommentId(entry.id ?? entry.databaseId),
+    author: normalizeIssueAuthor(entry.author),
+    body: entry.body,
+  }
+}
+
 /** Checks whether every reported check is successful; no checks is not green. */
 export function evaluateChecks(checks: ReadonlyArray<{ name?: string; state?: string }>): ForgeChecks {
   if (checks.length === 0) return { green: false, detail: "no checks reported" }
@@ -201,7 +229,7 @@ class LocalForge implements Forge {
   readonly name = FORGE_LOCAL
 
   async createIssue(): Promise<CreatedIssue> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    return { ref: LOCAL_ISSUE_REF, number: 0, url: "" }
   }
 
   async viewIssue(): Promise<ForgeIssue> {
@@ -211,16 +239,12 @@ class LocalForge implements Forge {
   async commentIssue(): Promise<void> {}
 
   async listIssueComments(): Promise<ForgeIssueComment[]> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    return []
   }
 
-  async upsertStateComment(): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
-  }
+  async upsertStateComment(): Promise<void> {}
 
-  async closeIssue(): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
-  }
+  async closeIssue(): Promise<void> {}
 
   async createPullRequest(): Promise<ForgePullRequest> {
     return { number: 0, url: "", headSHA: "", baseBranch: "", state: "open", labels: [], body: "" }
@@ -288,8 +312,24 @@ class CliForge implements Forge {
     })
   }
 
-  async createIssue(_input: CreateIssueInput, _options: ForgeCallOptions): Promise<CreatedIssue> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async createIssue(input: CreateIssueInput, options: ForgeCallOptions): Promise<CreatedIssue> {
+    const title = input.title.trim()
+    if (title.length === 0) throw new HarnessError("issue title must not be empty")
+    const args = [FORGE_ISSUE, FORGE_CREATE, ARG_TITLE, title, ARG_BODY, input.body]
+    for (const label of input.labels ?? []) {
+      if (label.trim().length > 0) args.push(ARG_LABEL, label.trim())
+    }
+    const output = await this.run(options, args, "issue create")
+    const url = output.split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? ""
+    const parsed = parseTaskRef(url)
+    if (!parsed) {
+      throw new HarnessError(`could not parse issue reference from ${this.purposePrefix} output: ${output}`)
+    }
+    return {
+      ref: `${parsed.repo}${TASK_REF_SEPARATOR}${parsed.number}`,
+      number: parsed.number,
+      url: parsed.url ?? url,
+    }
   }
 
   async viewIssue(ref: string, options: ForgeCallOptions): Promise<ForgeIssue> {
@@ -329,25 +369,96 @@ class CliForge implements Forge {
     )
   }
 
-  async listIssueComments(_ref: string, _options: ForgeCallOptions): Promise<ForgeIssueComment[]> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async listIssueComments(ref: string, options: ForgeCallOptions): Promise<ForgeIssueComment[]> {
+    if (this.kind === FORGE_GITEA) {
+      const purpose = `${this.purposePrefix} issue comment list`
+      const output = await this.run(
+        options,
+        [
+          FORGE_ISSUE,
+          FORGE_COMMENT,
+          FORGE_LIST,
+          this.issueArgument(ref),
+          ARG_LIMIT,
+          DEFAULT_ISSUE_COMMENTS_LIMIT,
+          FLAG_JSON,
+          GITEA_ISSUE_COMMENTS_JSON_FIELDS,
+        ],
+        "issue comment list",
+      )
+      const parsed = parseJsonOutput<unknown>(output, purpose)
+      if (parsed === null) return []
+      if (!Array.isArray(parsed)) throw new HarnessError(`${purpose} returned non-array JSON`)
+      return parsed.map((entry) => normalizeIssueComment(entry, purpose))
+    }
+    const purpose = `${this.purposePrefix} issue view`
+    const output = await this.run(
+      options,
+      [FORGE_ISSUE, FORGE_VIEW, this.issueArgument(ref), FLAG_JSON, GITHUB_ISSUE_COMMENTS_JSON_FIELDS],
+      "issue view",
+    )
+    const parsed = parseJsonOutput<{ comments?: unknown }>(output, purpose)
+    if (!Array.isArray(parsed.comments)) {
+      throw new HarnessError(`${purpose} returned missing or invalid comments list`)
+    }
+    return parsed.comments.map((entry) => normalizeIssueComment(entry, purpose))
   }
 
   async upsertStateComment(
-    _ref: string,
-    _marker: string,
-    _body: string,
-    _options: ForgeCallOptions,
+    ref: string,
+    marker: string,
+    body: string,
+    options: ForgeCallOptions,
   ): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    if (marker.trim().length === 0) throw new HarnessError("state comment marker must not be empty")
+    const comments = await this.listIssueComments(ref, options)
+    let matchedIndex = -1
+    for (let index = comments.length - 1; index >= 0; index -= 1) {
+      if (comments[index].body.includes(marker)) {
+        matchedIndex = index
+        break
+      }
+    }
+    if (matchedIndex === -1) {
+      await this.commentIssue(ref, body, options)
+      return
+    }
+    const matched = comments[matchedIndex]
+    if (this.kind === FORGE_GITEA) {
+      if (matched.id !== "") {
+        await this.run(
+          options,
+          [FORGE_ISSUE, FORGE_COMMENT, FORGE_EDIT_SUBCOMMAND, String(matched.id), ARG_BODY, body],
+          "issue comment edit",
+        )
+        return
+      }
+      await this.commentIssue(ref, body, options)
+      return
+    }
+    const hasLaterCommentBySameAuthor =
+      matched.author.length > 0 &&
+      comments.slice(matchedIndex + 1).some((comment) => comment.author === matched.author)
+    if (!hasLaterCommentBySameAuthor && matched.author.length > 0) {
+      await this.run(
+        options,
+        [FORGE_ISSUE, FORGE_COMMENT, this.issueArgument(ref), ARG_EDIT_LAST, ARG_BODY, body],
+        "issue comment edit-last",
+      )
+      return
+    }
+    await this.commentIssue(ref, body, options)
   }
 
   async closeIssue(
-    _ref: string,
-    _comment: string | undefined,
-    _options: ForgeCallOptions,
+    ref: string,
+    comment: string | undefined,
+    options: ForgeCallOptions,
   ): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    const args = [FORGE_ISSUE, FORGE_CLOSE, this.issueArgument(ref)]
+    const trimmed = comment?.trim()
+    if (trimmed) args.push(ARG_COMMENT, trimmed)
+    await this.run(options, args, "issue close")
   }
 
   async createPullRequest(input: CreatePullRequestInput, options: ForgeCallOptions): Promise<ForgePullRequest> {
