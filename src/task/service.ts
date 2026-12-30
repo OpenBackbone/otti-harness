@@ -10,7 +10,6 @@ import {
   FORGE_LOCAL,
   GITHUB_HOSTNAME,
   LOG_PREFIX,
-  NOT_IMPLEMENTED_MESSAGE,
   SHA_PATTERN,
   STAGE_APPROVED,
   STAGE_FINISHED,
@@ -108,6 +107,7 @@ import {
   type AddTodoInput,
   type IssueSnapshot,
   type PullRequestState,
+  type RelatedIssueState,
   type ReviewState,
   type TaskState,
   type TaskTodo,
@@ -334,23 +334,40 @@ function isDiscussionAgent(agent: string | undefined, discussionAgents: readonly
   return discussionAgents.some((candidate) => candidate.trim().toLowerCase() === normalized)
 }
 
-function seedTodosFromSnapshot(snapshot: IssueSnapshot | undefined): TaskTodo[] {
-  if (!snapshot) return []
+function seedTodosFromSnapshots(snapshots: ReadonlyArray<IssueSnapshot | undefined>): TaskTodo[] {
   const todos: TaskTodo[] = []
   const seen = new Set<string>()
-  for (const item of getUncheckedChecklistItems(snapshot.body)) {
-    const normalized = item.trim().toLowerCase().replace(/\s+/g, " ")
-    if (normalized.length === 0 || seen.has(normalized)) continue
-    seen.add(normalized)
-    todos.push({
-      id: `${TODO_ID_PREFIX}${todos.length + 1}`,
-      title: item.trim(),
-      status: TODO_STATUS_PENDING,
-      source: TODO_SOURCE_ISSUE,
-      kind: TODO_KIND_IMPL,
-    })
+  for (const snapshot of snapshots) {
+    if (!snapshot) continue
+    for (const item of getUncheckedChecklistItems(snapshot.body)) {
+      const normalized = item.trim().toLowerCase().replace(/\s+/g, " ")
+      if (normalized.length === 0 || seen.has(normalized)) continue
+      seen.add(normalized)
+      todos.push({
+        id: `${TODO_ID_PREFIX}${todos.length + 1}`,
+        title: item.trim(),
+        status: TODO_STATUS_PENDING,
+        source: TODO_SOURCE_ISSUE,
+        kind: TODO_KIND_IMPL,
+      })
+    }
   }
   return todos
+}
+
+function mergeRelatedIssues(
+  existing: readonly RelatedIssueState[] | undefined,
+  incoming: readonly RelatedIssueState[],
+  primaryTaskRef: string,
+): RelatedIssueState[] | undefined {
+  const merged: RelatedIssueState[] = []
+  const seen = new Set<string>([primaryTaskRef])
+  for (const issue of [...(existing ?? []), ...incoming]) {
+    if (seen.has(issue.taskRef)) continue
+    seen.add(issue.taskRef)
+    merged.push(issue)
+  }
+  return merged.length > 0 ? merged : undefined
 }
 
 function normalizePlanTodos(todos: PlanInput["todos"]): AddTodoInput[] {
@@ -358,7 +375,7 @@ function normalizePlanTodos(todos: PlanInput["todos"]): AddTodoInput[] {
   return todos.map((item) =>
     typeof item === "string"
       ? { title: item, source: TODO_SOURCE_PLAN, kind: TODO_KIND_IMPL }
-      : { source: TODO_SOURCE_PLAN, ...item },
+      : { ...item, source: item.source ?? TODO_SOURCE_PLAN },
   )
 }
 
@@ -373,6 +390,9 @@ function toWorktreeStates(created: ReadonlyArray<{ spec: RepoSpec; path: string 
 
 function formatFinishReport(state: TaskState): string {
   const lines = [`Completed task ${state.taskRef} on branch \`${state.branch}\`.`]
+  if (state.relatedIssues && state.relatedIssues.length > 0) {
+    lines.push(`Related issues: ${state.relatedIssues.map((issue) => issue.taskRef).join(", ")}`)
+  }
   const mergedPrs = state.pullRequests.filter((pr) => pr.state === "merged")
   if (mergedPrs.length > 0) {
     lines.push("", "### Merged Pull Requests")
@@ -513,8 +533,14 @@ export class TaskService {
   }
 
   async start(input: StartInput, context: StartContext): Promise<string> {
-    if (input.create !== undefined || input.issues !== undefined) {
-      throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    if (input.create !== undefined && (input.issue !== undefined || input.issues !== undefined)) {
+      throw new HarnessError("cannot combine create with issue or issues")
+    }
+    if (input.issues !== undefined && input.issues.length === 0) {
+      throw new HarnessError("issues must contain at least one issue reference")
+    }
+    if (input.branch !== undefined && !isValidBranchName(input.branch)) {
+      throw new HarnessError(`invalid branch name: ${input.branch}`)
     }
     const existing = await this.store.load(context.sessionID)
     if (existing && existing.stage !== STAGE_FINISHED) {
@@ -526,18 +552,11 @@ export class TaskService {
     if (repoPaths.length === 0) throw new HarnessError("task needs at least one repository")
     const specs = await resolveRepoSpecs(this.options, this.runner, this.workspaceRoot, repoPaths)
     const now = this.now()
-    const issue = await resolveIssueTarget(
-      this.options,
-      this.runner,
-      this.workspaceRoot,
-      specs,
-      input.issue,
-      now,
-    )
     const sessionManualMode = await this.store.loadManualMode(context.sessionID)
     const discussion = isDiscussionAgent(context.agent, this.options.task.discussionAgents)
     const family = discussion ? undefined : await this.resolveFamily(context.agent, context.sessionID)
-    const hydrated = await this.hydrateFromIssue(issue)
+    const { primary: issue, related, created } = await this.resolveStartIssues(input, specs, now)
+    const hydrated = created ? undefined : await this.hydrateFromIssue(issue)
     if (hydrated) {
       if (input.branch !== undefined && input.branch !== hydrated.branch) {
         throw new HarnessError(
@@ -555,6 +574,7 @@ export class TaskService {
         hydrated.worktrees.length === 0 && input.repos !== undefined
           ? specs.map((spec) => spec.sourceRepo)
           : hydrated.plannedRepos
+      const nextRelatedIssues = mergeRelatedIssues(hydrated.relatedIssues, related, hydrated.taskRef)
       const state: TaskState = {
         ...hydrated,
         issueSnapshot: hydrated.issueSnapshot ?? issue.issueSnapshot,
@@ -562,38 +582,54 @@ export class TaskService {
         implementerFamily: hydrated.implementerFamily ?? family,
         manualMode: nextManualMode,
         ...(nextPlannedRepos !== undefined ? { plannedRepos: nextPlannedRepos } : {}),
+        ...(nextRelatedIssues !== undefined ? { relatedIssues: nextRelatedIssues } : {}),
         updatedAt: now,
       }
-      await this.store.save(state, context.sessionID)
       const reposChanged = JSON.stringify(nextPlannedRepos) !== JSON.stringify(hydrated.plannedRepos)
-      if (nextManualMode !== hydrated.manualMode || reposChanged) await this.syncStateComment(state)
+      const relatedChanged =
+        JSON.stringify(nextRelatedIssues) !== JSON.stringify(hydrated.relatedIssues)
+      if (nextManualMode !== hydrated.manualMode || reposChanged || relatedChanged) {
+        await this.syncStateComment(state)
+      }
+      await this.store.save(state, context.sessionID)
       return formatTaskSummary(state)
     }
     const branch = resolveBranch(input.branch, issue)
     const deferWorktrees = this.options.task.requirePlan || discussion
-    const worktrees = deferWorktrees
-      ? []
-      : toWorktreeStates(await this.createWorktrees(specs, branch))
+    const createdWorktrees = deferWorktrees ? [] : await this.createWorktrees(specs, branch)
     const plannedRepos =
       deferWorktrees && input.repos !== undefined ? specs.map((spec) => spec.sourceRepo) : undefined
-    const seededTodos = seedTodosFromSnapshot(issue.issueSnapshot)
-    const state = createTaskState({
-      taskRef: issue.taskRef,
-      issueForge: issue.issueForge,
-      issueCwd: issue.issueCwd,
-      branch,
-      worktrees,
-      plannedRepos,
-      requirePlan: deferWorktrees,
-      issueSnapshot: issue.issueSnapshot,
-      implementerFamily: family,
-      todos: seededTodos.length > 0 ? seededTodos : undefined,
-      manualMode: sessionManualMode,
-      now,
-    })
-    await this.store.save(state, context.sessionID)
-    await this.syncStateComment(state)
-    return formatTaskSummary(state)
+    const seededTodos = seedTodosFromSnapshots([
+      issue.issueSnapshot,
+      ...related.map((entry) => entry.issueSnapshot),
+    ])
+    let remoteSynced = false
+    try {
+      const state = createTaskState({
+        taskRef: issue.taskRef,
+        issueForge: issue.issueForge,
+        issueCwd: issue.issueCwd,
+        branch,
+        worktrees: toWorktreeStates(createdWorktrees),
+        plannedRepos,
+        relatedIssues: related.length > 0 ? related : undefined,
+        requirePlan: deferWorktrees,
+        issueSnapshot: issue.issueSnapshot,
+        implementerFamily: family,
+        todos: seededTodos.length > 0 ? seededTodos : undefined,
+        manualMode: sessionManualMode,
+        now,
+      })
+      if (state.issueForge !== FORGE_LOCAL) {
+        await this.syncStateComment(state)
+        remoteSynced = true
+      }
+      await this.store.save(state, context.sessionID)
+      return formatTaskSummary(state)
+    } catch (error) {
+      if (!remoteSynced) await this.rollbackWorktrees(createdWorktrees, branch)
+      throw error
+    }
   }
 
   async plan(input: PlanInput, context?: TaskCallContext): Promise<string> {
@@ -704,7 +740,11 @@ export class TaskService {
       },
       now,
     )
-    const body = formatPullRequestBody(input.body, state.taskRef)
+    const body = formatPullRequestBody(
+      input.body,
+      state.taskRef,
+      state.relatedIssues?.map((issue) => issue.taskRef),
+    )
     const forge = createForge(worktree.forge, this.runner)
     const callOptions: ForgeCallOptions = { cwd: worktree.path, binaries }
     let number = state.pullRequests.length + 1
@@ -781,6 +821,7 @@ export class TaskService {
       )
     }
     const liveIssue = state.issueSnapshot ? await this.loadLiveIssue(state) : undefined
+    const liveRelated = await this.loadLiveRelatedIssues(state)
     const now = this.now()
     const synced = applyPullRequestHead(state, pr.key, headSHA, now)
     const review: ReviewState = {
@@ -807,7 +848,7 @@ export class TaskService {
     }
     await this.store.save(updated, resolved.sessionID)
     await this.syncStateComment(updated)
-    return this.formatTaskWithSnapshot(updated, liveIssue)
+    return this.formatTaskWithSnapshot(updated, liveIssue, liveRelated)
   }
 
   async merge(context?: TaskCallContext): Promise<string> {
@@ -900,7 +941,7 @@ export class TaskService {
     if (input?.report !== undefined && !explicitReport) {
       throw new HarnessError("finish report must not be empty")
     }
-    const liveIssue = await this.checkIssueForFinish(state)
+    const liveIssues = await this.checkIssueForFinish(state)
     const binaries = this.options.binaries
     const leftovers: string[] = []
     const preservedBranches: string[] = []
@@ -934,17 +975,25 @@ export class TaskService {
       }
     }
     const updated = applyFinished(state, this.now())
-    // Close the issue before marking remote state finished so a close failure never drops durable history.
-    if (
-      this.options.task.closeIssueOnFinish &&
-      updated.issueForge !== FORGE_LOCAL &&
-      liveIssue?.state !== "closed"
-    ) {
-      const forge = createForge(updated.issueForge, this.runner)
-      await forge.closeIssue(updated.taskRef, explicitReport ?? formatFinishReport(updated), {
-        cwd: updated.issueCwd,
-        binaries: this.options.binaries,
-      })
+    // Close all linked issues before marking remote state finished so a close failure never drops durable history.
+    if (this.options.task.closeIssueOnFinish) {
+      const report = explicitReport ?? formatFinishReport(updated)
+      if (updated.issueForge !== FORGE_LOCAL && liveIssues.primary?.state !== "closed") {
+        const forge = createForge(updated.issueForge, this.runner)
+        await forge.closeIssue(updated.taskRef, report, {
+          cwd: updated.issueCwd,
+          binaries: this.options.binaries,
+        })
+      }
+      for (const related of updated.relatedIssues ?? []) {
+        if (related.issueForge === FORGE_LOCAL) continue
+        if (liveIssues.related.get(related.taskRef)?.state === "closed") continue
+        const forge = createForge(related.issueForge, this.runner)
+        await forge.closeIssue(related.taskRef, report, {
+          cwd: related.issueCwd,
+          binaries: this.options.binaries,
+        })
+      }
     }
     await this.syncStateComment(updated)
     await this.store.save(updated, resolved.sessionID)
@@ -959,9 +1008,14 @@ export class TaskService {
   async status(context?: TaskCallContext): Promise<string> {
     const state = await this.loadState(context?.sessionID)
     if (!state) return `No active task. Start one with ${fullToolName(TOOL_NAMES.taskStart)}.`
-    if (!state.issueSnapshot || state.stage === STAGE_FINISHED) return formatTaskSummary(state)
-    const liveIssue = await this.loadLiveIssue(state)
-    return this.formatTaskWithSnapshot(state, liveIssue)
+    const hasRelatedSnapshot =
+      state.relatedIssues?.some((issue) => issue.issueSnapshot !== undefined) ?? false
+    if ((!state.issueSnapshot && !hasRelatedSnapshot) || state.stage === STAGE_FINISHED) {
+      return formatTaskSummary(state)
+    }
+    const liveIssue = state.issueSnapshot ? await this.loadLiveIssue(state) : undefined
+    const liveRelated = await this.loadLiveRelatedIssues(state)
+    return this.formatTaskWithSnapshot(state, liveIssue, liveRelated)
   }
 
   /** Adds a new todo or advances an existing todo's status. */
@@ -1049,10 +1103,129 @@ export class TaskService {
     return (await this.loadState(sessionID))?.manualMode ?? false
   }
 
-  private formatTaskWithSnapshot(state: TaskState, liveIssue?: ForgeIssue): string {
-    const summary = formatTaskSummary(state)
-    if (!state.issueSnapshot) return summary
-    return `${summary}\n\n${formatIssueSnapshotSection(state.issueSnapshot, liveIssue)}`
+  private formatTaskWithSnapshot(
+    state: TaskState,
+    liveIssue?: ForgeIssue,
+    liveRelated?: ReadonlyMap<string, ForgeIssue>,
+  ): string {
+    const sections = [formatTaskSummary(state)]
+    if (state.issueSnapshot) {
+      sections.push(formatIssueSnapshotSection(state.issueSnapshot, liveIssue))
+    }
+    for (const related of state.relatedIssues ?? []) {
+      if (!related.issueSnapshot) continue
+      const live = liveRelated?.get(related.taskRef)
+      sections.push(
+        `### Related Issue: ${related.taskRef}\n${formatIssueSnapshotSection(related.issueSnapshot, live)}`,
+      )
+    }
+    return sections.join("\n\n")
+  }
+
+  private async resolveStartIssues(
+    input: StartInput,
+    specs: readonly RepoSpec[],
+    now: string,
+  ): Promise<{ primary: IssueTarget; related: RelatedIssueState[]; created: boolean }> {
+    if (input.create !== undefined) {
+      const primary = await this.createPrimaryIssue(input.create, specs[0], input.branch, now)
+      return { primary, related: [], created: true }
+    }
+    const rawInputs: string[] = []
+    if (input.issue !== undefined) rawInputs.push(input.issue)
+    if (input.issues !== undefined) {
+      for (const ref of input.issues) {
+        if (ref.trim().length === 0) throw new HarnessError("issue reference must not be empty")
+        rawInputs.push(ref)
+      }
+    }
+    if (rawInputs.length === 0) {
+      const primary = await resolveIssueTarget(
+        this.options,
+        this.runner,
+        this.workspaceRoot,
+        specs,
+        undefined,
+        now,
+      )
+      return { primary, related: [], created: false }
+    }
+    const targets: IssueTarget[] = []
+    const seen = new Set<string>()
+    for (const raw of rawInputs) {
+      const target = await resolveIssueTarget(
+        this.options,
+        this.runner,
+        this.workspaceRoot,
+        specs,
+        raw,
+        now,
+      )
+      if (seen.has(target.taskRef)) continue
+      seen.add(target.taskRef)
+      targets.push(target)
+    }
+    const [primary, ...rest] = targets
+    const related: RelatedIssueState[] = rest.map((target) => ({
+      taskRef: target.taskRef,
+      issueForge: target.issueForge,
+      issueCwd: target.issueCwd,
+      ...(target.issueSnapshot ? { issueSnapshot: target.issueSnapshot } : {}),
+    }))
+    return { primary, related, created: false }
+  }
+
+  private async createPrimaryIssue(
+    input: CreateIssueInput,
+    primarySpec: RepoSpec,
+    branch: string | undefined,
+    now: string,
+  ): Promise<IssueTarget> {
+    const title = input.title.trim()
+    if (title.length === 0) throw new HarnessError("issue title must not be empty")
+    if (input.body.trim().length === 0) throw new HarnessError("issue body must not be empty")
+    if (primarySpec.forge === FORGE_LOCAL && branch === undefined) {
+      throw new HarnessError("branch is required when the task has no issue number")
+    }
+    const forge = createForge(primarySpec.forge, this.runner)
+    const callOptions: ForgeCallOptions = {
+      cwd: primarySpec.sourceRepo,
+      binaries: this.options.binaries,
+    }
+    const created = await forge.createIssue(
+      { title, body: input.body, labels: input.labels },
+      callOptions,
+    )
+    if (primarySpec.forge === FORGE_LOCAL) {
+      return {
+        taskRef: created.ref,
+        issueForge: primarySpec.forge,
+        issueCwd: primarySpec.sourceRepo,
+        issueTitle: title,
+        issueSnapshot: {
+          title,
+          body: input.body,
+          author: "",
+          hash: computeSpecHash(title, input.body),
+          capturedAt: now,
+        },
+      }
+    }
+    const viewed = await forge.viewIssue(created.ref, callOptions)
+    return {
+      taskRef: created.ref,
+      issueForge: primarySpec.forge,
+      issueCwd: primarySpec.sourceRepo,
+      issueNumber: created.number,
+      issueTitle: viewed.title,
+      issueSnapshot: {
+        title: viewed.title,
+        body: viewed.body,
+        author: viewed.author,
+        hash: computeSpecHash(viewed.title, viewed.body),
+        capturedAt: now,
+      },
+    }
   }
 
   private async loadOpenPullRequest(
@@ -1235,34 +1408,71 @@ export class TaskService {
     )
   }
 
-  private async loadLiveIssue(state: TaskState): Promise<ForgeIssue | undefined> {
-    if (state.issueForge === FORGE_LOCAL) return undefined
-    const forge = createForge(state.issueForge, this.runner)
-    return forge.viewIssue(state.taskRef, {
-      cwd: state.issueCwd,
+  private async loadLiveIssueForRef(
+    issueForge: string,
+    taskRef: string,
+    issueCwd: string,
+  ): Promise<ForgeIssue | undefined> {
+    if (issueForge === FORGE_LOCAL) return undefined
+    const forge = createForge(issueForge, this.runner)
+    return forge.viewIssue(taskRef, {
+      cwd: issueCwd,
       binaries: this.options.binaries,
     })
   }
 
-  private async checkIssueForFinish(state: TaskState): Promise<ForgeIssue | undefined> {
-    if (state.issueForge === FORGE_LOCAL) return undefined
-    const liveIssue = await this.loadLiveIssue(state)
-    if (!liveIssue) return undefined
+  private async loadLiveIssue(state: TaskState): Promise<ForgeIssue | undefined> {
+    return this.loadLiveIssueForRef(state.issueForge, state.taskRef, state.issueCwd)
+  }
+
+  private async loadLiveRelatedIssues(state: TaskState): Promise<Map<string, ForgeIssue>> {
+    const live = new Map<string, ForgeIssue>()
+    for (const related of state.relatedIssues ?? []) {
+      if (!related.issueSnapshot || related.issueForge === FORGE_LOCAL) continue
+      const issue = await this.loadLiveIssueForRef(
+        related.issueForge,
+        related.taskRef,
+        related.issueCwd,
+      )
+      if (issue) live.set(related.taskRef, issue)
+    }
+    return live
+  }
+
+  private assertIssueChecklistForFinish(
+    taskRef: string,
+    liveIssue: ForgeIssue,
+    snapshot: IssueSnapshot | undefined,
+  ): void {
     const unchecked = getUncheckedChecklistItems(liveIssue.body)
     if (unchecked.length > 0) {
       throw new HarnessError(
-        `cannot finish: task issue ${state.taskRef} has unchecked checklist items: ${unchecked.join("; ")}`,
+        `cannot finish: task issue ${taskRef} has unchecked checklist items: ${unchecked.join("; ")}`,
       )
     }
-    if (state.issueSnapshot) {
-      const drift = getIssueSpecDrift(state.issueSnapshot, liveIssue)
+    if (snapshot) {
+      const drift = getIssueSpecDrift(snapshot, liveIssue)
       if (drift.removedChecklistItems.length > 0) {
         throw new HarnessError(
-          `cannot finish: task issue ${state.taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
+          `cannot finish: task issue ${taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
         )
       }
     }
-    return liveIssue
+  }
+
+  private async checkIssueForFinish(
+    state: TaskState,
+  ): Promise<{ primary?: ForgeIssue; related: Map<string, ForgeIssue> }> {
+    const primary = await this.loadLiveIssue(state)
+    if (primary) this.assertIssueChecklistForFinish(state.taskRef, primary, state.issueSnapshot)
+    const related = new Map<string, ForgeIssue>()
+    for (const entry of state.relatedIssues ?? []) {
+      const live = await this.loadLiveIssueForRef(entry.issueForge, entry.taskRef, entry.issueCwd)
+      if (!live) continue
+      this.assertIssueChecklistForFinish(entry.taskRef, live, entry.issueSnapshot)
+      related.set(entry.taskRef, live)
+    }
+    return { primary, related }
   }
 
   private async rollbackWorktrees(
@@ -1310,14 +1520,30 @@ export class TaskService {
 
   private async checkIssueForMerge(state: TaskState): Promise<void> {
     const issue = await this.loadLiveIssue(state)
-    if (!issue) return
-    if (issue.state !== "open") {
-      throw new HarnessError(
-        `merge refused: task issue ${state.taskRef} is ${issue.state || "unknown"}; expected open`,
-      )
+    if (issue) {
+      if (issue.state !== "open") {
+        throw new HarnessError(
+          `merge refused: task issue ${state.taskRef} is ${issue.state || "unknown"}; expected open`,
+        )
+      }
+      const label = hasBlockingLabel(issue.labels, this.options.task.needsHumanLabels)
+      if (label) throw new HarnessError(`merge refused: task issue has label ${label}`)
     }
-    const label = hasBlockingLabel(issue.labels, this.options.task.needsHumanLabels)
-    if (label) throw new HarnessError(`merge refused: task issue has label ${label}`)
+    for (const related of state.relatedIssues ?? []) {
+      const live = await this.loadLiveIssueForRef(
+        related.issueForge,
+        related.taskRef,
+        related.issueCwd,
+      )
+      if (!live) continue
+      if (live.state !== "open") {
+        throw new HarnessError(
+          `merge refused: related issue ${related.taskRef} is ${live.state || "unknown"}; expected open`,
+        )
+      }
+      const label = hasBlockingLabel(live.labels, this.options.task.needsHumanLabels)
+      if (label) throw new HarnessError(`merge refused: related issue ${related.taskRef} has label ${label}`)
+    }
   }
 
   private async checkDiffPolicy(

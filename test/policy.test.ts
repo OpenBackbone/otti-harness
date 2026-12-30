@@ -7,6 +7,7 @@ import {
   FORGE_GITHUB,
   FORGE_GITEA,
   FORGE_LOCAL,
+  ISSUE_REF_PREFIX,
   REVIEW_VERDICT_APPROVE_LINE,
   REVIEW_VERDICT_CHANGES_LINE,
   STAGE_APPROVED,
@@ -359,11 +360,27 @@ describe("comment and PR body formatting", () => {
     ).toThrow(/unknown review verdict/)
   })
 
-  test("adds and validates the Auto-Task marker", () => {
+  test("adds and validates the Auto-Task marker and optional related issue Refs", () => {
     const marker = `${AUTO_TASK_PREFIX}: ${TEST_TASK_REF}`
     expect(formatPullRequestBody("Body", TEST_TASK_REF)).toBe(`Body\n\n${marker}`)
     expect(formatPullRequestBody(`Body\n\n${marker}`, TEST_TASK_REF)).toBe(`Body\n\n${marker}`)
     expect(formatPullRequestBody(marker, TEST_TASK_REF)).toBe(marker)
+    expect(
+      formatPullRequestBody("Body", TEST_TASK_REF, [TEST_TASK_REF, "acme/widget#43", "acme/widget#43"]),
+    ).toBe(`Body\n\n${marker}\n${ISSUE_REF_PREFIX}: acme/widget#43`)
+    expect(
+      formatPullRequestBody(
+        `Body\n\n${marker}\n${ISSUE_REF_PREFIX}: acme/widget#43`,
+        TEST_TASK_REF,
+        ["acme/widget#43", "acme/widget#44"],
+      ),
+    ).toBe(`Body\n\n${marker}\n${ISSUE_REF_PREFIX}: acme/widget#43\n\n${ISSUE_REF_PREFIX}: acme/widget#44`)
+    expect(
+      checkPullRequestBody(
+        formatPullRequestBody("Body", TEST_TASK_REF, ["acme/widget#43"]),
+        TEST_TASK_REF,
+      ),
+    ).toBeUndefined()
     expect(() =>
       formatPullRequestBody(`${AUTO_TASK_PREFIX}: other/repo#1`, TEST_TASK_REF),
     ).toThrow(/only the marker line/)

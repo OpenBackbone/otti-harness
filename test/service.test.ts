@@ -12,7 +12,7 @@ import {
   FORGE_LOCAL,
   GITHUB_API_BODY_FIELD_PREFIX,
   HTTP_METHOD_PATCH,
-  NOT_IMPLEMENTED_MESSAGE,
+  ISSUE_REF_PREFIX,
   STAGE_APPROVED,
   STAGE_FINISHED,
   STAGE_PLANNED,
@@ -65,16 +65,28 @@ interface FakeIssueComment {
   body: string
 }
 
+interface FakeIssueRecord {
+  state: string
+  title: string
+  labels: string[]
+  body: string
+  author: string
+}
+
 interface FakeForgeState {
   issueState: string
   issueTitle: string
   issueLabels: string[]
   issueBody: string
   issueAuthor: string
+  extraIssues: Record<string, FakeIssueRecord>
+  nextIssueNumber: number
+  createdIssues: Array<{ ref: string; title: string; body: string; labels: string[] }>
   closedIssues: Array<{ target: string; comment?: string }>
   failIssueView?: boolean
   failIssueComment?: boolean
   failIssueClose?: boolean
+  failIssueCloseTarget?: string
   prNumber: number
   prState: "OPEN" | "CLOSED" | "MERGED"
   prLabels: string[]
@@ -205,8 +217,47 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     state.issueComments = state.issueCommentRecords.map((entry) => entry.body)
     return ok(JSON.stringify({ id: target.id }))
   }
+  if (args[0] === "issue" && args[1] === "create") {
+    const titleIndex = args.indexOf("--title")
+    const bodyIndex = args.indexOf("--body")
+    const title = titleIndex >= 0 ? (args[titleIndex + 1] ?? "") : ""
+    const body = bodyIndex >= 0 ? (args[bodyIndex + 1] ?? "") : ""
+    const labels: string[] = []
+    for (let index = 0; index < args.length; index += 1) {
+      if (args[index] === "--label" && args[index + 1]) labels.push(args[index + 1]!)
+    }
+    const number = state.nextIssueNumber++
+    const ref = `${TEST_REPO_LABEL}#${number}`
+    const url = `https://github.com/${TEST_REPO_LABEL}/issues/${number}`
+    state.createdIssues.push({ ref, title, body, labels })
+    state.extraIssues[ref] = {
+      state: "OPEN",
+      title,
+      labels,
+      body,
+      author: TEST_BOT_AUTHOR,
+    }
+    return ok(`${url}\n`)
+  }
   if (args[0] === "issue" && args[1] === "view") {
     if (state.failIssueView) return fail("network down")
+    const target = args[2] ?? ""
+    const matchedKey = Object.keys(state.extraIssues).find((ref) => {
+      const num = ref.split("#")[1]
+      return target === ref || target.endsWith(`/issues/${num}`)
+    })
+    const record = matchedKey ? state.extraIssues[matchedKey] : undefined
+    if (record) {
+      return ok(
+        JSON.stringify({
+          state: record.state,
+          title: record.title,
+          labels: record.labels,
+          body: record.body,
+          author: { login: record.author },
+        }),
+      )
+    }
     return ok(
       JSON.stringify({
         state: state.issueState,
@@ -228,13 +279,24 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     return ok("")
   }
   if (args[0] === "issue" && args[1] === "close") {
-    if (state.failIssueClose) return fail("close failed")
+    const target = args[2] ?? ""
+    if (state.failIssueClose || (state.failIssueCloseTarget && target.includes(state.failIssueCloseTarget))) {
+      return fail("close failed")
+    }
     const commentIndex = args.indexOf("--comment")
     state.closedIssues.push({
-      target: args[2] ?? "",
+      target,
       comment: commentIndex >= 0 ? args[commentIndex + 1] : undefined,
     })
-    state.issueState = "CLOSED"
+    const matchedKey = Object.keys(state.extraIssues).find((ref) => {
+      const num = ref.split("#")[1]
+      return target === ref || target.endsWith(`/issues/${num}`)
+    })
+    if (matchedKey) {
+      state.extraIssues[matchedKey]!.state = "CLOSED"
+    } else {
+      state.issueState = "CLOSED"
+    }
     return ok("")
   }
   if (args[0] === "pr" && args[1] === "create") {
@@ -292,6 +354,9 @@ function createHarness(input: HarnessInput = {}) {
     issueLabels: [],
     issueBody: "Ship widget\n\n- [ ] Build widget",
     issueAuthor: "owner",
+    extraIssues: {},
+    nextIssueNumber: 90,
+    createdIssues: [],
     closedIssues: [],
     prNumber: 7,
     prState: "OPEN",
@@ -1027,19 +1092,6 @@ describe("task service session isolation", () => {
   test("hydrates bot-owned state comments, ignores spoofed comments, and closes with custom report", async () => {
     const harness = createHarness()
     try {
-      await expect(
-        harness.service.start(
-          { create: { title: "New", body: "Spec" } },
-          { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
-        ),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(
-        harness.service.start(
-          { issues: [TEST_ISSUE_URL, TEST_OTHER_TASK_REF] },
-          { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
-        ),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-
       await startTask(harness)
       await harness.service.todo(
         { action: TODO_ACTION_ADD, title: "Add tests" },
@@ -1170,6 +1222,144 @@ describe("task service session isolation", () => {
       harness.state.failIssueClose = false
       await harness.service.finish({ sessionID: "after-close-fail" })
       expect((await harness.service.loadState("after-close-fail"))?.stage).toBe(STAGE_FINISHED)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("creates task issues via start(create) and enforces pre-create validation", async () => {
+    const harness = createHarness()
+    try {
+      await expect(
+        harness.service.start(
+          { issue: TEST_ISSUE_URL, create: { title: "Dup", body: "Spec" } },
+          { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+        ),
+      ).rejects.toThrow(/cannot combine create/)
+      await expect(
+        harness.service.start(
+          { create: { title: "Bad branch", body: "Spec" }, branch: "bad..branch" },
+          { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+        ),
+      ).rejects.toThrow(/invalid branch name/)
+      expect(harness.state.createdIssues).toHaveLength(0)
+
+      await harness.service.start(
+        {
+          create: {
+            title: "Build search",
+            body: "Scope\n\n- [ ] Add index",
+            labels: ["feature"],
+          },
+          repos: [harness.sourceRepo],
+        },
+        { sessionID: TEST_SESSION_ID, agent: "plan" },
+      )
+      expect(harness.state.createdIssues).toEqual([
+        {
+          ref: `${TEST_REPO_LABEL}#90`,
+          title: "Build search",
+          body: "Scope\n\n- [ ] Add index",
+          labels: ["feature"],
+        },
+      ])
+      const created = await harness.service.loadState(TEST_SESSION_ID)
+      expect(created?.taskRef).toBe(`${TEST_REPO_LABEL}#90`)
+      expect(created?.branch).toBe("90-build-search")
+      expect(created?.worktrees).toHaveLength(0)
+      expect(created?.todos?.map((todo) => todo.title)).toEqual(["Add index"])
+      expect(created?.issueSnapshot?.author).toBe(TEST_BOT_AUTHOR)
+
+      await harness.service.plan({ plan: "Build search plan" }, { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT })
+      await harness.service.todo(
+        { action: TODO_ACTION_UPDATE, id: TEST_TODO_ID_1, status: TODO_STATUS_DONE, evidence: "test pass" },
+        { sessionID: TEST_SESSION_ID },
+      )
+      harness.state.extraIssues[`${TEST_REPO_LABEL}#90`]!.body = "Scope\n\n- [x] Add index"
+      await harness.service.finish({ sessionID: TEST_SESSION_ID })
+      expect(harness.state.closedIssues.map((entry) => entry.target)).toEqual([
+        `https://github.com/${TEST_REPO_LABEL}/issues/90`,
+      ])
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("links multiple issues, propagates PR Refs, enforces related issue gates, and retries multi-close", async () => {
+    const harness = createHarness()
+    try {
+      const secondaryRef = `${TEST_REPO_LABEL}#43`
+      harness.state.extraIssues[secondaryRef] = {
+        state: "OPEN",
+        title: "Update docs",
+        labels: [],
+        body: "Docs scope\n\n- [ ] Build widget\n- [ ] Document widget",
+        author: TEST_OTHER_AUTHOR,
+      }
+      await expect(
+        harness.service.start(
+          { issues: [] },
+          { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+        ),
+      ).rejects.toThrow(/at least one issue reference/)
+
+      await harness.service.start(
+        { issues: [TEST_ISSUE_URL, secondaryRef, TEST_ISSUE_URL], repos: [harness.sourceRepo] },
+        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const started = await harness.service.loadState(TEST_SESSION_ID)
+      expect(started?.taskRef).toBe(`${TEST_REPO_LABEL}#42`)
+      expect(started?.relatedIssues?.map((issue) => issue.taskRef)).toEqual([secondaryRef])
+      // Dedupes identical checklist items across linked issues while keeping distinct ones.
+      expect(started?.todos?.map((todo) => todo.title)).toEqual(["Build widget", "Document widget"])
+
+      // Status reports both primary and related snapshots, including drift on the related issue.
+      harness.state.extraIssues[secondaryRef]!.body = "Docs scope edited\n\n- [ ] Build widget\n- [ ] Document widget"
+      const statusText = await harness.service.status({ sessionID: TEST_SESSION_ID })
+      expect(statusText).toContain(`Related issues: ${secondaryRef}`)
+      expect(statusText).toContain(`### Related Issue: ${secondaryRef}`)
+      expect(statusText).toContain("Spec drift:")
+
+      await harness.service.plan({ plan: "Ship widget and docs" }, { sessionID: TEST_SESSION_ID })
+      await harness.service.openPullRequest(
+        { title: "Widget + docs", body: "Complete", todoIds: [TEST_TODO_ID_1, "T2"] },
+        { sessionID: TEST_SESSION_ID },
+      )
+      expect(harness.state.prBody).toContain(`Auto-Task: ${TEST_REPO_LABEL}#42`)
+      expect(harness.state.prBody).toContain(`${ISSUE_REF_PREFIX}: ${secondaryRef}`)
+
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "Looks good" },
+        { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+      )
+      // Blocking label or closed state on a related issue refuses merge.
+      harness.state.extraIssues[secondaryRef]!.labels = ["needs-human"]
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /related issue .* has label needs-human/,
+      )
+      harness.state.extraIssues[secondaryRef]!.labels = []
+      await harness.service.merge({ sessionID: TEST_SESSION_ID })
+
+      // Finish checks checklists across all linked issues and retries partial close idempotently.
+      harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
+      await expect(harness.service.finish({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /acme\/widget#43 has unchecked checklist items/,
+      )
+      harness.state.extraIssues[secondaryRef]!.body = "Docs scope\n\n- [x] Build widget\n- [x] Document widget"
+      harness.state.failIssueCloseTarget = "43"
+      await expect(harness.service.finish({ sessionID: TEST_SESSION_ID })).rejects.toThrow(/close failed/)
+      // Primary closed on attempt 1, secondary failed; state stays retryable.
+      expect(harness.state.closedIssues.map((entry) => entry.target)).toEqual([TEST_ISSUE_URL])
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_PLANNED)
+
+      harness.state.failIssueCloseTarget = undefined
+      await harness.service.finish({ sessionID: TEST_SESSION_ID })
+      // Retry skips already-closed primary and closes secondary cleanly.
+      expect(harness.state.closedIssues.map((entry) => entry.target)).toEqual([
+        TEST_ISSUE_URL,
+        `https://github.com/${TEST_REPO_LABEL}/issues/43`,
+      ])
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
     } finally {
       harness.cleanup()
     }
