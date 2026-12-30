@@ -15,9 +15,9 @@ import {
 /** One simple shell command as its argv tokens, after quote and escape removal. */
 type ShellCommand = string[]
 
-/** An open `$(...)` or backtick substitution; the quote to restore when it closes. */
+/** An open `$(...)`, backtick, or `(...)` subshell; the quote to restore when it closes. */
 interface SubstitutionFrame {
-  readonly kind: "substitution" | "backtick"
+  readonly kind: "substitution" | "backtick" | "subshell"
   readonly savedQuote: "'" | '"' | undefined
 }
 
@@ -105,23 +105,45 @@ function splitShellCommands(command: string): ShellCommand[] {
       case "&":
       case "|":
       case "\n":
-      case "(":
       case "<":
       case ">":
         endCommand()
         break
-      case ")":
-        if (!closeSubstitution("substitution")) endCommand()
+      case "(":
+        endCommand()
+        substitutions.push({ kind: "subshell", savedQuote: undefined })
         break
+      case ")": {
+        // A subshell close must not pop an enclosing substitution frame, or
+        // the commands after it are swallowed as quoted text.
+        const frame = substitutions.at(-1)
+        if (frame?.kind === "subshell" || frame?.kind === "substitution") {
+          endCommand()
+          substitutions.pop()
+          quote = frame.savedQuote
+        } else endCommand()
+        break
+      }
       case "`":
         if (!closeSubstitution("backtick")) openSubstitution("backtick", undefined)
         break
       case "{":
-      case "}":
-        // Brace groups are separate words in shell; `{a,b}` expansion is not.
-        if (!tokenStarted && (command[index + 1] === undefined || /[\s;&|]/.test(command[index + 1]))) {
+        // Brace groups are reserved words: only recognised at command position
+        // and followed by a separator. Elsewhere (`echo {a,b}`) they are data.
+        if (
+          argv.length === 0 &&
+          !tokenStarted &&
+          (command[index + 1] === undefined || /[\s;&|]/.test(command[index + 1]))
+        ) {
           endCommand()
         } else {
+          token += character
+          tokenStarted = true
+        }
+        break
+      case "}":
+        if (argv.length === 0 && !tokenStarted) endCommand()
+        else {
           token += character
           tokenStarted = true
         }
