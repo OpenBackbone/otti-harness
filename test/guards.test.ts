@@ -131,6 +131,32 @@ describe("direct forge merge guard", () => {
     expect(containsDirectForgeMerge("gt pr checks 7")).toBe(false)
     expect(containsDirectForgeMerge("otti_task_merge")).toBe(false)
   })
+
+  test("follows quoting, escapes, prefixes, and nested shells", () => {
+    expect(containsDirectForgeMerge("'gh' pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge('"gh" pr merge 7')).toBe(true)
+    expect(containsDirectForgeMerge("g''h pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("g\\h pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("GH_TOKEN=secret gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("env gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("sudo gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("command gt pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("(gh pr merge 7)")).toBe(true)
+    expect(containsDirectForgeMerge("echo $(gh pr merge 7)")).toBe(true)
+    expect(containsDirectForgeMerge("bash -c 'gh pr merge 7'")).toBe(true)
+    expect(containsDirectForgeMerge("eval gh pr merge 7")).toBe(true)
+  })
+
+  test("does not flag forge names that are only arguments", () => {
+    expect(containsDirectForgeMerge('echo "gh pr merge"')).toBe(false)
+    expect(containsDirectForgeMerge("echo gh pr merge")).toBe(false)
+    expect(containsDirectForgeMerge("grep 'gh pr merge' notes.txt")).toBe(false)
+    expect(containsDirectForgeMerge('git log --grep="gh pr merge"')).toBe(false)
+  })
+
+  test("cannot follow variable indirection", () => {
+    expect(containsDirectForgeMerge("$GH pr merge 7")).toBe(false)
+  })
 })
 
 describe("loop guard", () => {
