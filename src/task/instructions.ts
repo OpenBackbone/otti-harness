@@ -1,15 +1,17 @@
 import { readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { resolve } from "node:path"
 import {
   CODING_RULES_RUST_RELATIVE_PATH,
   CODING_RULES_SKILL_RELATIVE_PATH,
   FILE_ENCODING,
+  LINE_SEPARATOR,
+  NOTE_SEPARATOR,
   NOT_IMPLEMENTED_MESSAGE,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
 } from "../constants"
+import { getPluginRoot } from "../coding-rules"
 import { HarnessError } from "../errors"
 import type { TaskState } from "./workflow"
 
@@ -81,9 +83,8 @@ function readPromptAsset(pluginRoot: string, relativePath: string): string {
 
 /** Loads the bundled coding-rules prompt assets injected into build and review sessions. */
 export function loadCodingRulesInstructions(pluginRoot?: string): string {
-  const root =
-    pluginRoot ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
+  const root = pluginRoot ?? getPluginRoot()
   const codingRules = readPromptAsset(root, CODING_RULES_SKILL_RELATIVE_PATH)
   const rustRules = readPromptAsset(root, CODING_RULES_RUST_RELATIVE_PATH)
-  return `${codingRules.trimEnd()}\n\n${rustRules.trimEnd()}\n`
+  return `${codingRules.trimEnd()}${NOTE_SEPARATOR}${rustRules.trimEnd()}${LINE_SEPARATOR}`
 }
