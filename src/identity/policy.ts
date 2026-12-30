@@ -3,14 +3,20 @@ import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 
 import { getOptionValues, splitArguments } from "./command-line";
 import {
+  ARG_METHOD,
+  ARG_RAW_FIELD,
   BASE_BRANCH_OPTION,
   BASE_BRANCH_SHORT_OPTION,
   END_OF_OPTIONS_TOKEN,
+  FORGE_API,
   GH_TOOL,
+  GITHUB_API_BODY_FIELD_PREFIX,
+  GITHUB_COMMENT_PATCH_PATH_PATTERN,
   GT_TOOL,
   HEAD_BRANCH_OPTION,
   HEAD_BRANCH_SHORT_OPTION,
   HELP_FLAGS,
+  HTTP_METHOD_PATCH,
   MATCH_HEAD_COMMIT_OPTION,
   PUSH_HELP_FLAGS,
   REPO_OPTIONS,
@@ -629,7 +635,7 @@ function planGithubCommand(label: string, command: string, subcommand: string, a
   }
   const actionsPlan = planRunOrWorkflowCommand(GH_TOOL, command, subcommand, args);
   if (actionsPlan) return actionsPlan;
-  if (command === "api") return planApi(args);
+  if (command === FORGE_API) return planApi(args, true);
   if (command === "auth") return { access: "deny", selection: true, reason: "the identity layer owns gh auth" };
   return { access: "deny", selection: true, reason: `unsupported command: ${label}` };
 }
@@ -706,12 +712,56 @@ function planRunOrWorkflowCommand(tool: string, command: string, subcommand: str
   return { access: "write", use: "write", selection: true };
 }
 
-function planApi(args: string[]): ToolPlan {
-  const methodIndex = args.findIndex((arg) => arg === "-X" || arg === "--method");
+function isAllowedGithubCommentPatch(args: string[]): boolean {
+  if (args[0] !== FORGE_API) return false
+  let method = ""
+  let bodyFields = 0
+  const positionals: string[] = []
+  for (let index = 1; index < args.length; index += 1) {
+    const arg = args[index] ?? ""
+    if (arg === ARG_METHOD || arg === "--method") {
+      method = (args[index + 1] ?? "").toUpperCase()
+      index += 1
+      continue
+    }
+    if (arg.startsWith("--method=")) {
+      method = arg.slice("--method=".length).toUpperCase()
+      continue
+    }
+    if (arg === ARG_RAW_FIELD || arg === "--raw-field") {
+      const field = args[index + 1] ?? ""
+      if (!field.startsWith(GITHUB_API_BODY_FIELD_PREFIX)) return false
+      bodyFields += 1
+      index += 1
+      continue
+    }
+    if (arg.startsWith("--raw-field=")) {
+      const field = arg.slice("--raw-field=".length)
+      if (!field.startsWith(GITHUB_API_BODY_FIELD_PREFIX)) return false
+      bodyFields += 1
+      continue
+    }
+    if (arg.startsWith("-")) return false
+    positionals.push(arg)
+  }
+  return (
+    method === HTTP_METHOD_PATCH &&
+    bodyFields === 1 &&
+    positionals.length === 1 &&
+    GITHUB_COMMENT_PATCH_PATH_PATTERN.test(positionals[0] ?? "")
+  )
+}
+
+function planApi(args: string[], allowGithubCommentPatch = false): ToolPlan {
+  if (allowGithubCommentPatch && isAllowedGithubCommentPatch(args)) {
+    return { access: "write", use: "comment", selection: true }
+  }
+  const methodIndex = args.findIndex((arg) => arg === ARG_METHOD || arg === "--method");
   const method = methodIndex >= 0 ? (args[methodIndex + 1] ?? "GET").toUpperCase() : "GET";
   const writes = args.some(
     (arg) =>
-      arg === "-f" ||
+      arg === ARG_RAW_FIELD ||
+      arg === "-F" ||
       arg === "--field" ||
       arg === "--raw-field" ||
       arg === "--input" ||

@@ -1,9 +1,18 @@
 import {
   TASK_STATE_COMMENT_MARKER,
+  TASK_STATE_DETAILS_CLOSE,
+  TASK_STATE_DETAILS_OPEN,
+  TASK_STATE_DETAILS_SUMMARY,
   TASK_STATE_HEADING,
   TASK_STATE_JSON_END,
+  TASK_STATE_JSON_FENCE_CLOSE,
+  TASK_STATE_JSON_FENCE_OPEN,
   TASK_STATE_JSON_START,
+  TASK_STATE_NOTES_HEADING,
+  TASK_STATE_PRS_HEADING,
   TASK_STATE_SCHEMA_VERSION,
+  TASK_STATE_STUB_BADGE,
+  TASK_STATE_TODOS_HEADING,
   TODO_KIND_STUB,
   TODO_STATUS_DONE,
 } from "../constants"
@@ -25,9 +34,15 @@ export interface ParsedStateComment {
   state: TaskState
 }
 
+/** Reports whether a comment body starts with the harness-managed state marker on its first line. */
+export function isStateCommentBody(body: string, marker = TASK_STATE_COMMENT_MARKER): boolean {
+  const firstLine = body.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0]?.trim()
+  return firstLine === marker
+}
+
 function formatTodoLine(todo: TaskTodo): string {
   const box = todo.status === TODO_STATUS_DONE ? "x" : " "
-  const kindTag = todo.kind === TODO_KIND_STUB ? " `[stub]`" : ""
+  const kindTag = todo.kind === TODO_KIND_STUB ? TASK_STATE_STUB_BADGE : ""
   const detail = todo.evidence
     ? ` — _${todo.evidence}_`
     : todo.blockedBy
@@ -36,13 +51,7 @@ function formatTodoLine(todo: TaskTodo): string {
   return `- [${box}] **${todo.id}**${kindTag} (\`${todo.status}\`) — ${todo.title}${detail}`
 }
 
-/** Builds the versioned persisted payload from an in-memory task state. */
-export function buildPersistedTaskState(state: TaskState): PersistedTaskState {
-  return { version: TASK_STATE_SCHEMA_VERSION, state }
-}
-
-/** Formats a task state as a human-readable Markdown comment with an embedded JSON block. */
-export function formatStateComment(state: TaskState): string {
+function formatHeaderLines(state: TaskState): string[] {
   const lines = [
     TASK_STATE_COMMENT_MARKER,
     TASK_STATE_HEADING,
@@ -57,49 +66,94 @@ export function formatStateComment(state: TaskState): string {
     const worktrees = state.worktrees.map((worktree) => `\`${worktree.repo}\` (${worktree.path})`).join(", ")
     lines.push(`- **Worktrees:** ${worktrees}`)
   }
+  return lines
+}
+
+function formatTodosSection(state: TaskState): string[] {
   const todos = state.todos ?? []
-  if (todos.length > 0) {
-    lines.push("", "#### Todos", ...todos.map(formatTodoLine))
-  }
-  if (state.pullRequests.length > 0) {
-    lines.push(
-      "",
-      "#### Pull Requests",
-      ...state.pullRequests.map((pr) => {
-        const review = pr.review ? `, review: ${pr.review.verdict}` : ""
-        const link = pr.url ? ` — ${pr.url}` : ""
-        return `- **${pr.key}** (\`${pr.state}\`, \`${pr.headSHA.slice(0, 12)}\`${review})${link}`
-      }),
-    )
-  }
-  const notes = state.notes ?? []
-  if (notes.length > 0) {
-    lines.push("", "#### Notes", ...notes.map((note) => `- [${note.at}] ${note.text}`))
-  }
-  const payload = JSON.stringify(buildPersistedTaskState(state), null, 2)
-  lines.push(
+  if (todos.length === 0) return []
+  return ["", TASK_STATE_TODOS_HEADING, ...todos.map(formatTodoLine)]
+}
+
+function formatPullRequestsSection(state: TaskState): string[] {
+  if (state.pullRequests.length === 0) return []
+  return [
     "",
-    "<details>",
-    "<summary>State data</summary>",
+    TASK_STATE_PRS_HEADING,
+    ...state.pullRequests.map((pr) => {
+      const review = pr.review ? `, review: ${pr.review.verdict}` : ""
+      const link = pr.url ? ` — ${pr.url}` : ""
+      return `- **${pr.key}** (\`${pr.state}\`, \`${pr.headSHA.slice(0, 12)}\`${review})${link}`
+    }),
+  ]
+}
+
+function formatNotesSection(state: TaskState): string[] {
+  const notes = state.notes ?? []
+  if (notes.length === 0) return []
+  return ["", TASK_STATE_NOTES_HEADING, ...notes.map((note) => `- [${note.at}] ${note.text}`)]
+}
+
+function encodeSafeJsonPayload(state: TaskState): string {
+  return JSON.stringify(buildPersistedTaskState(state), null, 2)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+}
+
+function formatPayloadDetails(state: TaskState): string[] {
+  return [
+    "",
+    TASK_STATE_DETAILS_OPEN,
+    TASK_STATE_DETAILS_SUMMARY,
     "",
     TASK_STATE_JSON_START,
-    "```json",
-    payload,
-    "```",
+    TASK_STATE_JSON_FENCE_OPEN,
+    encodeSafeJsonPayload(state),
+    TASK_STATE_JSON_FENCE_CLOSE,
     TASK_STATE_JSON_END,
-    "</details>",
-  )
-  return lines.join("\n")
+    TASK_STATE_DETAILS_CLOSE,
+  ]
+}
+
+/** Builds the versioned persisted payload from an in-memory task state. */
+export function buildPersistedTaskState(state: TaskState): PersistedTaskState {
+  return { version: TASK_STATE_SCHEMA_VERSION, state }
+}
+
+/** Formats a task state as a human-readable Markdown comment with an embedded JSON block. */
+export function formatStateComment(state: TaskState): string {
+  return [
+    ...formatHeaderLines(state),
+    ...formatTodosSection(state),
+    ...formatPullRequestsSection(state),
+    ...formatNotesSection(state),
+    ...formatPayloadDetails(state),
+  ].join("\n")
 }
 
 function extractJsonPayload(body: string): string {
-  const start = body.indexOf(TASK_STATE_JSON_START)
-  const end = body.lastIndexOf(TASK_STATE_JSON_END)
-  if (start === -1 || end === -1 || end <= start) {
+  const lines = body.split(/\r?\n/)
+  let endLine = -1
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    if (lines[index]?.trim() === TASK_STATE_JSON_END) {
+      endLine = index
+      break
+    }
+  }
+  let startLine = -1
+  for (let index = endLine - 1; index >= 0; index -= 1) {
+    if (lines[index]?.trim() === TASK_STATE_JSON_START) {
+      startLine = index
+      break
+    }
+  }
+  if (startLine === -1 || endLine === -1 || endLine <= startLine) {
     throw new HarnessError("task state comment is missing JSON payload markers")
   }
-  const inner = body.slice(start + TASK_STATE_JSON_START.length, end).trim()
-  const unwrapped = inner.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim()
+  const innerLines = lines.slice(startLine + 1, endLine)
+  if (innerLines[0]?.trim().toLowerCase() === TASK_STATE_JSON_FENCE_OPEN) innerLines.shift()
+  if (innerLines[innerLines.length - 1]?.trim() === TASK_STATE_JSON_FENCE_CLOSE) innerLines.pop()
+  const unwrapped = innerLines.join("\n").trim()
   if (unwrapped.length === 0) {
     throw new HarnessError("task state comment contains an empty JSON payload")
   }
@@ -108,7 +162,7 @@ function extractJsonPayload(body: string): string {
 
 /** Extracts and validates a harness task state from a single issue comment body. */
 export function parseStateComment(body: string): ParsedStateComment | undefined {
-  if (!body.includes(TASK_STATE_COMMENT_MARKER)) return undefined
+  if (!isStateCommentBody(body)) return undefined
   const rawJson = extractJsonPayload(body)
   let parsed: unknown
   try {

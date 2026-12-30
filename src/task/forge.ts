@@ -4,16 +4,20 @@ import {
   ARG_BODY,
   ARG_COMMENT,
   ARG_DELETE_BRANCH,
-  ARG_EDIT_LAST,
   ARG_HEAD,
   ARG_LABEL,
   ARG_LIMIT,
   ARG_MATCH_HEAD_COMMIT,
+  ARG_METHOD,
+  ARG_RAW_FIELD,
   ARG_TITLE,
   CHECKS_JSON_FIELDS,
   DEFAULT_ISSUE_COMMENTS_LIMIT,
   FLAG_JSON,
+  FLAG_PAGINATE,
+  FLAG_SLURP,
   FLAG_YES,
+  FORGE_API,
   FORGE_CHECKS,
   FORGE_CLOSE,
   FORGE_COMMENT,
@@ -30,9 +34,11 @@ import {
   FORGE_VIEW,
   GITEA_ISSUE_COMMENTS_JSON_FIELDS,
   GITEA_PR_JSON_FIELDS,
+  GITHUB_API_BODY_FIELD_PREFIX,
   GITHUB_HOSTNAME,
-  GITHUB_ISSUE_COMMENTS_JSON_FIELDS,
+  GITHUB_ISSUE_COMMENTS_PER_PAGE,
   GITHUB_PR_JSON_FIELDS,
+  HTTP_METHOD_PATCH,
   ISSUE_JSON_FIELDS,
   ISSUE_URL_PATH_PATTERN,
   LOCAL_ISSUE_REF,
@@ -43,6 +49,7 @@ import {
 } from "../constants"
 import { HarnessError } from "../errors"
 import type { BinariesOptions } from "../options"
+import { isStateCommentBody } from "./state-comment"
 
 export interface ForgeCallOptions {
   cwd: string
@@ -204,12 +211,31 @@ function normalizeIssueComment(raw: unknown, purpose: string): ForgeIssueComment
   if (!raw || typeof raw !== "object" || typeof (raw as { body?: unknown }).body !== "string") {
     throw new HarnessError(`${purpose} returned invalid comment entry`)
   }
-  const entry = raw as { id?: unknown; databaseId?: unknown; author?: unknown; body: string }
+  const entry = raw as { id?: unknown; databaseId?: unknown; author?: unknown; user?: unknown; body: string }
   return {
     id: normalizeCommentId(entry.id ?? entry.databaseId),
-    author: normalizeIssueAuthor(entry.author),
+    author: normalizeIssueAuthor(entry.author ?? entry.user),
     body: entry.body,
   }
+}
+
+function flattenCommentPages(raw: unknown, purpose: string): unknown[] {
+  if (!Array.isArray(raw)) throw new HarnessError(`${purpose} returned non-array JSON`)
+  const entries: unknown[] = []
+  for (const item of raw) {
+    if (Array.isArray(item)) {
+      entries.push(...item)
+    } else {
+      entries.push(item)
+    }
+  }
+  return entries
+}
+
+function parsePositiveCommentId(id: number | string): number | undefined {
+  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return id
+  if (typeof id === "string" && /^[1-9][0-9]*$/.test(id)) return Number(id)
+  return undefined
 }
 
 /** Checks whether every reported check is successful; no checks is not green. */
@@ -391,17 +417,17 @@ class CliForge implements Forge {
       if (!Array.isArray(parsed)) throw new HarnessError(`${purpose} returned non-array JSON`)
       return parsed.map((entry) => normalizeIssueComment(entry, purpose))
     }
-    const purpose = `${this.purposePrefix} issue view`
+    const parsedRef = parseTaskRef(ref)
+    if (!parsedRef) throw new HarnessError(`invalid task reference: ${ref}`)
+    const purpose = `${this.purposePrefix} api issue comments`
+    const endpoint = `repos/${parsedRef.repo}/issues/${parsedRef.number}/comments?per_page=${GITHUB_ISSUE_COMMENTS_PER_PAGE}`
     const output = await this.run(
       options,
-      [FORGE_ISSUE, FORGE_VIEW, this.issueArgument(ref), FLAG_JSON, GITHUB_ISSUE_COMMENTS_JSON_FIELDS],
-      "issue view",
+      [FORGE_API, FLAG_PAGINATE, FLAG_SLURP, endpoint],
+      "api issue comments",
     )
-    const parsed = parseJsonOutput<{ comments?: unknown }>(output, purpose)
-    if (!Array.isArray(parsed.comments)) {
-      throw new HarnessError(`${purpose} returned missing or invalid comments list`)
-    }
-    return parsed.comments.map((entry) => normalizeIssueComment(entry, purpose))
+    const parsed = parseJsonOutput<unknown>(output, purpose)
+    return flattenCommentPages(parsed, purpose).map((entry) => normalizeIssueComment(entry, purpose))
   }
 
   async upsertStateComment(
@@ -412,42 +438,42 @@ class CliForge implements Forge {
   ): Promise<void> {
     if (marker.trim().length === 0) throw new HarnessError("state comment marker must not be empty")
     const comments = await this.listIssueComments(ref, options)
-    let matchedIndex = -1
+    let matched: ForgeIssueComment | undefined
     for (let index = comments.length - 1; index >= 0; index -= 1) {
-      if (comments[index].body.includes(marker)) {
-        matchedIndex = index
+      if (isStateCommentBody(comments[index].body, marker)) {
+        matched = comments[index]
         break
       }
     }
-    if (matchedIndex === -1) {
+    if (!matched) {
       await this.commentIssue(ref, body, options)
       return
     }
-    const matched = comments[matchedIndex]
     if (this.kind === FORGE_GITEA) {
-      if (matched.id !== "") {
-        await this.run(
-          options,
-          [FORGE_ISSUE, FORGE_COMMENT, FORGE_EDIT_SUBCOMMAND, String(matched.id), ARG_BODY, body],
-          "issue comment edit",
-        )
-        return
+      if (matched.id === "") {
+        throw new HarnessError("cannot update Gitea state comment in place: managed comment is missing an ID")
       }
-      await this.commentIssue(ref, body, options)
-      return
-    }
-    const hasLaterCommentBySameAuthor =
-      matched.author.length > 0 &&
-      comments.slice(matchedIndex + 1).some((comment) => comment.author === matched.author)
-    if (!hasLaterCommentBySameAuthor && matched.author.length > 0) {
       await this.run(
         options,
-        [FORGE_ISSUE, FORGE_COMMENT, this.issueArgument(ref), ARG_EDIT_LAST, ARG_BODY, body],
-        "issue comment edit-last",
+        [FORGE_ISSUE, FORGE_COMMENT, FORGE_EDIT_SUBCOMMAND, String(matched.id), ARG_BODY, body],
+        "issue comment edit",
       )
       return
     }
-    await this.commentIssue(ref, body, options)
+    const parsedRef = parseTaskRef(ref)
+    if (!parsedRef) throw new HarnessError(`invalid task reference: ${ref}`)
+    const commentId = parsePositiveCommentId(matched.id)
+    if (commentId === undefined) {
+      throw new HarnessError(
+        `cannot update GitHub state comment in place: managed comment ID ${String(matched.id)} is not a numeric REST ID`,
+      )
+    }
+    const endpoint = `repos/${parsedRef.repo}/issues/comments/${commentId}`
+    await this.run(
+      options,
+      [FORGE_API, ARG_METHOD, HTTP_METHOD_PATCH, endpoint, ARG_RAW_FIELD, `${GITHUB_API_BODY_FIELD_PREFIX}${body}`],
+      "api issue comment patch",
+    )
   }
 
   async closeIssue(

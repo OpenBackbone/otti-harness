@@ -16,6 +16,7 @@ import {
   buildPersistedTaskState,
   findLatestStateComment,
   formatStateComment,
+  isStateCommentBody,
   parseStateComment,
 } from "../src/task/state-comment"
 import { createTaskState, type TaskState } from "../src/task/workflow"
@@ -99,22 +100,47 @@ describe("issue state comment codec", () => {
     expect(parsed).toEqual({ version: TASK_STATE_SCHEMA_VERSION, state })
   })
 
-  test("returns undefined for non-state comments and picks the latest state comment", () => {
-    expect(parseStateComment("Auto-Plan\n\nJust a plan")).toBeUndefined()
+  test("returns undefined for non-state comments and ignores prose quoting the marker", () => {
+    const planQuotingMarker = `Auto-Plan\n\nUpsert one comment marked with ${TASK_STATE_COMMENT_MARKER} in place.`
+    expect(isStateCommentBody(planQuotingMarker)).toBe(false)
+    expect(parseStateComment(planQuotingMarker)).toBeUndefined()
     const older = createSampleState()
     const newer = { ...older, manualMode: false, updatedAt: "2026-01-03T00:00:00.000Z" }
     const found = findLatestStateComment([
-      { id: 1, body: "Auto-Plan\n\nInitial plan" },
+      { id: 1, body: planQuotingMarker },
       { id: 2, body: formatStateComment(older) },
       { id: 3, body: "Human comment" },
       { id: 4, body: formatStateComment(newer) },
+      { id: 5, body: planQuotingMarker },
     ])
     expect(found).toEqual({
       commentId: 4,
       version: TASK_STATE_SCHEMA_VERSION,
       state: newer,
     })
-    expect(findLatestStateComment([{ id: 1, body: "Plain comment" }])).toBeUndefined()
+    expect(findLatestStateComment([{ id: 1, body: planQuotingMarker }])).toBeUndefined()
+  })
+
+  test("round-trips notes that quote JSON payload delimiters and fences", () => {
+    const trickyNote = [
+      `Quoted start: ${TASK_STATE_JSON_START}`,
+      "```json",
+      '{"fake": true}',
+      "```",
+      `Quoted end: ${TASK_STATE_JSON_END}`,
+      "</details>",
+    ].join("\n")
+    const base = createSampleState()
+    const withTrickyNote: TaskState = {
+      ...base,
+      notes: [...(base.notes ?? []), { at: TEST_LATER, text: trickyNote }],
+    }
+    const rendered = formatStateComment(withTrickyNote)
+    expect(isStateCommentBody(rendered)).toBe(true)
+    expect(parseStateComment(rendered)).toEqual({
+      version: TASK_STATE_SCHEMA_VERSION,
+      state: withTrickyNote,
+    })
   })
 
   test("rejects corrupted markers, JSON, schema versions, and task state payloads", () => {

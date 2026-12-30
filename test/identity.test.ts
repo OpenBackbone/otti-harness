@@ -815,6 +815,21 @@ describe("policy", () => {
   test("refuses auth and write api", () => {
     expect(planGh(["auth", "status"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(planGt(["api", "-X", "PATCH", "repos/o/r"], giteaRemote)).toMatchObject({ access: "deny" });
+    expect(
+      planGt(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
+    ).toMatchObject({ access: "write", use: "comment", selection: true });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/42", "-f", "body=rewritten"], giteaRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-F", "body=@file"], giteaRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/../o/issues/comments/42", "-f", "body=hi"], giteaRemote),
+    ).toMatchObject({ access: "deny" });
   });
 
   test("allows release reads and failed-only run reruns", () => {

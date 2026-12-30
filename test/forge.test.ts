@@ -1,12 +1,19 @@
 import { describe, expect, test } from "bun:test"
 import {
+  ARG_METHOD,
+  ARG_RAW_FIELD,
   CHECKS_JSON_FIELDS,
   DEFAULT_ISSUE_COMMENTS_LIMIT,
   FLAG_JSON,
+  FLAG_PAGINATE,
+  FLAG_SLURP,
+  FORGE_API,
   GITEA_ISSUE_COMMENTS_JSON_FIELDS,
-  GITHUB_ISSUE_COMMENTS_JSON_FIELDS,
+  GITHUB_API_BODY_FIELD_PREFIX,
+  GITHUB_ISSUE_COMMENTS_PER_PAGE,
   GITHUB_PR_JSON_FIELDS,
   GITEA_PR_JSON_FIELDS,
+  HTTP_METHOD_PATCH,
   ISSUE_JSON_FIELDS,
   LOCAL_ISSUE_REF,
   TASK_STATE_COMMENT_MARKER,
@@ -19,8 +26,13 @@ import {
   type ForgeCallOptions,
 } from "../src/task/forge"
 import {
+  TEST_BOT_AUTHOR,
+  TEST_GITEA_COMMENT_ID,
+  TEST_GITEA_ISSUE_URL,
+  TEST_GITHUB_COMMENT_ID,
   TEST_GITHUB_URL,
   TEST_ISSUE_URL,
+  TEST_OTHER_AUTHOR,
   TEST_RELEASE_BRANCH,
   TEST_REPO_LABEL,
   TEST_SHA_A,
@@ -219,11 +231,13 @@ describe("GitHub forge adapter", () => {
     expect(TEST_GITHUB_URL).toContain("github.com")
   })
 
-  test("creates, lists comments, upserts state comments, and closes GitHub issues", async () => {
-    let listResponse = JSON.stringify({ comments: [] })
+  test("creates, lists comments, upserts state comments by REST ID, and closes GitHub issues", async () => {
+    const planQuotingMarker = `Auto-Plan\n\nPersist state in ${TASK_STATE_COMMENT_MARKER}.`
+    const commentsEndpoint = `repos/${TEST_REPO_LABEL}/issues/42/comments?per_page=${GITHUB_ISSUE_COMMENTS_PER_PAGE}`
+    let listResponse = JSON.stringify([[{ id: 100, user: { login: TEST_BOT_AUTHOR }, body: planQuotingMarker }]])
     const { runner, commands } = makeRunner((_command, args) => {
       if (args[0] === "issue" && args[1] === "create") return ok(`${TEST_ISSUE_URL}\n`)
-      if (args[0] === "issue" && args[1] === "view") return ok(listResponse)
+      if (args[0] === FORGE_API && args[1] === FLAG_PAGINATE) return ok(listResponse)
       return ok("")
     })
     const forge = createForge("github", runner)
@@ -243,14 +257,13 @@ describe("GitHub forge adapter", () => {
       "enhancement",
     ])
 
-    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv1`, callOptions)
-    expect(commands[1]?.args).toEqual([
-      "issue",
-      "view",
-      TEST_ISSUE_URL,
-      FLAG_JSON,
-      GITHUB_ISSUE_COMMENTS_JSON_FIELDS,
-    ])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+      callOptions,
+    )
+    expect(commands[1]?.args).toEqual([FORGE_API, FLAG_PAGINATE, FLAG_SLURP, commentsEndpoint])
     expect(commands[2]?.args).toEqual([
       "issue",
       "comment",
@@ -259,39 +272,63 @@ describe("GitHub forge adapter", () => {
       `${TASK_STATE_COMMENT_MARKER}\nv1`,
     ])
 
-    listResponse = JSON.stringify({
-      comments: [
-        { id: "IC_1", author: { login: "bot" }, body: "Auto-Plan\n\nPlan" },
-        { id: "IC_2", author: { login: "bot" }, body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+    listResponse = JSON.stringify([
+      [
+        { id: 100, user: { login: TEST_BOT_AUTHOR }, body: planQuotingMarker },
+        { id: TEST_GITHUB_COMMENT_ID, user: { login: TEST_BOT_AUTHOR }, body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
       ],
-    })
-    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv2`, callOptions)
-    expect(commands[4]?.args).toEqual([
-      "issue",
-      "comment",
-      TEST_ISSUE_URL,
-      "--edit-last",
-      "--body",
+      [{ id: 101, user: { login: TEST_OTHER_AUTHOR }, body: "Human reply" }],
+    ])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
       `${TASK_STATE_COMMENT_MARKER}\nv2`,
+      callOptions,
+    )
+    expect(commands[4]?.args).toEqual([
+      FORGE_API,
+      ARG_METHOD,
+      HTTP_METHOD_PATCH,
+      `repos/${TEST_REPO_LABEL}/issues/comments/${TEST_GITHUB_COMMENT_ID}`,
+      ARG_RAW_FIELD,
+      `${GITHUB_API_BODY_FIELD_PREFIX}${TASK_STATE_COMMENT_MARKER}\nv2`,
     ])
 
-    listResponse = JSON.stringify({
-      comments: [
-        { id: "IC_2", author: { login: "bot" }, body: `${TASK_STATE_COMMENT_MARKER}\nv2` },
-        { id: "IC_3", author: { login: "bot" }, body: "Auto-Plan\n\nUpdated" },
+    listResponse = JSON.stringify([
+      [
+        { id: TEST_GITHUB_COMMENT_ID, user: { login: TEST_BOT_AUTHOR }, body: `${TASK_STATE_COMMENT_MARKER}\nv2` },
+        { id: 102, user: { login: TEST_BOT_AUTHOR }, body: planQuotingMarker },
       ],
-    })
-    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv3`, callOptions)
-    expect(commands[6]?.args).toEqual([
-      "issue",
-      "comment",
-      TEST_ISSUE_URL,
-      "--body",
-      `${TASK_STATE_COMMENT_MARKER}\nv3`,
     ])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv3`,
+      callOptions,
+    )
+    expect(commands[6]?.args).toEqual([
+      FORGE_API,
+      ARG_METHOD,
+      HTTP_METHOD_PATCH,
+      `repos/${TEST_REPO_LABEL}/issues/comments/${TEST_GITHUB_COMMENT_ID}`,
+      ARG_RAW_FIELD,
+      `${GITHUB_API_BODY_FIELD_PREFIX}${TASK_STATE_COMMENT_MARKER}\nv3`,
+    ])
+
+    listResponse = JSON.stringify([
+      [{ id: "IC_non_numeric", user: { login: TEST_OTHER_AUTHOR }, body: `${TASK_STATE_COMMENT_MARKER}\nv3` }],
+    ])
+    await expect(
+      forge.upsertStateComment(
+        TEST_TASK_REF,
+        TASK_STATE_COMMENT_MARKER,
+        `${TASK_STATE_COMMENT_MARKER}\nv4`,
+        callOptions,
+      ),
+    ).rejects.toThrow(/not a numeric REST ID/)
 
     await forge.closeIssue(TEST_TASK_REF, "Done in #7", callOptions)
-    expect(commands[7]?.args).toEqual(["issue", "close", TEST_ISSUE_URL, "--comment", "Done in #7"])
+    expect(commands[8]?.args).toEqual(["issue", "close", TEST_ISSUE_URL, "--comment", "Done in #7"])
   })
 })
 
@@ -380,12 +417,12 @@ describe("Gitea forge adapter", () => {
   })
 
   test("creates, lists, edits state comments, and closes Gitea issues", async () => {
-    const giteaIssueUrl = "https://git.example.test/acme/widget/issues/42"
+    const planQuotingMarker = `Auto-Plan\n\nPersist state in ${TASK_STATE_COMMENT_MARKER}.`
     let commentListJson = JSON.stringify([
-      { id: 81, author: "bot", body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+      { id: 10, author: TEST_BOT_AUTHOR, body: planQuotingMarker },
     ])
     const { runner, commands } = makeRunner((_command, args) => {
-      if (args[0] === "issue" && args[1] === "create") return ok(`${giteaIssueUrl}\n`)
+      if (args[0] === "issue" && args[1] === "create") return ok(`${TEST_GITEA_ISSUE_URL}\n`)
       if (args[0] === "issue" && args[1] === "comment" && args[2] === "list") return ok(commentListJson)
       return ok("")
     })
@@ -394,10 +431,14 @@ describe("Gitea forge adapter", () => {
       { title: "Add widget", body: "Spec body", labels: ["org:change"] },
       callOptions,
     )
-    expect(created).toEqual({ ref: TEST_TASK_REF, number: 42, url: giteaIssueUrl })
+    expect(created).toEqual({ ref: TEST_TASK_REF, number: 42, url: TEST_GITEA_ISSUE_URL })
 
-    const comments = await forge.listIssueComments(TEST_TASK_REF, callOptions)
-    expect(comments).toEqual([{ id: 81, author: "bot", body: `${TASK_STATE_COMMENT_MARKER}\nv1` }])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+      callOptions,
+    )
     expect(commands[1]?.args).toEqual([
       "issue",
       "comment",
@@ -408,22 +449,51 @@ describe("Gitea forge adapter", () => {
       FLAG_JSON,
       GITEA_ISSUE_COMMENTS_JSON_FIELDS,
     ])
+    expect(commands[2]?.args).toEqual([
+      "issue",
+      "comment",
+      TEST_TASK_REF,
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+      "--yes",
+    ])
 
-    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, `${TASK_STATE_COMMENT_MARKER}\nv2`, callOptions)
-    expect(commands[3]?.args).toEqual([
+    commentListJson = JSON.stringify([
+      { id: 10, author: TEST_BOT_AUTHOR, body: planQuotingMarker },
+      { id: TEST_GITEA_COMMENT_ID, author: TEST_BOT_AUTHOR, body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+    ])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv2`,
+      callOptions,
+    )
+    expect(commands[4]?.args).toEqual([
       "issue",
       "comment",
       "edit",
-      "81",
+      String(TEST_GITEA_COMMENT_ID),
       "--body",
       `${TASK_STATE_COMMENT_MARKER}\nv2`,
     ])
+
+    commentListJson = JSON.stringify([
+      { id: "", author: TEST_BOT_AUTHOR, body: `${TASK_STATE_COMMENT_MARKER}\nv2` },
+    ])
+    await expect(
+      forge.upsertStateComment(
+        TEST_TASK_REF,
+        TASK_STATE_COMMENT_MARKER,
+        `${TASK_STATE_COMMENT_MARKER}\nv3`,
+        callOptions,
+      ),
+    ).rejects.toThrow(/missing an ID/)
 
     commentListJson = "null"
     expect(await forge.listIssueComments(TEST_TASK_REF, callOptions)).toEqual([])
 
     await forge.closeIssue(TEST_TASK_REF, undefined, callOptions)
-    expect(commands[5]?.args).toEqual(["issue", "close", TEST_TASK_REF])
+    expect(commands[7]?.args).toEqual(["issue", "close", TEST_TASK_REF])
   })
 })
 
