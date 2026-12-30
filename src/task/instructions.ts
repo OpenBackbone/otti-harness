@@ -1,4 +1,10 @@
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import {
+  CODING_RULES_RUST_RELATIVE_PATH,
+  CODING_RULES_SKILL_RELATIVE_PATH,
+  FILE_ENCODING,
   NOT_IMPLEMENTED_MESSAGE,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_REVIEWER,
@@ -62,7 +68,22 @@ export function findCrossFamilyReviewers(
   throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
 }
 
+/** Reads one bundled prompt asset from the plugin package, naming the file on failure. */
+function readPromptAsset(pluginRoot: string, relativePath: string): string {
+  const path = resolve(pluginRoot, relativePath)
+  try {
+    return readFileSync(path, FILE_ENCODING)
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new HarnessError(`cannot load bundled prompt asset ${relativePath} (${detail})`)
+  }
+}
+
 /** Loads the bundled coding-rules prompt assets injected into build and review sessions. */
-export function loadCodingRulesInstructions(_pluginRoot?: string): string {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function loadCodingRulesInstructions(pluginRoot?: string): string {
+  const root =
+    pluginRoot ?? resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
+  const codingRules = readPromptAsset(root, CODING_RULES_SKILL_RELATIVE_PATH)
+  const rustRules = readPromptAsset(root, CODING_RULES_RUST_RELATIVE_PATH)
+  return `${codingRules.trimEnd()}\n\n${rustRules.trimEnd()}\n`
 }

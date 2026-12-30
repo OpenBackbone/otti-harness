@@ -610,7 +610,8 @@ export const CODING_RULES_SKILL_ID = "coding-rules"
 export const CODING_RULES_SKILL_NAME = "Coding rules"
 export const CODING_RULES_SKILL_DESCRIPTION =
   "Must use whenever you write, refactor or review code: naming, comments, constants, functions, complexity, errors, reuse and tests."
-export const CODING_RULES_SKILL_RELATIVE_PATH = "skills/coding-rules/SKILL.md"
+export const CODING_RULES_SKILL_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
+export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
 export const CODING_RULES_SKILL_AUTOINVOKE = true
 /** Task workflow skill bundled with the plugin. */
 export const TASK_SKILL_ID = "task"
