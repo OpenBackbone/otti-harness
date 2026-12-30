@@ -635,6 +635,7 @@ export class TaskService {
         : undefined
     const created =
       missingSpecs.length > 0 ? await this.createWorktrees(missingSpecs, state.branch) : []
+    let remoteSynced = false
     try {
       const replanned = applyReplan(state, trimmedPlan, toWorktreeStates(created), planTodos, now)
       const updated: TaskState =
@@ -646,12 +647,14 @@ export class TaskService {
           cwd: state.issueCwd,
           binaries: this.options.binaries,
         })
+        await this.syncStateComment(updated)
+        remoteSynced = true
       }
-      await this.syncStateComment(updated)
       await this.store.save(updated, resolved.sessionID)
       return formatTaskSummary(updated)
     } catch (error) {
-      await this.rollbackWorktrees(created, state.branch)
+      // Keep worktrees once remote durable state references them so a fresh session hydrates intact paths.
+      if (!remoteSynced) await this.rollbackWorktrees(created, state.branch)
       throw error
     }
   }
@@ -897,7 +900,7 @@ export class TaskService {
     if (input?.report !== undefined && !explicitReport) {
       throw new HarnessError("finish report must not be empty")
     }
-    await this.checkIssueForFinish(state)
+    const liveIssue = await this.checkIssueForFinish(state)
     const binaries = this.options.binaries
     const leftovers: string[] = []
     const preservedBranches: string[] = []
@@ -931,14 +934,19 @@ export class TaskService {
       }
     }
     const updated = applyFinished(state, this.now())
-    await this.syncStateComment(updated)
-    if (this.options.task.closeIssueOnFinish && updated.issueForge !== FORGE_LOCAL) {
+    // Close the issue before marking remote state finished so a close failure never drops durable history.
+    if (
+      this.options.task.closeIssueOnFinish &&
+      updated.issueForge !== FORGE_LOCAL &&
+      liveIssue?.state !== "closed"
+    ) {
       const forge = createForge(updated.issueForge, this.runner)
       await forge.closeIssue(updated.taskRef, explicitReport ?? formatFinishReport(updated), {
         cwd: updated.issueCwd,
         binaries: this.options.binaries,
       })
     }
+    await this.syncStateComment(updated)
     await this.store.save(updated, resolved.sessionID)
     const lines = [formatTaskSummary(updated)]
     if (leftovers.length > 0) lines.push(`Left behind dirty worktrees: ${leftovers.join(", ")}`)
@@ -1236,23 +1244,25 @@ export class TaskService {
     })
   }
 
-  private async checkIssueForFinish(state: TaskState): Promise<void> {
-    if (state.issueForge === FORGE_LOCAL) return
+  private async checkIssueForFinish(state: TaskState): Promise<ForgeIssue | undefined> {
+    if (state.issueForge === FORGE_LOCAL) return undefined
     const liveIssue = await this.loadLiveIssue(state)
-    if (!liveIssue) return
+    if (!liveIssue) return undefined
     const unchecked = getUncheckedChecklistItems(liveIssue.body)
     if (unchecked.length > 0) {
       throw new HarnessError(
         `cannot finish: task issue ${state.taskRef} has unchecked checklist items: ${unchecked.join("; ")}`,
       )
     }
-    if (!state.issueSnapshot) return
-    const drift = getIssueSpecDrift(state.issueSnapshot, liveIssue)
-    if (drift.removedChecklistItems.length > 0) {
-      throw new HarnessError(
-        `cannot finish: task issue ${state.taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
-      )
+    if (state.issueSnapshot) {
+      const drift = getIssueSpecDrift(state.issueSnapshot, liveIssue)
+      if (drift.removedChecklistItems.length > 0) {
+        throw new HarnessError(
+          `cannot finish: task issue ${state.taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
+        )
+      }
     }
+    return liveIssue
   }
 
   private async rollbackWorktrees(

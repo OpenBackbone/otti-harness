@@ -97,12 +97,18 @@ interface FakeForgeState {
 
 class MemoryStorage implements KeyValueStorage {
   private readonly values = new Map<string, unknown>()
+  failNextSet?: Error
 
   async get(key: string): Promise<unknown> {
     return this.values.get(key)
   }
 
   async set(key: string, value: unknown): Promise<void> {
+    if (this.failNextSet) {
+      const error = this.failNextSet
+      this.failNextSet = undefined
+      throw error
+    }
     this.values.set(key, value)
   }
 }
@@ -319,7 +325,8 @@ function createHarness(input: HarnessInput = {}) {
       ...input.reviewers,
     },
   })
-  const store = new TaskStore(new MemoryStorage())
+  const storage = new MemoryStorage()
+  const store = new TaskStore(storage)
   const compactionCalls: string[] = []
   const service = new TaskService({
     options,
@@ -337,6 +344,7 @@ function createHarness(input: HarnessInput = {}) {
     root,
     sourceRepo,
     state,
+    storage,
     service,
     compactionCalls,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
@@ -1105,42 +1113,63 @@ describe("task service session isolation", () => {
       expect(harness.state.localBranchExists).toBe(false)
       expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_STARTED)
 
+      // If local save fails AFTER remote state sync, worktrees remain on disk so a fresh session hydrates intact paths.
       harness.state.failIssueComment = false
-      await harness.service.plan({ plan: "Persisted repo plan" }, { sessionID: "resumed-session" })
-      const planned = await harness.service.loadState("resumed-session")
+      harness.storage.failNextSet = new Error("disk full")
+      await expect(
+        harness.service.plan({ plan: "Persisted repo plan" }, { sessionID: "resumed-session" }),
+      ).rejects.toThrow(/disk full/)
+      const expectedWorktree = join(harness.root, ".worktrees", TEST_BRANCH, "extra-repo")
+      expect(existsSync(expectedWorktree)).toBe(true)
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL },
+        { sessionID: "after-plan-crash", agent: TEST_REVIEWER_AGENT },
+      )
+      const planned = await harness.service.loadState("after-plan-crash")
+      expect(planned?.stage).toBe(STAGE_PLANNED)
       expect(planned?.worktrees[0]?.sourceRepo).toBe(extraRepo)
+      expect(planned?.worktrees[0]?.path).toBe(expectedWorktree)
       expect(planned?.plannedRepos).toBeUndefined()
 
       await harness.service.openPullRequest(
         { title: "Widget PR", body: "Done", todoIds: [TEST_TODO_ID_1] },
-        { sessionID: "resumed-session" },
+        { sessionID: "after-plan-crash" },
       )
       // Original implementer still cannot approve their own PR after different-family hydration.
       await expect(
         harness.service.review(
           { verdict: VERDICT_APPROVE, findings: "Self" },
-          { sessionID: "resumed-session", agent: TEST_IMPLEMENTER_AGENT },
+          { sessionID: "after-plan-crash", agent: TEST_IMPLEMENTER_AGENT },
         ),
       ).rejects.toThrow(/matches implementer family/)
       await harness.service.review(
         { verdict: VERDICT_APPROVE, findings: "Independent" },
-        { sessionID: "resumed-session", agent: TEST_REVIEWER_AGENT },
+        { sessionID: "after-plan-crash", agent: TEST_REVIEWER_AGENT },
       )
-      // Hydrated manual mode refuses merge despite resumed-session's prior manual=false preference.
-      await expect(harness.service.merge({ sessionID: "resumed-session" })).rejects.toThrow(
+      // Hydrated manual mode refuses merge despite prior session's manual=false preference.
+      await expect(harness.service.merge({ sessionID: "after-plan-crash" })).rejects.toThrow(
         /manual oversight mode is active/,
       )
-      await harness.service.setManualMode(false, "resumed-session")
-      await harness.service.merge({ sessionID: "resumed-session" })
+      await harness.service.setManualMode(false, "after-plan-crash")
+      await harness.service.merge({ sessionID: "after-plan-crash" })
 
-      // Finish failure on closeIssue keeps local state retryable so a second finish succeeds.
+      // Finish failure on closeIssue keeps BOTH local and remote state in planned so fresh hydration preserves history.
       harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
       harness.state.failIssueClose = true
-      await expect(harness.service.finish({ sessionID: "resumed-session" })).rejects.toThrow(/close failed/)
-      expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_PLANNED)
+      await expect(harness.service.finish({ sessionID: "after-plan-crash" })).rejects.toThrow(/close failed/)
+      expect((await harness.service.loadState("after-plan-crash"))?.stage).toBe(STAGE_PLANNED)
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL },
+        { sessionID: "after-close-fail", agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const hydratedAfterCloseFail = await harness.service.loadState("after-close-fail")
+      expect(hydratedAfterCloseFail?.stage).toBe(STAGE_PLANNED)
+      expect(hydratedAfterCloseFail?.pullRequests).toHaveLength(1)
+      expect(hydratedAfterCloseFail?.todos?.[0]?.status).toBe(TODO_STATUS_DONE)
+
       harness.state.failIssueClose = false
-      await harness.service.finish({ sessionID: "resumed-session" })
-      expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_FINISHED)
+      await harness.service.finish({ sessionID: "after-close-fail" })
+      expect((await harness.service.loadState("after-close-fail"))?.stage).toBe(STAGE_FINISHED)
     } finally {
       harness.cleanup()
     }
