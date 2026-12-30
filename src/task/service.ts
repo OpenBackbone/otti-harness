@@ -747,13 +747,11 @@ export class TaskService {
     const title = input.title.trim()
     if (title.length === 0) throw new HarnessError("pull request title must not be empty")
     const worktree = findTargetWorktree(state, input.repo, this.workspaceRoot)
-    const now = this.now()
-    const { headSHA: localHead, todoIds } = await this.loadPullRequestPreview(
+    const { headSHA: localHead, todoIds, now } = await this.loadPullRequestPreview(
       state,
       title,
       worktree,
       input.todoIds,
-      now,
     )
 
     const relatedRefs = getRelatedIssueReferences(state, worktree)
@@ -1562,8 +1560,7 @@ export class TaskService {
     title: string,
     worktree: WorktreeState,
     inputTodoIds: string[] | undefined,
-    now: string,
-  ): Promise<{ headSHA: string; todoIds: string[] | undefined }> {
+  ): Promise<{ headSHA: string; todoIds: string[] | undefined; now: string }> {
     const binaries = this.options.binaries
     if (!(await isWorktreeClean(this.runner, binaries, worktree.path))) {
       throw new HarnessError("worktree has uncommitted changes; commit them before opening a pull request")
@@ -1582,6 +1579,7 @@ export class TaskService {
       throw new HarnessError("no changes between base and HEAD; commit before opening a pull request")
     }
     const todoIds = inputTodoIds !== undefined ? [...inputTodoIds] : undefined
+    const now = this.now()
     const previewKey = `${worktree.repo}#${state.pullRequests.length + 1}`
     // Enforce todo ID validation and stub-PR merge gate before pushing or opening a remote PR.
     applyOpenedPullRequest(
@@ -1600,7 +1598,7 @@ export class TaskService {
       },
       now,
     )
-    return { headSHA: localHead, todoIds }
+    return { headSHA: localHead, todoIds, now }
   }
 
   /** Pushes the branch and opens the remote pull request; a local forge just records the preview. */
