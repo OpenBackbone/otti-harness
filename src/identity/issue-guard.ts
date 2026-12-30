@@ -1,4 +1,4 @@
-import { getOptionValues, splitArguments } from "./command-line";
+import { splitArguments } from "./command-line";
 import {
   END_OF_OPTIONS_TOKEN,
   FLAG_JSON,
@@ -6,7 +6,6 @@ import {
   FORGE_ISSUE,
   FORGE_VIEW,
   ISSUE_GUARD_FAILED_PREFIX,
-  REPO_OPTIONS,
 } from "../constants";
 import { normalizeIssueAuthor } from "../task/forge";
 import type { runCommand } from "./git";
@@ -104,16 +103,6 @@ const ISSUE_CONTEXT_LONG_OPTIONS = new Set([
 const ISSUE_METADATA_ONLY_SHORT_OPTIONS = new Set(["m"]);
 /** Short option letters that are non-editing context/output flags. */
 const ISSUE_CONTEXT_SHORT_OPTIONS = new Set(["R", "q"]);
-/** Context option groups forwarded to `issue view` so it hits the exact same host, account and repo. */
-const FORWARDED_CONTEXT_OPTION_GROUPS: readonly (readonly string[])[] = [
-  ["--repo", "-R"],
-  ["--remote"],
-  ["--cwd"],
-  ["--host"],
-  ["--hostname"],
-  ["--user"],
-];
-
 /** Inputs for one issue-edit guard run. */
 export interface IssueEditGuardRequest {
   tool: string;
@@ -131,12 +120,26 @@ export function isIssueEditCommand(args: string[]): boolean {
   return command === FORGE_ISSUE && subcommand === FORGE_EDIT_SUBCOMMAND;
 }
 
-/**
- * Reports whether an `issue edit` invocation requires author verification.
- * Returns false only for explicit metadata-only edits with no spec or unknown flags;
- * interactive/unspecified edits and any title/body/editor flag return true.
- */
-export function hasIssueSpecEditFlags(args: string[]): boolean {
+/** Maps each alias of a forwarded context option to its canonical flag name. */
+const FORWARDED_CONTEXT_OPTION_CANONICAL = new Map<string, string>([
+  ["--repo", "--repo"],
+  ["-R", "--repo"],
+  ["--remote", "--remote"],
+  ["--cwd", "--cwd"],
+  ["--host", "--host"],
+  ["--hostname", "--hostname"],
+  ["--user", "--user"],
+]);
+
+/** Parsed `issue edit` flags used for both metadata fast-path detection and context forwarding. */
+interface ParsedIssueEditFlags {
+  requiresAuthorCheck: boolean;
+  contextOptions: Map<string, string>;
+}
+
+function parseIssueEditFlags(args: string[]): ParsedIssueEditFlags {
+  const contextOptions = new Map<string, string>();
+  let requiresAuthorCheck = false;
   let sawMetadataFlag = false;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -145,30 +148,50 @@ export function hasIssueSpecEditFlags(args: string[]): boolean {
     if (arg.startsWith("--")) {
       const equals = arg.indexOf("=");
       const name = equals >= 0 ? arg.slice(0, equals) : arg;
-      if (ISSUE_SPEC_LONG_OPTIONS.has(name)) return true;
-      if (ISSUE_METADATA_ONLY_LONG_OPTIONS.has(name)) {
+      const canonical = FORWARDED_CONTEXT_OPTION_CANONICAL.get(name);
+      if (ISSUE_SPEC_LONG_OPTIONS.has(name)) {
+        requiresAuthorCheck = true;
+      } else if (ISSUE_METADATA_ONLY_LONG_OPTIONS.has(name)) {
         sawMetadataFlag = true;
       } else if (!ISSUE_CONTEXT_LONG_OPTIONS.has(name)) {
-        return true;
+        requiresAuthorCheck = true;
       }
-      if (equals < 0 && ISSUE_EDIT_VALUE_OPTIONS.has(name)) index++;
+      if (equals >= 0) {
+        if (canonical) contextOptions.set(canonical, arg.slice(equals + 1));
+      } else if (ISSUE_EDIT_VALUE_OPTIONS.has(name)) {
+        const next = args[++index];
+        if (canonical && next !== undefined) contextOptions.set(canonical, next);
+      }
       continue;
     }
     for (let position = 1; position < arg.length; position++) {
       const letter = arg[position];
-      if (ISSUE_SPEC_SHORT_OPTIONS.has(letter)) return true;
-      if (ISSUE_METADATA_ONLY_SHORT_OPTIONS.has(letter)) {
+      const canonical = FORWARDED_CONTEXT_OPTION_CANONICAL.get(`-${letter}`);
+      if (ISSUE_SPEC_SHORT_OPTIONS.has(letter)) {
+        requiresAuthorCheck = true;
+      } else if (ISSUE_METADATA_ONLY_SHORT_OPTIONS.has(letter)) {
         sawMetadataFlag = true;
       } else if (!ISSUE_CONTEXT_SHORT_OPTIONS.has(letter)) {
-        return true;
+        requiresAuthorCheck = true;
       }
       if (ISSUE_EDIT_SHORT_VALUE_OPTIONS.has(letter)) {
-        if (position === arg.length - 1) index++;
+        const attached = arg.slice(position + 1);
+        const value = attached.length > 0 ? attached : args[++index];
+        if (canonical && value !== undefined) contextOptions.set(canonical, value);
         break;
       }
     }
   }
-  return !sawMetadataFlag;
+  return { requiresAuthorCheck: requiresAuthorCheck || !sawMetadataFlag, contextOptions };
+}
+
+/**
+ * Reports whether an `issue edit` invocation requires author verification.
+ * Returns false only for explicit metadata-only edits with no spec or unknown flags;
+ * interactive/unspecified edits and any title/body/editor flag return true.
+ */
+export function hasIssueSpecEditFlags(args: string[]): boolean {
+  return parseIssueEditFlags(args).requiresAuthorCheck;
 }
 
 /** Returns the issue numbers, refs, or URLs targeted by an `issue edit` invocation. */
@@ -191,12 +214,10 @@ export function matchesIdentityAccount(author: string, identity: Identity): bool
   );
 }
 
-function getForwardedContextArgs(args: string[]): string[] {
+function getForwardedContextArgs(contextOptions: Map<string, string>): string[] {
   const forwarded: string[] = [];
-  for (const group of FORWARDED_CONTEXT_OPTION_GROUPS) {
-    const values = getOptionValues(args, [...group]);
-    const last = values.at(-1);
-    if (last !== undefined) forwarded.push(group[0], last);
+  for (const [name, value] of contextOptions) {
+    forwarded.push(name, value);
   }
   return forwarded;
 }
@@ -207,7 +228,8 @@ export async function runIssueEditGuard(
   run: typeof runCommand,
 ): Promise<void> {
   if (!isIssueEditCommand(request.args)) return;
-  if (!hasIssueSpecEditFlags(request.args)) return;
+  const { requiresAuthorCheck, contextOptions } = parseIssueEditFlags(request.args);
+  if (!requiresAuthorCheck) return;
 
   const targets = getIssueEditTargets(request.args);
   if (targets.length === 0) {
@@ -216,7 +238,7 @@ export async function runIssueEditGuard(
     );
   }
 
-  const contextArgs = getForwardedContextArgs(request.args);
+  const contextArgs = getForwardedContextArgs(contextOptions);
   const lookupCwd = request.cwd ?? request.repo.root;
   for (const target of targets) {
     const outcome = await run(
@@ -240,7 +262,7 @@ export async function runIssueEditGuard(
     }
     const author = normalizeIssueAuthor(parsed.author);
     if (!matchesIdentityAccount(author, request.identity)) {
-      const repoLabel = getOptionValues(request.args, REPO_OPTIONS).at(-1);
+      const repoLabel = contextOptions.get("--repo");
       const label = repoLabel && /^\d+$/.test(target) ? `${repoLabel}#${target}` : target;
       throw new LayerError(
         `${ISSUE_GUARD_FAILED_PREFIX}: ${label} is authored by ${author || "unknown"}, not ${request.identity.account}; do not rewrite non-agent issue titles or bodies — post a comment instead`,

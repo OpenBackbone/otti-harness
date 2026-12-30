@@ -208,10 +208,10 @@ describe("runIssueEditGuard", () => {
       "issue",
       "view",
       "1",
-      "--remote",
-      "upstream",
       "--cwd",
       "/workspace/agent-repo",
+      "--remote",
+      "upstream",
       "--json",
       "author",
     ]);
@@ -221,6 +221,30 @@ describe("runIssueEditGuard", () => {
         lookup,
       ),
     ).rejects.toThrow(/authored by owner/);
+
+    seen.length = 0;
+    await expect(
+      runIssueEditGuard(
+        createGuardRequest("gt", ["issue", "edit", "1", "--body", "--cwd=/workspace/agent-repo"], GITEA_AGENT),
+        async (_tool, _cwd, args) => {
+          seen.push({ cwd: _cwd, args });
+          const cwdIndex = args.indexOf("--cwd");
+          const dir = cwdIndex >= 0 ? args[cwdIndex + 1] : "/workspace/human-repo";
+          return { ok: true, output: JSON.stringify({ author: authorsByDir[dir] ?? "" }) };
+        },
+      ),
+    ).rejects.toThrow(/authored by owner/);
+    expect(seen[0]?.args).toEqual(["issue", "view", "1", "--json", "author"]);
+
+    seen.length = 0;
+    await runIssueEditGuard(
+      createGuardRequest("gt", ["issue", "edit", "1", "--body", "ok", "--", "--cwd=/workspace/human-repo"]),
+      async (_tool, _cwd, args) => {
+        seen.push({ cwd: _cwd, args });
+        return { ok: true, output: JSON.stringify({ author: "agent-bot" }) };
+      },
+    );
+    expect(seen[0]?.args).toEqual(["issue", "view", "1", "--json", "author"]);
   });
 
   test("refuses owner-authored issues and fails closed on errors", async () => {
