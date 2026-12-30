@@ -150,6 +150,31 @@ interface IssueTarget {
   issueSnapshot?: IssueSnapshot
 }
 
+interface StartInputs {
+  input: StartInput
+  context: StartContext
+  specs: RepoSpec[]
+  issue: IssueTarget
+  related: RelatedIssueState[]
+  created: boolean
+  family: string | undefined
+  sessionManualMode: boolean | undefined
+  discussion: boolean
+  now: string
+}
+
+/** What the merge preflight verified, ready for the merge itself to execute. */
+interface MergePreflight {
+  state: TaskState
+  pr: PullRequestState
+  worktree: WorktreeState
+  forge: Forge
+  callOptions: ForgeCallOptions
+  headSHA: string
+  baseBranch: string
+  now: string
+}
+
 export interface TaskCallContext {
   sessionID?: string
   agent?: string
@@ -545,6 +570,57 @@ function requireWorktreeForPullRequest(state: TaskState, pr: PullRequestState): 
   return worktree
 }
 
+/** Rejects a start call whose input is inconsistent or whose session already has an active task. */
+function assertCanStart(input: StartInput, existing: TaskState | undefined): void {
+  if (input.create !== undefined && (input.issue !== undefined || input.issues !== undefined)) {
+    throw new HarnessError("cannot combine create with issue or issues")
+  }
+  if (input.issues !== undefined && input.issues.length === 0) {
+    throw new HarnessError("issues must contain at least one issue reference")
+  }
+  if (input.branch !== undefined && !isValidBranchName(input.branch)) {
+    throw new HarnessError(`invalid branch name: ${input.branch}`)
+  }
+  if (existing && existing.stage !== STAGE_FINISHED) {
+    throw new HarnessError(
+      `task ${existing.taskRef} is still active in stage ${existing.stage}; call ${fullToolName(TOOL_NAMES.taskFinish)} before starting another`,
+    )
+  }
+}
+
+/** Rejects a review whose family cannot be proven different from the implementer's. */
+function assertReviewerIndependent(
+  requireReview: boolean,
+  implementerFamily: string | undefined,
+  reviewerFamily: string | undefined,
+): void {
+  if (requireReview && (reviewerFamily === undefined || implementerFamily === undefined)) {
+    throw new HarnessError(
+      `cannot verify reviewer independence: implementer family is '${implementerFamily ?? "unknown"}' and reviewer family is '${reviewerFamily ?? "unknown"}'`,
+    )
+  }
+  if (
+    reviewerFamily !== undefined &&
+    implementerFamily !== undefined &&
+    reviewerFamily === implementerFamily
+  ) {
+    throw new HarnessError(
+      `reviewer family '${reviewerFamily}' matches implementer family '${implementerFamily}'; use a reviewer from another model family`,
+    )
+  }
+}
+
+/** Issue references for a pull request body: bare refs only for issues on both the task and PR forges. */
+function getRelatedIssueReferences(state: TaskState, worktree: WorktreeState): string[] | undefined {
+  return state.relatedIssues?.map((issue) =>
+    issue.issueForge !== state.issueForge ||
+    issue.issueForge !== worktree.forge ||
+    issue.taskRef === state.taskRef
+      ? (issue.issueUrl ?? `${issue.issueForge}:${issue.taskRef}`)
+      : issue.taskRef,
+  )
+}
+
 /** Deterministic task workflow: stage transitions, worktree management, forge calls, and merge preflight. */
 export class TaskService {
   private readonly options: HarnessOptions
@@ -582,21 +658,8 @@ export class TaskService {
   }
 
   async start(input: StartInput, context: StartContext): Promise<string> {
-    if (input.create !== undefined && (input.issue !== undefined || input.issues !== undefined)) {
-      throw new HarnessError("cannot combine create with issue or issues")
-    }
-    if (input.issues !== undefined && input.issues.length === 0) {
-      throw new HarnessError("issues must contain at least one issue reference")
-    }
-    if (input.branch !== undefined && !isValidBranchName(input.branch)) {
-      throw new HarnessError(`invalid branch name: ${input.branch}`)
-    }
     const existing = await this.store.load(context.sessionID)
-    if (existing && existing.stage !== STAGE_FINISHED) {
-      throw new HarnessError(
-        `task ${existing.taskRef} is still active in stage ${existing.stage}; call ${fullToolName(TOOL_NAMES.taskFinish)} before starting another`,
-      )
-    }
+    assertCanStart(input, existing)
     const repoPaths = input.repos ?? ["."]
     if (repoPaths.length === 0) throw new HarnessError("task needs at least one repository")
     const specs = await resolveRepoSpecs(this.options, this.runner, this.workspaceRoot, repoPaths)
@@ -605,108 +668,21 @@ export class TaskService {
     const discussion = isDiscussionAgent(context.agent, this.options.task.discussionAgents)
     const family = discussion ? undefined : await this.resolveFamily(context.agent, context.sessionID)
     const { primary: issue, related, created } = await this.resolveStartIssues(input, specs, now)
-    const hydrated = created ? undefined : await this.hydrateFromIssue(issue)
-    if (hydrated) {
-      if (input.branch !== undefined && input.branch !== hydrated.branch) {
-        throw new HarnessError(
-          `branch ${input.branch} conflicts with hydrated task branch ${hydrated.branch}`,
-        )
-      }
-      const nextManualMode =
-        hydrated.manualMode === true || sessionManualMode === true
-          ? true
-          : (sessionManualMode ?? hydrated.manualMode)
-      if (nextManualMode === true && sessionManualMode !== true) {
-        await this.store.saveManualMode(context.sessionID, true)
-      }
-      const nextPlannedRepos =
-        hydrated.worktrees.length === 0 && input.repos !== undefined
-          ? specs.map((spec) => spec.sourceRepo)
-          : hydrated.plannedRepos
-      const { merged: nextRelatedIssues, added: addedRelated } = mergeRelatedIssues(
-        hydrated.relatedIssues,
-        related,
-        hydrated.issueForge,
-        hydrated.taskRef,
-      )
-      const baseState: TaskState = {
-        ...hydrated,
-        issueSnapshot: hydrated.issueSnapshot ?? issue.issueSnapshot,
-        // Preserve recorded implementer family across hydration so the original author cannot review their own PR.
-        implementerFamily: hydrated.implementerFamily ?? family,
-        manualMode: nextManualMode,
-        ...(nextPlannedRepos !== undefined ? { plannedRepos: nextPlannedRepos } : {}),
-        ...(nextRelatedIssues !== undefined ? { relatedIssues: nextRelatedIssues } : {}),
-        updatedAt: now,
-      }
-      const state =
-        addedRelated.length > 0
-          ? appendMissingSnapshotTodos(
-              baseState,
-              addedRelated.map((entry) => entry.issueSnapshot),
-              now,
-            )
-          : baseState
-      const reposChanged = JSON.stringify(nextPlannedRepos) !== JSON.stringify(hydrated.plannedRepos)
-      const relatedChanged =
-        JSON.stringify(nextRelatedIssues) !== JSON.stringify(hydrated.relatedIssues)
-      const todosChanged = (state.todos?.length ?? 0) !== (hydrated.todos?.length ?? 0)
-      if (nextManualMode !== hydrated.manualMode || reposChanged || relatedChanged || todosChanged) {
-        await this.syncStateComment(state)
-      }
-      await this.store.save(state, context.sessionID)
-      return formatTaskSummary(state)
-    }
-    const branch = (() => {
-      try {
-        return resolveBranch(input.branch, issue)
-      } catch (error) {
-        throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
-      }
-    })()
-    const deferWorktrees = this.options.task.requirePlan || discussion
-    let createdWorktrees: Array<{ spec: RepoSpec; path: string }> = []
-    try {
-      createdWorktrees = deferWorktrees ? [] : await this.createWorktrees(specs, branch)
-    } catch (error) {
-      throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
-    }
-    const worktrees = toWorktreeStates(createdWorktrees)
-    const plannedRepos =
-      deferWorktrees && input.repos !== undefined ? specs.map((spec) => spec.sourceRepo) : undefined
-    const seededTodos = seedTodosFromSnapshots([
-      issue.issueSnapshot,
-      ...related.map((entry) => entry.issueSnapshot),
-    ])
-    const state = createTaskState({
-      taskRef: issue.taskRef,
-      issueForge: issue.issueForge,
-      issueCwd: issue.issueCwd,
-      branch,
-      worktrees,
-      plannedRepos,
-      relatedIssues: related.length > 0 ? related : undefined,
-      requirePlan: deferWorktrees,
-      issueSnapshot: issue.issueSnapshot,
-      implementerFamily: family,
-      todos: seededTodos.length > 0 ? seededTodos : undefined,
-      manualMode: sessionManualMode,
+    const inputs: StartInputs = {
+      input,
+      context,
+      specs,
+      issue,
+      related,
+      created,
+      family,
+      sessionManualMode,
+      discussion,
       now,
-    })
-    let remoteSynced = false
-    try {
-      if (state.issueForge !== FORGE_LOCAL) {
-        await this.syncStateComment(state)
-        remoteSynced = true
-      }
-      await this.store.save(state, context.sessionID)
-      return formatTaskSummary(state)
-    } catch (error) {
-      if (!remoteSynced && createdWorktrees.length > 0) {
-        await this.rollbackWorktrees(createdWorktrees, branch)
-      }
-      throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
     }
+    const hydrated = created ? undefined : await this.hydrateFromIssue(issue)
+    if (hydrated) return this.resumeHydratedTask(inputs, hydrated)
+    return this.createFreshTask(inputs)
   }
 
   async plan(input: PlanInput, context?: TaskCallContext): Promise<string> {
@@ -753,16 +729,7 @@ export class TaskService {
       const replanned = applyReplan(state, trimmedPlan, toWorktreeStates(created), planTodos, now)
       const updated: TaskState =
         buildFamily !== undefined ? { ...replanned, implementerFamily: buildFamily } : replanned
-      const comment = formatPlanComment(input.plan)
-      if (state.issueForge !== FORGE_LOCAL) {
-        const forge = createForge(state.issueForge, this.runner)
-        await forge.commentIssue(state.taskRef, comment, {
-          cwd: state.issueCwd,
-          binaries: this.options.binaries,
-        })
-        await this.syncStateComment(updated)
-        remoteSynced = true
-      }
+      remoteSynced = await this.postPlanComment(state, updated, input.plan)
       await this.store.save(updated, resolved.sessionID)
       return formatTaskSummary(updated)
     } catch (error) {
@@ -780,74 +747,18 @@ export class TaskService {
     const title = input.title.trim()
     if (title.length === 0) throw new HarnessError("pull request title must not be empty")
     const worktree = findTargetWorktree(state, input.repo, this.workspaceRoot)
-    const binaries = this.options.binaries
-    if (!(await isWorktreeClean(this.runner, binaries, worktree.path))) {
-      throw new HarnessError("worktree has uncommitted changes; commit them before opening a pull request")
-    }
-    const hasOrigin =
-      worktree.forge !== FORGE_LOCAL &&
-      (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
-    if (worktree.forge !== FORGE_LOCAL && !hasOrigin) {
-      throw new HarnessError(`worktree ${worktree.path} has no origin remote`)
-    }
-    if (hasOrigin) await fetchOrigin(this.runner, binaries, worktree.path)
-    const localHead = await getHeadSha(this.runner, binaries, worktree.path)
-    const baseRef = getBaseRef(hasOrigin, this.options.task.baseBranch)
-    const diff = await getDiffOutput(this.runner, binaries, worktree.path, baseRef)
-    if (parseNameStatus(diff.nameStatus).length === 0) {
-      throw new HarnessError("no changes between base and HEAD; commit before opening a pull request")
-    }
-    const todoIds = input.todoIds !== undefined ? [...input.todoIds] : undefined
     const now = this.now()
-    const previewKey = `${worktree.repo}#${state.pullRequests.length + 1}`
-    // Enforce todo ID validation and stub-PR merge gate before pushing or opening a remote PR.
-    applyOpenedPullRequest(
+    const { headSHA: localHead, todoIds } = await this.loadPullRequestPreview(
       state,
-      {
-        key: previewKey,
-        number: state.pullRequests.length + 1,
-        url: "",
-        forge: worktree.forge,
-        repo: worktree.repo,
-        worktreePath: worktree.path,
-        title,
-        headSHA: localHead,
-        state: "open",
-        ...(todoIds !== undefined ? { todoIds } : {}),
-      },
+      title,
+      worktree,
+      input.todoIds,
       now,
     )
-    const relatedRefs = state.relatedIssues?.map((issue) =>
-      issue.issueForge !== state.issueForge ||
-      issue.issueForge !== worktree.forge ||
-      issue.taskRef === state.taskRef
-        ? (issue.issueUrl ?? `${issue.issueForge}:${issue.taskRef}`)
-        : issue.taskRef,
-    )
+
+    const relatedRefs = getRelatedIssueReferences(state, worktree)
     const body = formatPullRequestBody(input.body, state.taskRef, relatedRefs)
-    const forge = createForge(worktree.forge, this.runner)
-    const callOptions: ForgeCallOptions = { cwd: worktree.path, binaries }
-    let number = state.pullRequests.length + 1
-    let url = ""
-    let headSHA = localHead
-    if (worktree.forge !== FORGE_LOCAL) {
-      await pushBranch(this.runner, binaries, worktree.path)
-      const pull = await forge.createPullRequest(
-        { title, body, base: this.options.task.baseBranch, head: state.branch },
-        callOptions,
-      )
-      if (pull.state !== "open") {
-        throw new HarnessError(`pull request ${worktree.repo}#${pull.number} is ${pull.state}; expected open`)
-      }
-      if (pull.headSHA && pull.headSHA !== localHead) {
-        throw new HarnessError(
-          `pull request head ${pull.headSHA} does not match pushed commit ${localHead}`,
-        )
-      }
-      number = pull.number
-      url = pull.url
-      headSHA = pull.headSHA || localHead
-    }
+    const { number, url, headSHA } = await this.createRemotePullRequest(state, worktree, title, body, localHead)
     const key = `${worktree.repo}#${number}`
     const pullRequest: PullRequestState = {
       key,
@@ -890,16 +801,7 @@ export class TaskService {
     const { headSHA } = await this.loadOpenPullRequest(pr, forge, worktree)
     const family = await this.resolveFamily(context.agent, context.sessionID)
     const implementerFamily = state.implementerFamily
-    if (this.options.task.requireReview && (family === undefined || implementerFamily === undefined)) {
-      throw new HarnessError(
-        `cannot verify reviewer independence: implementer family is '${implementerFamily ?? "unknown"}' and reviewer family is '${family ?? "unknown"}'`,
-      )
-    }
-    if (family !== undefined && implementerFamily !== undefined && family === implementerFamily) {
-      throw new HarnessError(
-        `reviewer family '${family}' matches implementer family '${implementerFamily}'; use a reviewer from another model family`,
-      )
-    }
+    assertReviewerIndependent(this.options.task.requireReview, implementerFamily, family)
     const liveIssue = state.issueSnapshot ? await this.loadLiveIssue(state) : undefined
     const liveRelated = await this.loadLiveRelatedIssues(state)
     const now = this.now()
@@ -934,52 +836,10 @@ export class TaskService {
   async merge(context?: TaskCallContext): Promise<string> {
     this.assertExecutionMode(context?.agent, "merge a pull request")
     const resolved = await this.requireResolved(context?.sessionID)
-    let state = resolved.state
-    const ownerSessionID = resolved.sessionID ?? context?.sessionID
-    const storedManual = ownerSessionID ? await this.store.loadManualMode(ownerSessionID) : undefined
-    const manual = state.manualMode ?? storedManual ?? false
-    if (manual) {
-      throw new HarnessError(
-        "merge refused: manual oversight mode is active (/manual); hand off the approved pull request to the owner or disable manual mode",
-      )
-    }
-    const pr = getActivePullRequest(state)
-    if (!pr || pr.state !== "open") throw new HarnessError("no open pull request to merge")
-    const worktree = requireWorktreeForPullRequest(state, pr)
-    const binaries = this.options.binaries
-    const forge = createForge(pr.forge, this.runner)
-    const callOptions: ForgeCallOptions = { cwd: pr.worktreePath, binaries }
-    const now = this.now()
-    const { headSHA, pull: remotePull } = await this.loadOpenPullRequest(pr, forge, worktree)
-    const labels = remotePull?.labels ?? []
-    const body = remotePull?.body ?? ""
-    const baseBranch = this.resolveBaseBranch(pr, remotePull)
-    const synced = applyPullRequestHead(state, pr.key, headSHA, now)
-    if (synced !== state) {
-      state = synced
-      await this.store.save(state, resolved.sessionID)
-      await this.syncStateComment(state)
-    }
-    const blocker = getApprovalBlocker(state, headSHA, this.options.task.requireReview)
-    if (blocker) throw new HarnessError(`merge refused: ${blocker}`)
-    const localHead = await getHeadSha(this.runner, binaries, worktree.path)
-    if (localHead !== headSHA) {
-      throw new HarnessError(
-        `merge refused: local HEAD ${localHead} differs from pull request head ${headSHA}; push and review the current head`,
-      )
-    }
-    if (pr.forge !== FORGE_LOCAL) {
-      const bodyProblem = checkPullRequestBody(body, state.taskRef)
-      if (bodyProblem) throw new HarnessError(`merge refused: ${bodyProblem}`)
-    }
-    const label = hasBlockingLabel(labels, this.options.task.needsHumanLabels)
-    if (label) throw new HarnessError(`merge refused: pull request has label ${label}`)
-    await this.checkIssueForMerge(state)
-    if (this.options.task.requireCi) {
-      const checks = await forge.getChecks(pr.number, callOptions)
-      if (!checks.green) throw new HarnessError(`merge refused: CI not green: ${checks.detail}`)
-    }
-    await this.checkDiffPolicy(pr, worktree, baseBranch)
+    const { state, pr, worktree, forge, callOptions, headSHA, baseBranch, now } = await this.runMergePreflight(
+      resolved,
+      context,
+    )
     if (pr.forge === FORGE_LOCAL) {
       await this.mergeLocalBranch(worktree, headSHA, baseBranch)
     } else {
@@ -1022,64 +882,12 @@ export class TaskService {
       throw new HarnessError("finish report must not be empty")
     }
     const liveIssues = await this.checkIssueForFinish(state)
-    const binaries = this.options.binaries
-    const leftovers: string[] = []
-    const preservedBranches: string[] = []
-    for (const worktree of state.worktrees) {
-      if (existsSync(worktree.path)) {
-        const clean = await isWorktreeClean(this.runner, binaries, worktree.path)
-        if (!clean) {
-          if (this.options.task.requireCleanFinish) {
-            throw new HarnessError(
-              `cannot finish: worktree ${worktree.path} has uncommitted changes`,
-            )
-          }
-          leftovers.push(worktree.path)
-          continue
-        }
-        await removeWorktree(this.runner, binaries, worktree.sourceRepo, worktree.path)
-      }
-      if (this.options.task.deleteLocalBranchOnFinish) {
-        const branchSha = await getLocalBranchSha(
-          this.runner,
-          binaries,
-          worktree.sourceRepo,
-          state.branch,
-        )
-        if (branchSha === undefined) continue
-        if (await this.isBranchMerged(state, worktree, branchSha)) {
-          await deleteLocalBranch(this.runner, binaries, worktree.sourceRepo, state.branch)
-        } else {
-          preservedBranches.push(`${state.branch} (${worktree.sourceRepo})`)
-        }
-      }
-    }
+    const { leftovers, preservedBranches } = await this.removeFinishedWorktrees(state)
     const updated = applyFinished(state, this.now())
     // Close related issues first and primary last before marking remote state finished,
     // so any secondary close failure leaves the primary issue open for fresh-session recovery.
     if (this.options.task.closeIssueOnFinish) {
-      const report = explicitReport ?? formatFinishReport(updated)
-      for (const related of updated.relatedIssues ?? []) {
-        if (related.issueForge === FORGE_LOCAL) continue
-        if (
-          liveIssues.related.get(issueIdentityKey(related.issueForge, related.taskRef))?.state ===
-          "closed"
-        ) {
-          continue
-        }
-        const forge = createForge(related.issueForge, this.runner)
-        await forge.closeIssue(related.taskRef, report, {
-          cwd: related.issueCwd,
-          binaries: this.options.binaries,
-        })
-      }
-      if (updated.issueForge !== FORGE_LOCAL && liveIssues.primary?.state !== "closed") {
-        const forge = createForge(updated.issueForge, this.runner)
-        await forge.closeIssue(updated.taskRef, report, {
-          cwd: updated.issueCwd,
-          binaries: this.options.binaries,
-        })
-      }
+      await this.closeFinishedIssues(updated, liveIssues, explicitReport ?? formatFinishReport(updated))
     }
     await this.syncStateComment(updated)
     await this.store.save(updated, resolved.sessionID)
@@ -1637,5 +1445,327 @@ export class TaskService {
       ...checkSkipMarkers(diff.unified, this.options.task.generatedPaths),
     ]
     if (violations.length > 0) throw new HarnessError(`merge refused: ${violations.join("; ")}`)
+  }
+
+  /** Resumes a hydrated task: merges the fresh start inputs into the stored state. */
+  private async resumeHydratedTask(inputs: StartInputs, hydrated: TaskState): Promise<string> {
+    const { input, context, specs, issue, related, family, sessionManualMode, now } = inputs
+    if (input.branch !== undefined && input.branch !== hydrated.branch) {
+      throw new HarnessError(
+        `branch ${input.branch} conflicts with hydrated task branch ${hydrated.branch}`,
+      )
+    }
+    const nextManualMode =
+      hydrated.manualMode === true || sessionManualMode === true
+        ? true
+        : (sessionManualMode ?? hydrated.manualMode)
+    if (nextManualMode === true && sessionManualMode !== true) {
+      await this.store.saveManualMode(context.sessionID, true)
+    }
+    const nextPlannedRepos =
+      hydrated.worktrees.length === 0 && input.repos !== undefined
+        ? specs.map((spec) => spec.sourceRepo)
+        : hydrated.plannedRepos
+    const { merged: nextRelatedIssues, added: addedRelated } = mergeRelatedIssues(
+      hydrated.relatedIssues,
+      related,
+      hydrated.issueForge,
+      hydrated.taskRef,
+    )
+    const baseState: TaskState = {
+      ...hydrated,
+      issueSnapshot: hydrated.issueSnapshot ?? issue.issueSnapshot,
+      // Preserve recorded implementer family across hydration so the original author cannot review their own PR.
+      implementerFamily: hydrated.implementerFamily ?? family,
+      manualMode: nextManualMode,
+      ...(nextPlannedRepos !== undefined ? { plannedRepos: nextPlannedRepos } : {}),
+      ...(nextRelatedIssues !== undefined ? { relatedIssues: nextRelatedIssues } : {}),
+      updatedAt: now,
+    }
+    const state =
+      addedRelated.length > 0
+        ? appendMissingSnapshotTodos(
+            baseState,
+            addedRelated.map((entry) => entry.issueSnapshot),
+            now,
+          )
+        : baseState
+    const reposChanged = JSON.stringify(nextPlannedRepos) !== JSON.stringify(hydrated.plannedRepos)
+    const relatedChanged =
+      JSON.stringify(nextRelatedIssues) !== JSON.stringify(hydrated.relatedIssues)
+    const todosChanged = (state.todos?.length ?? 0) !== (hydrated.todos?.length ?? 0)
+    if (nextManualMode !== hydrated.manualMode || reposChanged || relatedChanged || todosChanged) {
+      await this.syncStateComment(state)
+    }
+    await this.store.save(state, context.sessionID)
+    return formatTaskSummary(state)
+  }
+
+  /** Creates a fresh task: resolves the branch, creates or defers worktrees, and persists state. */
+  private async createFreshTask(inputs: StartInputs): Promise<string> {
+    const { input, context, specs, issue, related, created, family, sessionManualMode, discussion, now } = inputs
+    const branch = (() => {
+      try {
+        return resolveBranch(input.branch, issue)
+      } catch (error) {
+        throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
+      }
+    })()
+    const deferWorktrees = this.options.task.requirePlan || discussion
+    let createdWorktrees: Array<{ spec: RepoSpec; path: string }> = []
+    try {
+      createdWorktrees = deferWorktrees ? [] : await this.createWorktrees(specs, branch)
+    } catch (error) {
+      throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
+    }
+    const worktrees = toWorktreeStates(createdWorktrees)
+    const plannedRepos =
+      deferWorktrees && input.repos !== undefined ? specs.map((spec) => spec.sourceRepo) : undefined
+    const seededTodos = seedTodosFromSnapshots([
+      issue.issueSnapshot,
+      ...related.map((entry) => entry.issueSnapshot),
+    ])
+    const state = createTaskState({
+      taskRef: issue.taskRef,
+      issueForge: issue.issueForge,
+      issueCwd: issue.issueCwd,
+      branch,
+      worktrees,
+      plannedRepos,
+      relatedIssues: related.length > 0 ? related : undefined,
+      requirePlan: deferWorktrees,
+      issueSnapshot: issue.issueSnapshot,
+      implementerFamily: family,
+      todos: seededTodos.length > 0 ? seededTodos : undefined,
+      manualMode: sessionManualMode,
+      now,
+    })
+    let remoteSynced = false
+    try {
+      if (state.issueForge !== FORGE_LOCAL) {
+        await this.syncStateComment(state)
+        remoteSynced = true
+      }
+      await this.store.save(state, context.sessionID)
+      return formatTaskSummary(state)
+    } catch (error) {
+      if (!remoteSynced && createdWorktrees.length > 0) {
+        await this.rollbackWorktrees(createdWorktrees, branch)
+      }
+      throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
+    }
+  }
+
+  /** Checks the target worktree is ready and validates the todo gate, without pushing. */
+  private async loadPullRequestPreview(
+    state: TaskState,
+    title: string,
+    worktree: WorktreeState,
+    inputTodoIds: string[] | undefined,
+    now: string,
+  ): Promise<{ headSHA: string; todoIds: string[] | undefined }> {
+    const binaries = this.options.binaries
+    if (!(await isWorktreeClean(this.runner, binaries, worktree.path))) {
+      throw new HarnessError("worktree has uncommitted changes; commit them before opening a pull request")
+    }
+    const hasOrigin =
+      worktree.forge !== FORGE_LOCAL &&
+      (await getRemoteUrl(this.runner, binaries, worktree.sourceRepo)) !== undefined
+    if (worktree.forge !== FORGE_LOCAL && !hasOrigin) {
+      throw new HarnessError(`worktree ${worktree.path} has no origin remote`)
+    }
+    if (hasOrigin) await fetchOrigin(this.runner, binaries, worktree.path)
+    const localHead = await getHeadSha(this.runner, binaries, worktree.path)
+    const baseRef = getBaseRef(hasOrigin, this.options.task.baseBranch)
+    const diff = await getDiffOutput(this.runner, binaries, worktree.path, baseRef)
+    if (parseNameStatus(diff.nameStatus).length === 0) {
+      throw new HarnessError("no changes between base and HEAD; commit before opening a pull request")
+    }
+    const todoIds = inputTodoIds !== undefined ? [...inputTodoIds] : undefined
+    const previewKey = `${worktree.repo}#${state.pullRequests.length + 1}`
+    // Enforce todo ID validation and stub-PR merge gate before pushing or opening a remote PR.
+    applyOpenedPullRequest(
+      state,
+      {
+        key: previewKey,
+        number: state.pullRequests.length + 1,
+        url: "",
+        forge: worktree.forge,
+        repo: worktree.repo,
+        worktreePath: worktree.path,
+        title,
+        headSHA: localHead,
+        state: "open",
+        ...(todoIds !== undefined ? { todoIds } : {}),
+      },
+      now,
+    )
+    return { headSHA: localHead, todoIds }
+  }
+
+  /** Pushes the branch and opens the remote pull request; a local forge just records the preview. */
+  private async createRemotePullRequest(
+    state: TaskState,
+    worktree: WorktreeState,
+    title: string,
+    body: string,
+    localHead: string,
+  ): Promise<{ number: number; url: string; headSHA: string }> {
+    const binaries = this.options.binaries
+    const forge = createForge(worktree.forge, this.runner)
+    const callOptions: ForgeCallOptions = { cwd: worktree.path, binaries }
+    let number = state.pullRequests.length + 1
+    let url = ""
+    let headSHA = localHead
+    if (worktree.forge !== FORGE_LOCAL) {
+      await pushBranch(this.runner, binaries, worktree.path)
+      const pull = await forge.createPullRequest(
+        { title, body, base: this.options.task.baseBranch, head: state.branch },
+        callOptions,
+      )
+      if (pull.state !== "open") {
+        throw new HarnessError(`pull request ${worktree.repo}#${pull.number} is ${pull.state}; expected open`)
+      }
+      if (pull.headSHA && pull.headSHA !== localHead) {
+        throw new HarnessError(
+          `pull request head ${pull.headSHA} does not match pushed commit ${localHead}`,
+        )
+      }
+      number = pull.number
+      url = pull.url
+      headSHA = pull.headSHA || localHead
+    }
+    return { number, url, headSHA }
+  }
+
+  /** Posts the plan and state comments to the issue forge; false for the local forge. */
+  private async postPlanComment(state: TaskState, updated: TaskState, planText: string): Promise<boolean> {
+    if (state.issueForge === FORGE_LOCAL) return false
+    const forge = createForge(state.issueForge, this.runner)
+    await forge.commentIssue(state.taskRef, formatPlanComment(planText), {
+      cwd: state.issueCwd,
+      binaries: this.options.binaries,
+    })
+    await this.syncStateComment(updated)
+    return true
+  }
+
+  /** Runs every merge refusal check and syncs the pull request head; returns what the merge needs. */
+  private async runMergePreflight(resolved: ResolvedTask, context?: TaskCallContext): Promise<MergePreflight> {
+    let state = resolved.state
+    const ownerSessionID = resolved.sessionID ?? context?.sessionID
+    const storedManual = ownerSessionID ? await this.store.loadManualMode(ownerSessionID) : undefined
+    const manual = state.manualMode ?? storedManual ?? false
+    if (manual) {
+      throw new HarnessError(
+        "merge refused: manual oversight mode is active (/manual); hand off the approved pull request to the owner or disable manual mode",
+      )
+    }
+    const pr = getActivePullRequest(state)
+    if (!pr || pr.state !== "open") throw new HarnessError("no open pull request to merge")
+    const worktree = requireWorktreeForPullRequest(state, pr)
+    const binaries = this.options.binaries
+    const forge = createForge(pr.forge, this.runner)
+    const callOptions: ForgeCallOptions = { cwd: pr.worktreePath, binaries }
+    const now = this.now()
+    const { headSHA, pull: remotePull } = await this.loadOpenPullRequest(pr, forge, worktree)
+    const labels = remotePull?.labels ?? []
+    const body = remotePull?.body ?? ""
+    const baseBranch = this.resolveBaseBranch(pr, remotePull)
+    const synced = applyPullRequestHead(state, pr.key, headSHA, now)
+    if (synced !== state) {
+      state = synced
+      await this.store.save(state, resolved.sessionID)
+      await this.syncStateComment(state)
+    }
+    const blocker = getApprovalBlocker(state, headSHA, this.options.task.requireReview)
+    if (blocker) throw new HarnessError(`merge refused: ${blocker}`)
+    const localHead = await getHeadSha(this.runner, binaries, worktree.path)
+    if (localHead !== headSHA) {
+      throw new HarnessError(
+        `merge refused: local HEAD ${localHead} differs from pull request head ${headSHA}; push and review the current head`,
+      )
+    }
+    if (pr.forge !== FORGE_LOCAL) {
+      const bodyProblem = checkPullRequestBody(body, state.taskRef)
+      if (bodyProblem) throw new HarnessError(`merge refused: ${bodyProblem}`)
+    }
+    const label = hasBlockingLabel(labels, this.options.task.needsHumanLabels)
+    if (label) throw new HarnessError(`merge refused: pull request has label ${label}`)
+    await this.checkIssueForMerge(state)
+    if (this.options.task.requireCi) {
+      const checks = await forge.getChecks(pr.number, callOptions)
+      if (!checks.green) throw new HarnessError(`merge refused: CI not green: ${checks.detail}`)
+    }
+    await this.checkDiffPolicy(pr, worktree, baseBranch)
+    return { state, pr, worktree, forge, callOptions, headSHA, baseBranch, now }
+  }
+
+  /** Removes clean task worktrees and deletes merged local branches, reporting what was left behind. */
+  private async removeFinishedWorktrees(
+    state: TaskState,
+  ): Promise<{ leftovers: string[]; preservedBranches: string[] }> {
+    const binaries = this.options.binaries
+    const leftovers: string[] = []
+    const preservedBranches: string[] = []
+    for (const worktree of state.worktrees) {
+      if (existsSync(worktree.path)) {
+        const clean = await isWorktreeClean(this.runner, binaries, worktree.path)
+        if (!clean) {
+          if (this.options.task.requireCleanFinish) {
+            throw new HarnessError(
+              `cannot finish: worktree ${worktree.path} has uncommitted changes`,
+            )
+          }
+          leftovers.push(worktree.path)
+          continue
+        }
+        await removeWorktree(this.runner, binaries, worktree.sourceRepo, worktree.path)
+      }
+      if (this.options.task.deleteLocalBranchOnFinish) {
+        const branchSha = await getLocalBranchSha(
+          this.runner,
+          binaries,
+          worktree.sourceRepo,
+          state.branch,
+        )
+        if (branchSha === undefined) continue
+        if (await this.isBranchMerged(state, worktree, branchSha)) {
+          await deleteLocalBranch(this.runner, binaries, worktree.sourceRepo, state.branch)
+        } else {
+          preservedBranches.push(`${state.branch} (${worktree.sourceRepo})`)
+        }
+      }
+    }
+    return { leftovers, preservedBranches }
+  }
+
+  /** Closes related issues first and the primary last, so a failure leaves the primary open for recovery. */
+  private async closeFinishedIssues(
+    updated: TaskState,
+    liveIssues: { primary?: ForgeIssue; related: Map<string, ForgeIssue> },
+    report: string,
+  ): Promise<void> {
+    for (const related of updated.relatedIssues ?? []) {
+      if (related.issueForge === FORGE_LOCAL) continue
+      if (
+        liveIssues.related.get(issueIdentityKey(related.issueForge, related.taskRef))?.state ===
+        "closed"
+      ) {
+        continue
+      }
+      const forge = createForge(related.issueForge, this.runner)
+      await forge.closeIssue(related.taskRef, report, {
+        cwd: related.issueCwd,
+        binaries: this.options.binaries,
+      })
+    }
+    if (updated.issueForge !== FORGE_LOCAL && liveIssues.primary?.state !== "closed") {
+      const forge = createForge(updated.issueForge, this.runner)
+      await forge.closeIssue(updated.taskRef, report, {
+        cwd: updated.issueCwd,
+        binaries: this.options.binaries,
+      })
+    }
   }
 }
