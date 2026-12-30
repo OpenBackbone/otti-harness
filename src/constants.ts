@@ -10,6 +10,9 @@ export const TOOL_NAMESPACE_DESCRIPTION = "otti-harness deterministic task workf
 export const TOOL_NAMES = {
   taskStart: "task_start",
   taskPlan: "task_plan",
+  taskTodo: "task_todo",
+  taskNote: "task_note",
+  taskCheckpoint: "task_checkpoint",
   taskOpenPr: "task_open_pr",
   taskReview: "task_review",
   taskMerge: "task_merge",
@@ -20,18 +23,24 @@ export const TOOL_NAMES = {
 /** Tool descriptions shown to the model; each names its place in the workflow. */
 export const TOOL_DESCRIPTIONS = {
   taskStart:
-    "Start a task: verify the issue, create one worktree per repo on the task branch, and record the task. Call before any edit in a new task.",
+    "Start or resume a task: verify or create the issue(s), hydrate durable state if present, and record the task. Call before any edit in a new task.",
   taskPlan:
-    "Record the implementation plan as an Auto-Plan comment on the task issue and unlock edits in the task worktrees.",
+    "Record the implementation plan as an Auto-Plan comment on the task issue, create task worktrees, seed plan/stub todos, and unlock edits.",
+  taskTodo:
+    "Add a task todo or update an existing todo's status while enforcing completion evidence and stub-first ordering.",
+  taskNote:
+    "Save a durable note into task state and sync the issue state comment so key findings survive truncation.",
+  taskCheckpoint:
+    "Save an optional durable note, sync task state, and trigger deterministic context truncation.",
   taskOpenPr:
-    "Push the task branch, check the diff policy, open the pull request, and move the task to reviewing.",
+    "Push the task branch, validate todos and stub-PR ordering, check the diff policy, open the pull request, and move the task to reviewing.",
   taskReview:
-    "Record a reviewer verdict for the current pull request head. The reviewer must come from a different model family than the implementer.",
+    "Record a reviewer verdict and optional follow-up todos for the current pull request head. The reviewer must come from a different model family than the implementer.",
   taskMerge:
-    "Run the merge preflight (approval at the current head, CI green, policy, labels) and merge the approved pull request.",
+    "Run the merge preflight (approval at the current head, CI green, policy, labels, manual mode) and merge the approved pull request.",
   taskFinish:
-    "Remove clean task worktrees and local branches, then mark the task finished.",
-  taskStatus: "Show the active task stage, worktrees, pull requests, and next step.",
+    "Verify all todos are done, remove clean task worktrees and local branches, post the final report, close linked issue(s), and mark the task finished.",
+  taskStatus: "Show the active task stage, worktrees, todos, pull requests, and next step.",
 } as const
 
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
