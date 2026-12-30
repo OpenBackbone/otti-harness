@@ -5,6 +5,7 @@ import { getOptionValues, splitArguments } from "./command-line";
 import {
   BASE_BRANCH_OPTION,
   BASE_BRANCH_SHORT_OPTION,
+  END_OF_OPTIONS_TOKEN,
   GH_TOOL,
   GT_TOOL,
   HEAD_BRANCH_OPTION,
@@ -626,19 +627,8 @@ function planGithubCommand(label: string, command: string, subcommand: string, a
   if (command === "release") {
     if (["view", "list"].includes(subcommand)) return { access: "read", use: "read", selection: true };
   }
-  if (command === "run" || command === "workflow") {
-    if (["view", "list", "download"].includes(subcommand)) return { access: "read", use: "read", selection: true };
-  }
-  if (command === "run" && subcommand === "rerun") {
-    if (!args.includes("--failed")) {
-      return {
-        access: "deny",
-        selection: true,
-        reason: "gh run rerun needs --failed; rerunning successful jobs is not allowed",
-      };
-    }
-    return { access: "write", use: "write", selection: true };
-  }
+  const actionsPlan = planRunOrWorkflowCommand(GH_TOOL, command, subcommand, args);
+  if (actionsPlan) return actionsPlan;
   if (command === "api") return planApi(args);
   if (command === "auth") return { access: "deny", selection: true, reason: "the identity layer owns gh auth" };
   return { access: "deny", selection: true, reason: `unsupported command: ${label}` };
@@ -661,10 +651,59 @@ function planGiteaCommand(label: string, command: string, subcommand: string, ar
   if (command === "branch" && ["delete", "rm"].includes(subcommand)) {
     return { access: "write", use: "write", selection: true };
   }
+  const actionsPlan = planRunOrWorkflowCommand(GT_TOOL, command, subcommand, args);
+  if (actionsPlan) return actionsPlan;
   if (command === "repo" && subcommand === "view") return { access: "read", use: "read", selection: true };
   if (command === "api") return planApi(args);
   if (command === "auth") return { access: "deny", selection: true, reason: "the identity layer owns gt auth" };
   return { access: "deny", selection: true, reason: `unsupported command: ${label}` };
+}
+
+const ACTIONS_RUN_COMMAND = "run";
+const ACTIONS_WORKFLOW_COMMAND = "workflow";
+const ACTIONS_RERUN_SUBCOMMAND = "rerun";
+const ACTIONS_FAILED_FLAG = "--failed";
+const ACTIONS_FAILED_OPTION_PREFIX = "--failed=";
+const ACTIONS_FAILED_ENABLED_VALUE = "true";
+const ACTIONS_READ_SUBCOMMANDS = new Set(["view", "list", "download"]);
+const ACTIONS_RERUN_VALUE_OPTIONS = new Set([...FORGE_VALUE_OPTIONS, "-j", "--job", "--remote", "--cwd"]);
+
+/** Returns whether option tokens before `--` enable `--failed` without any disabling override. */
+function hasOnlyEnablingFailedFlag(args: string[]): boolean {
+  let sawFailed = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (arg === END_OF_OPTIONS_TOKEN) break;
+    if (ACTIONS_RERUN_VALUE_OPTIONS.has(arg)) {
+      index += 1;
+      continue;
+    }
+    if (arg === ACTIONS_FAILED_FLAG) {
+      sawFailed = true;
+      continue;
+    }
+    if (!arg.startsWith(ACTIONS_FAILED_OPTION_PREFIX)) continue;
+    if (arg.slice(ACTIONS_FAILED_OPTION_PREFIX.length) !== ACTIONS_FAILED_ENABLED_VALUE) return false;
+    sawFailed = true;
+  }
+  return sawFailed;
+}
+
+/** Plans workflow and run commands shared by gh and gt, restricting reruns to failed jobs. */
+function planRunOrWorkflowCommand(tool: string, command: string, subcommand: string, args: string[]): ToolPlan | null {
+  const isActionsCommand = command === ACTIONS_RUN_COMMAND || command === ACTIONS_WORKFLOW_COMMAND;
+  if (isActionsCommand && ACTIONS_READ_SUBCOMMANDS.has(subcommand)) {
+    return { access: "read", use: "read", selection: true };
+  }
+  if (command !== ACTIONS_RUN_COMMAND || subcommand !== ACTIONS_RERUN_SUBCOMMAND) return null;
+  if (!hasOnlyEnablingFailedFlag(args)) {
+    return {
+      access: "deny",
+      selection: true,
+      reason: `${tool} ${ACTIONS_RUN_COMMAND} ${ACTIONS_RERUN_SUBCOMMAND} needs ${ACTIONS_FAILED_FLAG}; rerunning successful jobs is not allowed`,
+    };
+  }
+  return { access: "write", use: "write", selection: true };
 }
 
 function planApi(args: string[]): ToolPlan {
