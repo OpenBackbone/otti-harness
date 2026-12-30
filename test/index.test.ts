@@ -12,6 +12,7 @@ import {
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
   INGRESS_ROUTES_PATH_ENV,
+  MERGE_POLICY_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
   AUTO_MERGE_SCRIPT_PATH_ENV,
   STAGE_APPROVED,
@@ -383,6 +384,11 @@ describe("plugin setup", () => {
       const fake = createFakeContext({
         locationDirectory: workspace,
         rawOptions: {
+          task: {
+            requiredChecks: ["ci / checks"],
+            requireBranchProtection: false,
+            priorArtHeading: "## Reuse",
+          },
           identity: {
             sync: false,
             workspaceLayoutPath: "layout/workspace.yaml",
@@ -407,6 +413,15 @@ describe("plugin setup", () => {
       expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe("layout/routes.yaml")
       expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe("checks/pr_policy.py")
       expect(shellEvent.env[AUTO_MERGE_SCRIPT_PATH_ENV]).toBe("scripts/auto_merge.py")
+      expect(JSON.parse(shellEvent.env[MERGE_POLICY_ENV]!)).toMatchObject({
+        baseBranch: "main",
+        requirePlan: true,
+        requireReview: true,
+        requireCi: true,
+        requiredChecks: ["ci / checks"],
+        requireBranchProtection: false,
+        priorArtHeading: "## Reuse",
+      })
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }

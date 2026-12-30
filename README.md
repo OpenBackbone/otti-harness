@@ -223,6 +223,9 @@ on startup so repositories do not need to copy the skill.
 | `requirePlan` | `true` | Require `otti_task_plan` before edits. When false, a task starts in `planned`. |
 | `requireReview` | `true` | Require an approving review at the current head before merge. |
 | `requireCi` | `true` | Require green CI checks before merge. |
+| `requiredChecks` | `[]` | Exact commit status context names required by the merge guard and branch protection. |
+| `requireBranchProtection` | `true` | Require branch protection on `baseBranch` before merge in the merge guard. |
+| `priorArtHeading` | `"## Prior art"` | ATX heading that must be non-empty in the latest `Auto-Plan` comment. |
 | `mergeMethod` | `"merge"` | `"merge"`, `"squash"`, or `"rebase"`. |
 | `deleteBranchOnMerge` | `false` | Delete the remote branch after merge. |
 | `protectedPaths` | generic list | Glob patterns that block merge. Defaults cover agent/config files, dependency manifests and lockfiles, CI, deploy/migrations, and auth/secret paths. |

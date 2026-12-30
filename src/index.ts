@@ -225,6 +225,7 @@ async function registerIdentity(
   if (!existsSync(bin) || !existsSync(registryPath)) return undefined
   const environment = getIdentityEnvironmentValues(
     options.identity,
+    options.task,
     registryPath,
     bin,
     workspace,
