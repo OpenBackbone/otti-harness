@@ -1,10 +1,23 @@
 import { describe, expect, test } from "bun:test"
 import {
+  ARG_METHOD,
+  ARG_RAW_FIELD,
   CHECKS_JSON_FIELDS,
+  DEFAULT_ISSUE_COMMENTS_LIMIT,
   FLAG_JSON,
+  FLAG_PAGINATE,
+  FLAG_SLURP,
+  FORGE_API,
+  FORGE_API_USER_ENDPOINT,
+  GITEA_ISSUE_COMMENTS_JSON_FIELDS,
+  GITHUB_API_BODY_FIELD_PREFIX,
+  GITHUB_ISSUE_COMMENTS_PER_PAGE,
   GITHUB_PR_JSON_FIELDS,
   GITEA_PR_JSON_FIELDS,
+  HTTP_METHOD_PATCH,
   ISSUE_JSON_FIELDS,
+  LOCAL_ISSUE_REF,
+  TASK_STATE_COMMENT_MARKER,
 } from "../src/constants"
 import {
   createForge,
@@ -14,8 +27,16 @@ import {
   type ForgeCallOptions,
 } from "../src/task/forge"
 import {
+  TEST_BOT_AUTHOR,
+  TEST_FOREIGN_COMMENT_ID,
+  TEST_GITEA_COMMENT_ID,
+  TEST_GITEA_ISSUE_URL,
+  TEST_GITHUB_COMMENT_ID,
   TEST_GITHUB_URL,
   TEST_ISSUE_URL,
+  TEST_NEW_ISSUE_INPUT,
+  TEST_OTHER_AUTHOR,
+  TEST_QUOTED_PLAN_COMMENT,
   TEST_RELEASE_BRANCH,
   TEST_REPO_LABEL,
   TEST_SHA_A,
@@ -213,6 +234,105 @@ describe("GitHub forge adapter", () => {
   test("detects Gitea remotes in forge options", async () => {
     expect(TEST_GITHUB_URL).toContain("github.com")
   })
+
+  test("creates, lists comments, upserts bot-owned state comments by REST ID, and closes GitHub issues", async () => {
+    // Fixtures match `gh api --paginate --slurp repos/{owner}/{repo}/issues/{n}/comments` and `gh api user` schemas.
+    const commentsEndpoint = `repos/${TEST_REPO_LABEL}/issues/42/comments?per_page=${GITHUB_ISSUE_COMMENTS_PER_PAGE}`
+    let listResponse = JSON.stringify([[{ id: 100, user: { login: TEST_BOT_AUTHOR }, body: TEST_QUOTED_PLAN_COMMENT }]])
+    let userResponse: { exitCode: number; stdout: string; stderr: string } = ok(
+      JSON.stringify({ login: TEST_BOT_AUTHOR }),
+    )
+    const { runner, commands } = makeRunner((_command, args) => {
+      if (args[0] === "issue" && args[1] === "create") return ok(`${TEST_ISSUE_URL}\n`)
+      if (args[0] === FORGE_API && args[1] === FORGE_API_USER_ENDPOINT) return userResponse
+      if (args[0] === FORGE_API && args[1] === FLAG_PAGINATE) return ok(listResponse)
+      return ok("")
+    })
+    const forge = createForge("github", runner)
+    const created = await forge.createIssue(
+      { ...TEST_NEW_ISSUE_INPUT, labels: ["enhancement"] },
+      callOptions,
+    )
+    expect(created).toEqual({ ref: TEST_TASK_REF, number: 42, url: TEST_ISSUE_URL })
+    expect(commands[0]?.args).toEqual([
+      "issue",
+      "create",
+      "--title",
+      TEST_NEW_ISSUE_INPUT.title,
+      "--body",
+      TEST_NEW_ISSUE_INPUT.body,
+      "--label",
+      "enhancement",
+    ])
+
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+      callOptions,
+    )
+    expect(commands[1]?.args).toEqual([FORGE_API, FLAG_PAGINATE, FLAG_SLURP, commentsEndpoint])
+    expect(commands[2]?.args).toEqual([
+      "issue",
+      "comment",
+      TEST_ISSUE_URL,
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+    ])
+
+    // Foreign marked comment with a valid numeric ID after real bot state must never become the edit target.
+    listResponse = JSON.stringify([
+      [
+        { id: 100, user: { login: TEST_BOT_AUTHOR }, body: TEST_QUOTED_PLAN_COMMENT },
+        { id: TEST_GITHUB_COMMENT_ID, user: { login: TEST_BOT_AUTHOR }, body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+      ],
+      [
+        { id: TEST_FOREIGN_COMMENT_ID, user: { login: TEST_OTHER_AUTHOR }, body: `${TASK_STATE_COMMENT_MARKER}\nspoof` },
+        { id: 102, user: { login: TEST_BOT_AUTHOR }, body: TEST_QUOTED_PLAN_COMMENT },
+      ],
+    ])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv2`,
+      callOptions,
+    )
+    expect(commands[5]?.args).toEqual([
+      FORGE_API,
+      ARG_METHOD,
+      HTTP_METHOD_PATCH,
+      `repos/${TEST_REPO_LABEL}/issues/comments/${TEST_GITHUB_COMMENT_ID}`,
+      ARG_RAW_FIELD,
+      `${GITHUB_API_BODY_FIELD_PREFIX}${TASK_STATE_COMMENT_MARKER}\nv2`,
+    ])
+
+    // Fail closed when ownership cannot be established (e.g. GitHub App token 403 on /user without expectedAuthor).
+    userResponse = { exitCode: 1, stdout: "", stderr: "HTTP 403" }
+    await expect(
+      forge.upsertStateComment(
+        TEST_TASK_REF,
+        TASK_STATE_COMMENT_MARKER,
+        `${TASK_STATE_COMMENT_MARKER}\nv3`,
+        callOptions,
+      ),
+    ).rejects.toThrow(/cannot verify managed state comment ownership/)
+
+    // Explicit expectedAuthor establishes ownership without calling /user and rejects non-numeric IDs.
+    listResponse = JSON.stringify([
+      [{ id: "IC_non_numeric", user: { login: TEST_BOT_AUTHOR }, body: `${TASK_STATE_COMMENT_MARKER}\nv2` }],
+    ])
+    await expect(
+      forge.upsertStateComment(
+        TEST_TASK_REF,
+        TASK_STATE_COMMENT_MARKER,
+        `${TASK_STATE_COMMENT_MARKER}\nv4`,
+        { ...callOptions, expectedAuthor: TEST_BOT_AUTHOR },
+      ),
+    ).rejects.toThrow(/not a numeric REST ID/)
+
+    await forge.closeIssue(TEST_TASK_REF, "Done in #7", callOptions)
+    expect(commands.at(-1)?.args).toEqual(["issue", "close", TEST_ISSUE_URL, "--comment", "Done in #7"])
+  })
 })
 
 describe("Gitea forge adapter", () => {
@@ -298,12 +418,113 @@ describe("Gitea forge adapter", () => {
       "--yes",
     ])
   })
+
+  test("creates, lists, edits bot-owned state comments, and closes Gitea issues", async () => {
+    // Fixtures match `gt issue comment list --json id,author,body` and `gt api user` schemas.
+    let commentListJson = JSON.stringify([
+      { id: 10, author: TEST_BOT_AUTHOR, body: TEST_QUOTED_PLAN_COMMENT },
+    ])
+    let userResponse: { exitCode: number; stdout: string; stderr: string } = ok(
+      JSON.stringify({ login: TEST_BOT_AUTHOR }),
+    )
+    const { runner, commands } = makeRunner((_command, args) => {
+      if (args[0] === "issue" && args[1] === "create") return ok(`${TEST_GITEA_ISSUE_URL}\n`)
+      if (args[0] === FORGE_API && args[1] === FORGE_API_USER_ENDPOINT) return userResponse
+      if (args[0] === "issue" && args[1] === "comment" && args[2] === "list") return ok(commentListJson)
+      return ok("")
+    })
+    const forge = createForge("gitea", runner)
+    const created = await forge.createIssue(
+      { ...TEST_NEW_ISSUE_INPUT, labels: ["org:change"] },
+      callOptions,
+    )
+    expect(created).toEqual({ ref: TEST_TASK_REF, number: 42, url: TEST_GITEA_ISSUE_URL })
+
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+      callOptions,
+    )
+    expect(commands[1]?.args).toEqual([
+      "issue",
+      "comment",
+      "list",
+      TEST_TASK_REF,
+      "--limit",
+      DEFAULT_ISSUE_COMMENTS_LIMIT,
+      FLAG_JSON,
+      GITEA_ISSUE_COMMENTS_JSON_FIELDS,
+    ])
+    expect(commands[2]?.args).toEqual([
+      "issue",
+      "comment",
+      TEST_TASK_REF,
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv1`,
+      "--yes",
+    ])
+
+    // Foreign marked comment with a valid ID after real bot state must be ignored.
+    commentListJson = JSON.stringify([
+      { id: 10, author: TEST_BOT_AUTHOR, body: TEST_QUOTED_PLAN_COMMENT },
+      { id: TEST_GITEA_COMMENT_ID, author: TEST_BOT_AUTHOR, body: `${TASK_STATE_COMMENT_MARKER}\nv1` },
+      { id: TEST_FOREIGN_COMMENT_ID, author: TEST_OTHER_AUTHOR, body: `${TASK_STATE_COMMENT_MARKER}\nspoof` },
+    ])
+    await forge.upsertStateComment(
+      TEST_TASK_REF,
+      TASK_STATE_COMMENT_MARKER,
+      `${TASK_STATE_COMMENT_MARKER}\nv2`,
+      callOptions,
+    )
+    expect(commands[5]?.args).toEqual([
+      "issue",
+      "comment",
+      "edit",
+      String(TEST_GITEA_COMMENT_ID),
+      "--body",
+      `${TASK_STATE_COMMENT_MARKER}\nv2`,
+    ])
+
+    commentListJson = JSON.stringify([
+      { id: "", author: TEST_BOT_AUTHOR, body: `${TASK_STATE_COMMENT_MARKER}\nv2` },
+    ])
+    await expect(
+      forge.upsertStateComment(
+        TEST_TASK_REF,
+        TASK_STATE_COMMENT_MARKER,
+        `${TASK_STATE_COMMENT_MARKER}\nv3`,
+        callOptions,
+      ),
+    ).rejects.toThrow(/missing an ID/)
+
+    userResponse = { exitCode: 1, stdout: "", stderr: "unauthorized" }
+    await expect(
+      forge.upsertStateComment(
+        TEST_TASK_REF,
+        TASK_STATE_COMMENT_MARKER,
+        `${TASK_STATE_COMMENT_MARKER}\nv4`,
+        callOptions,
+      ),
+    ).rejects.toThrow(/cannot verify managed state comment ownership/)
+
+    commentListJson = "null"
+    expect(await forge.listIssueComments(TEST_TASK_REF, callOptions)).toEqual([])
+
+    await forge.closeIssue(TEST_TASK_REF, undefined, callOptions)
+    expect(commands.at(-1)?.args).toEqual(["issue", "close", TEST_TASK_REF])
+  })
 })
 
 describe("local forge adapter", () => {
   test("accepts local operations without forge commands", async () => {
     const { runner, commands } = makeRunner(() => ok(""))
     const forge = createForge("local", runner)
+    expect(await forge.createIssue({ title: "Local", body: "Spec" }, callOptions)).toEqual({
+      ref: LOCAL_ISSUE_REF,
+      number: 0,
+      url: "",
+    })
     expect(await forge.viewIssue(TEST_TASK_REF, callOptions)).toEqual({
       state: "open",
       title: "",
@@ -311,6 +532,9 @@ describe("local forge adapter", () => {
       body: "",
       author: "",
     })
+    expect(await forge.listIssueComments(TEST_TASK_REF, callOptions)).toEqual([])
+    await forge.upsertStateComment(TEST_TASK_REF, TASK_STATE_COMMENT_MARKER, "state", callOptions)
+    await forge.closeIssue(TEST_TASK_REF, "done", callOptions)
     expect(normalizeIssueAuthor("alice")).toBe("alice")
     expect(normalizeIssueAuthor({ login: "app/bot" })).toBe("app/bot")
     expect(normalizeIssueAuthor(null)).toBe("")

@@ -2,41 +2,61 @@ import { commandFailureDetail, runOrThrow, type CommandRunner } from "../command
 import {
   ARG_BASE,
   ARG_BODY,
+  ARG_COMMENT,
   ARG_DELETE_BRANCH,
   ARG_HEAD,
+  ARG_LABEL,
+  ARG_LIMIT,
   ARG_MATCH_HEAD_COMMIT,
+  ARG_METHOD,
+  ARG_RAW_FIELD,
   ARG_TITLE,
   CHECKS_JSON_FIELDS,
+  DEFAULT_ISSUE_COMMENTS_LIMIT,
   FLAG_JSON,
+  FLAG_PAGINATE,
+  FLAG_SLURP,
   FLAG_YES,
+  FORGE_API,
+  FORGE_API_USER_ENDPOINT,
   FORGE_CHECKS,
+  FORGE_CLOSE,
   FORGE_COMMENT,
   FORGE_CREATE,
+  FORGE_EDIT_SUBCOMMAND,
   FORGE_GITEA,
   FORGE_GITHUB,
   FORGE_ISSUE,
   FORGE_JSON_SUCCESS_STATES,
+  FORGE_LIST,
   FORGE_LOCAL,
   FORGE_MERGE,
   FORGE_PR,
   FORGE_VIEW,
-  GITHUB_HOSTNAME,
-  GITHUB_PR_JSON_FIELDS,
+  GITEA_ISSUE_COMMENTS_JSON_FIELDS,
   GITEA_PR_JSON_FIELDS,
+  GITHUB_API_BODY_FIELD_PREFIX,
+  GITHUB_HOSTNAME,
+  GITHUB_ISSUE_COMMENTS_PER_PAGE,
+  GITHUB_PR_JSON_FIELDS,
+  HTTP_METHOD_PATCH,
   ISSUE_JSON_FIELDS,
   ISSUE_URL_PATH_PATTERN,
+  LOCAL_ISSUE_REF,
   MERGE_METHOD_FLAGS,
-  NOT_IMPLEMENTED_MESSAGE,
   PR_URL_NUMBER_PATTERN,
   TASK_REF_PATTERN,
   TASK_REF_SEPARATOR,
 } from "../constants"
 import { HarnessError } from "../errors"
 import type { BinariesOptions } from "../options"
+import { isStateCommentBody } from "./state-comment"
 
 export interface ForgeCallOptions {
   cwd: string
   binaries: BinariesOptions
+  /** Optional trusted login of the authenticated bot, used when `api user` is unavailable (e.g. GitHub App tokens). */
+  expectedAuthor?: string
 }
 
 /** A task reference parsed from `owner/repo#N` or an issue URL. */
@@ -184,6 +204,43 @@ function normalizeState(raw: unknown, merged?: unknown): "open" | "merged" | "cl
   return "open"
 }
 
+function normalizeCommentId(raw: unknown): number | string {
+  if (typeof raw === "number" && Number.isSafeInteger(raw)) return raw
+  if (typeof raw === "string" && raw.trim().length > 0) return raw.trim()
+  return ""
+}
+
+function normalizeIssueComment(raw: unknown, purpose: string): ForgeIssueComment {
+  if (!raw || typeof raw !== "object" || typeof (raw as { body?: unknown }).body !== "string") {
+    throw new HarnessError(`${purpose} returned invalid comment entry`)
+  }
+  const entry = raw as { id?: unknown; databaseId?: unknown; author?: unknown; user?: unknown; body: string }
+  return {
+    id: normalizeCommentId(entry.id ?? entry.databaseId),
+    author: normalizeIssueAuthor(entry.author ?? entry.user),
+    body: entry.body,
+  }
+}
+
+function flattenCommentPages(raw: unknown, purpose: string): unknown[] {
+  if (!Array.isArray(raw)) throw new HarnessError(`${purpose} returned non-array JSON`)
+  const entries: unknown[] = []
+  for (const item of raw) {
+    if (Array.isArray(item)) {
+      entries.push(...item)
+    } else {
+      entries.push(item)
+    }
+  }
+  return entries
+}
+
+function parsePositiveCommentId(id: number | string): number | undefined {
+  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return id
+  if (typeof id === "string" && /^[1-9][0-9]*$/.test(id)) return Number(id)
+  return undefined
+}
+
 /** Checks whether every reported check is successful; no checks is not green. */
 export function evaluateChecks(checks: ReadonlyArray<{ name?: string; state?: string }>): ForgeChecks {
   if (checks.length === 0) return { green: false, detail: "no checks reported" }
@@ -201,7 +258,7 @@ class LocalForge implements Forge {
   readonly name = FORGE_LOCAL
 
   async createIssue(): Promise<CreatedIssue> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    return { ref: LOCAL_ISSUE_REF, number: 0, url: "" }
   }
 
   async viewIssue(): Promise<ForgeIssue> {
@@ -211,16 +268,12 @@ class LocalForge implements Forge {
   async commentIssue(): Promise<void> {}
 
   async listIssueComments(): Promise<ForgeIssueComment[]> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    return []
   }
 
-  async upsertStateComment(): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
-  }
+  async upsertStateComment(): Promise<void> {}
 
-  async closeIssue(): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
-  }
+  async closeIssue(): Promise<void> {}
 
   async createPullRequest(): Promise<ForgePullRequest> {
     return { number: 0, url: "", headSHA: "", baseBranch: "", state: "open", labels: [], body: "" }
@@ -288,8 +341,24 @@ class CliForge implements Forge {
     })
   }
 
-  async createIssue(_input: CreateIssueInput, _options: ForgeCallOptions): Promise<CreatedIssue> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async createIssue(input: CreateIssueInput, options: ForgeCallOptions): Promise<CreatedIssue> {
+    const title = input.title.trim()
+    if (title.length === 0) throw new HarnessError("issue title must not be empty")
+    const args = [FORGE_ISSUE, FORGE_CREATE, ARG_TITLE, title, ARG_BODY, input.body]
+    for (const label of input.labels ?? []) {
+      if (label.trim().length > 0) args.push(ARG_LABEL, label.trim())
+    }
+    const output = await this.run(options, args, "issue create")
+    const url = output.split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? ""
+    const parsed = parseTaskRef(url)
+    if (!parsed) {
+      throw new HarnessError(`could not parse issue reference from ${this.purposePrefix} output: ${output}`)
+    }
+    return {
+      ref: `${parsed.repo}${TASK_REF_SEPARATOR}${parsed.number}`,
+      number: parsed.number,
+      url: parsed.url ?? url,
+    }
   }
 
   async viewIssue(ref: string, options: ForgeCallOptions): Promise<ForgeIssue> {
@@ -329,25 +398,125 @@ class CliForge implements Forge {
     )
   }
 
-  async listIssueComments(_ref: string, _options: ForgeCallOptions): Promise<ForgeIssueComment[]> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async listIssueComments(ref: string, options: ForgeCallOptions): Promise<ForgeIssueComment[]> {
+    if (this.kind === FORGE_GITEA) {
+      const purpose = `${this.purposePrefix} issue comment list`
+      const output = await this.run(
+        options,
+        [
+          FORGE_ISSUE,
+          FORGE_COMMENT,
+          FORGE_LIST,
+          this.issueArgument(ref),
+          ARG_LIMIT,
+          DEFAULT_ISSUE_COMMENTS_LIMIT,
+          FLAG_JSON,
+          GITEA_ISSUE_COMMENTS_JSON_FIELDS,
+        ],
+        "issue comment list",
+      )
+      const parsed = parseJsonOutput<unknown>(output, purpose)
+      if (parsed === null) return []
+      if (!Array.isArray(parsed)) throw new HarnessError(`${purpose} returned non-array JSON`)
+      return parsed.map((entry) => normalizeIssueComment(entry, purpose))
+    }
+    const parsedRef = parseTaskRef(ref)
+    if (!parsedRef) throw new HarnessError(`invalid task reference: ${ref}`)
+    const purpose = `${this.purposePrefix} api issue comments`
+    const endpoint = `repos/${parsedRef.repo}/issues/${parsedRef.number}/comments?per_page=${GITHUB_ISSUE_COMMENTS_PER_PAGE}`
+    const output = await this.run(
+      options,
+      [FORGE_API, FLAG_PAGINATE, FLAG_SLURP, endpoint],
+      "api issue comments",
+    )
+    const parsed = parseJsonOutput<unknown>(output, purpose)
+    return flattenCommentPages(parsed, purpose).map((entry) => normalizeIssueComment(entry, purpose))
+  }
+
+  private async resolveCurrentAuthor(options: ForgeCallOptions): Promise<string | undefined> {
+    const explicit = options.expectedAuthor?.trim().toLowerCase()
+    if (explicit) return explicit
+    const result = await this.runner(
+      this.binary(options),
+      [FORGE_API, FORGE_API_USER_ENDPOINT],
+      { cwd: options.cwd },
+    )
+    if (result.exitCode !== 0) return undefined
+    try {
+      const parsed = JSON.parse(result.stdout) as { login?: unknown }
+      const login = normalizeIssueAuthor(parsed).toLowerCase()
+      return login.length > 0 ? login : undefined
+    } catch {
+      return undefined
+    }
   }
 
   async upsertStateComment(
-    _ref: string,
-    _marker: string,
-    _body: string,
-    _options: ForgeCallOptions,
+    ref: string,
+    marker: string,
+    body: string,
+    options: ForgeCallOptions,
   ): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    if (marker.trim().length === 0) throw new HarnessError("state comment marker must not be empty")
+    const comments = await this.listIssueComments(ref, options)
+    const managed = comments.filter((comment) => isStateCommentBody(comment.body, marker))
+    if (managed.length === 0) {
+      await this.commentIssue(ref, body, options)
+      return
+    }
+    const owner = await this.resolveCurrentAuthor(options)
+    if (!owner) {
+      throw new HarnessError(
+        `cannot verify managed state comment ownership on ${this.kind}; refusing to edit without authenticated author`,
+      )
+    }
+    let matched: ForgeIssueComment | undefined
+    for (let index = managed.length - 1; index >= 0; index -= 1) {
+      if (managed[index].author.toLowerCase() === owner) {
+        matched = managed[index]
+        break
+      }
+    }
+    if (!matched) {
+      await this.commentIssue(ref, body, options)
+      return
+    }
+    if (this.kind === FORGE_GITEA) {
+      if (matched.id === "") {
+        throw new HarnessError("cannot update Gitea state comment in place: managed comment is missing an ID")
+      }
+      await this.run(
+        options,
+        [FORGE_ISSUE, FORGE_COMMENT, FORGE_EDIT_SUBCOMMAND, String(matched.id), ARG_BODY, body],
+        "issue comment edit",
+      )
+      return
+    }
+    const parsedRef = parseTaskRef(ref)
+    if (!parsedRef) throw new HarnessError(`invalid task reference: ${ref}`)
+    const commentId = parsePositiveCommentId(matched.id)
+    if (commentId === undefined) {
+      throw new HarnessError(
+        `cannot update GitHub state comment in place: managed comment ID ${String(matched.id)} is not a numeric REST ID`,
+      )
+    }
+    const endpoint = `repos/${parsedRef.repo}/issues/comments/${commentId}`
+    await this.run(
+      options,
+      [FORGE_API, ARG_METHOD, HTTP_METHOD_PATCH, endpoint, ARG_RAW_FIELD, `${GITHUB_API_BODY_FIELD_PREFIX}${body}`],
+      "api issue comment patch",
+    )
   }
 
   async closeIssue(
-    _ref: string,
-    _comment: string | undefined,
-    _options: ForgeCallOptions,
+    ref: string,
+    comment: string | undefined,
+    options: ForgeCallOptions,
   ): Promise<void> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    const args = [FORGE_ISSUE, FORGE_CLOSE, this.issueArgument(ref)]
+    const trimmed = comment?.trim()
+    if (trimmed) args.push(ARG_COMMENT, trimmed)
+    await this.run(options, args, "issue close")
   }
 
   async createPullRequest(input: CreatePullRequestInput, options: ForgeCallOptions): Promise<ForgePullRequest> {

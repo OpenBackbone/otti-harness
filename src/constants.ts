@@ -131,7 +131,20 @@ export const MANUAL_COMMAND_ARG_STATUS = "status"
 
 /** Marker and schema version for the harness-managed issue state comment. */
 export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
+export const TASK_STATE_JSON_START = "<!-- otti-task-state-json:start -->"
+export const TASK_STATE_JSON_END = "<!-- otti-task-state-json:end -->"
+export const TASK_STATE_HEADING = "### Otti Task State"
+export const TASK_STATE_TODOS_HEADING = "#### Todos"
+export const TASK_STATE_PRS_HEADING = "#### Pull Requests"
+export const TASK_STATE_NOTES_HEADING = "#### Notes"
+export const TASK_STATE_STUB_BADGE = " `[stub]`"
+export const TASK_STATE_DETAILS_OPEN = "<details>"
+export const TASK_STATE_DETAILS_SUMMARY = "<summary>State data</summary>"
+export const TASK_STATE_DETAILS_CLOSE = "</details>"
+export const TASK_STATE_JSON_FENCE_OPEN = "```json"
+export const TASK_STATE_JSON_FENCE_CLOSE = "```"
 export const TASK_STATE_SCHEMA_VERSION = 1
+export const LOCAL_ISSUE_REF = "local#0"
 
 /** Forge names and forge detection inputs. */
 export const FORGE_AUTO = "auto"
@@ -177,6 +190,8 @@ export const GIT_THREE_DOT = "..."
 /** Forge command names and fixed arguments. */
 export const FORGE_ISSUE = "issue"
 export const FORGE_PR = "pr"
+export const FORGE_API = "api"
+export const FORGE_API_USER_ENDPOINT = "user"
 export const FORGE_CREATE = "create"
 export const FORGE_VIEW = "view"
 export const FORGE_COMMENT = "comment"
@@ -187,18 +202,26 @@ export const FORGE_MERGE = "merge"
 export const ARG_TITLE = "--title"
 export const ARG_BODY = "--body"
 export const ARG_LABEL = "--label"
+export const ARG_LIMIT = "--limit"
 export const ARG_COMMENT = "--comment"
-export const ARG_EDIT_LAST = "--edit-last"
+export const ARG_METHOD = "-X"
+export const ARG_RAW_FIELD = "-f"
 export const ARG_BASE = "--base"
 export const ARG_HEAD = "--head"
 export const ARG_MATCH_HEAD_COMMIT = "--match-head-commit"
 export const ARG_DELETE_BRANCH = "--delete-branch"
 export const FLAG_JSON = "--json"
 export const FLAG_YES = "--yes"
+export const FLAG_PAGINATE = "--paginate"
+export const FLAG_SLURP = "--slurp"
+export const HTTP_METHOD_PATCH = "PATCH"
+export const GITHUB_API_BODY_FIELD_PREFIX = "body="
+export const GITHUB_ISSUE_COMMENTS_PER_PAGE = 100
+export const GITHUB_COMMENT_PATCH_PATH_PATTERN =
+  /^\/?repos\/((?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+)\/issues\/comments\/[1-9][0-9]*$/
 
 /** JSON fields requested from forge CLIs. */
 export const ISSUE_JSON_FIELDS = "state,title,labels,body,author"
-export const GITHUB_ISSUE_COMMENTS_JSON_FIELDS = "comments"
 export const GITEA_ISSUE_COMMENTS_JSON_FIELDS = "id,author,body"
 export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body,baseRefName"
 export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body,base"
@@ -230,6 +253,7 @@ export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
 export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
+export const DEFAULT_ISSUE_COMMENTS_LIMIT = "1000"
 export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
 export const DEFAULT_DETERMINISTIC_TRUNCATION = true
 export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true

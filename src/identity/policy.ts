@@ -3,14 +3,22 @@ import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 
 import { getOptionValues, splitArguments } from "./command-line";
 import {
+  ARG_METHOD,
+  ARG_RAW_FIELD,
   BASE_BRANCH_OPTION,
   BASE_BRANCH_SHORT_OPTION,
   END_OF_OPTIONS_TOKEN,
+  FORGE_API,
+  FORGE_GITHUB,
   GH_TOOL,
+  GITHUB_API_BODY_FIELD_PREFIX,
+  GITHUB_COMMENT_PATCH_PATH_PATTERN,
+  GITHUB_HOSTNAME,
   GT_TOOL,
   HEAD_BRANCH_OPTION,
   HEAD_BRANCH_SHORT_OPTION,
   HELP_FLAGS,
+  HTTP_METHOD_PATCH,
   MATCH_HEAD_COMMIT_OPTION,
   PUSH_HELP_FLAGS,
   REPO_OPTIONS,
@@ -555,7 +563,9 @@ function planGitSubcommand(cwd: string, subcommand: string, args: string[]): Git
 }
 
 export function planGh(args: string[], remote: ParsedRemote | null): ToolPlan {
-  return planForgeCommand(GH_TOOL, args, remote, planGithubCommand);
+  return planForgeCommand(GH_TOOL, args, remote, (label, command, subcommand, commandArgs) =>
+    planGithubCommand(label, command, subcommand, commandArgs, remote),
+  );
 }
 
 export function planGt(args: string[], remote: ParsedRemote | null): ToolPlan {
@@ -599,7 +609,13 @@ function checkRepoOption(args: string[], remote: ParsedRemote | null): void {
   }
 }
 
-function planGithubCommand(label: string, command: string, subcommand: string, args: string[]): ToolPlan {
+function planGithubCommand(
+  label: string,
+  command: string,
+  subcommand: string,
+  args: string[],
+  remote: ParsedRemote | null,
+): ToolPlan {
   if (command === "pr") {
     if (subcommand === "create") return { access: "write", use: "pr", selection: true };
     if (subcommand === "comment") return { access: "write", use: "comment", selection: true };
@@ -629,7 +645,7 @@ function planGithubCommand(label: string, command: string, subcommand: string, a
   }
   const actionsPlan = planRunOrWorkflowCommand(GH_TOOL, command, subcommand, args);
   if (actionsPlan) return actionsPlan;
-  if (command === "api") return planApi(args);
+  if (command === FORGE_API) return planApi(args, remote);
   if (command === "auth") return { access: "deny", selection: true, reason: "the identity layer owns gh auth" };
   return { access: "deny", selection: true, reason: `unsupported command: ${label}` };
 }
@@ -706,12 +722,59 @@ function planRunOrWorkflowCommand(tool: string, command: string, subcommand: str
   return { access: "write", use: "write", selection: true };
 }
 
-function planApi(args: string[]): ToolPlan {
-  const methodIndex = args.findIndex((arg) => arg === "-X" || arg === "--method");
+function isGithubRemote(remote: ParsedRemote): boolean {
+  const host = remote.host.toLowerCase();
+  return host === FORGE_GITHUB || host === GITHUB_HOSTNAME;
+}
+
+function isAllowedGithubCommentPatch(args: string[], remote: ParsedRemote | null): boolean {
+  if (args[0] !== FORGE_API || !remote || !isGithubRemote(remote)) return false
+  let method = ""
+  let bodyFields = 0
+  const positionals: string[] = []
+  for (let index = 1; index < args.length; index += 1) {
+    const arg = args[index] ?? ""
+    if (arg === ARG_METHOD || arg === "--method") {
+      method = (args[index + 1] ?? "").toUpperCase()
+      index += 1
+      continue
+    }
+    if (arg.startsWith("--method=")) {
+      method = arg.slice("--method=".length).toUpperCase()
+      continue
+    }
+    if (arg === ARG_RAW_FIELD || arg === "--raw-field") {
+      const field = args[index + 1] ?? ""
+      if (!field.startsWith(GITHUB_API_BODY_FIELD_PREFIX)) return false
+      bodyFields += 1
+      index += 1
+      continue
+    }
+    if (arg.startsWith("--raw-field=")) {
+      const field = arg.slice("--raw-field=".length)
+      if (!field.startsWith(GITHUB_API_BODY_FIELD_PREFIX)) return false
+      bodyFields += 1
+      continue
+    }
+    if (arg.startsWith("-")) return false
+    positionals.push(arg)
+  }
+  if (method !== HTTP_METHOD_PATCH || bodyFields !== 1 || positionals.length !== 1) return false
+  const match = GITHUB_COMMENT_PATCH_PATH_PATTERN.exec(positionals[0] ?? "")
+  if (!match) return false
+  return match[1]?.toLowerCase() === formatRepoName(remote).toLowerCase()
+}
+
+function planApi(args: string[], githubRemote: ParsedRemote | null = null): ToolPlan {
+  if (githubRemote && isAllowedGithubCommentPatch(args, githubRemote)) {
+    return { access: "write", use: "comment", selection: true }
+  }
+  const methodIndex = args.findIndex((arg) => arg === ARG_METHOD || arg === "--method");
   const method = methodIndex >= 0 ? (args[methodIndex + 1] ?? "GET").toUpperCase() : "GET";
   const writes = args.some(
     (arg) =>
-      arg === "-f" ||
+      arg === ARG_RAW_FIELD ||
+      arg === "-F" ||
       arg === "--field" ||
       arg === "--raw-field" ||
       arg === "--input" ||
