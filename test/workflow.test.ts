@@ -325,6 +325,14 @@ describe("todos, stub gate, notes, replan, and manual mode", () => {
         TEST_LATER,
       ),
     ).toThrow(/stub todos remain unmerged: T1/)
+    const implActive = applyTodoAdd(
+      applyPlan(createState(), "Plan", TEST_NOW),
+      { title: "Active impl", source: TODO_SOURCE_PLAN, kind: TODO_KIND_IMPL, status: TODO_STATUS_IN_PROGRESS },
+      TEST_NOW,
+    )
+    expect(() =>
+      applyTodoAdd(implActive, { title: "Late stub", source: TODO_SOURCE_PLAN, kind: TODO_KIND_STUB }, TEST_LATER),
+    ).toThrow(/stub todos remain unmerged: T2/)
     expect(() =>
       applyReplan(
         applyPlan(createState(), "Plan", TEST_NOW),

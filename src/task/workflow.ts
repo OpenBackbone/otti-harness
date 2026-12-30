@@ -259,6 +259,16 @@ function assertNoBlockedImplTodo(todo: TaskTodo, pendingStubs: readonly TaskTodo
   }
 }
 
+function assertNoActiveImplWithPendingStubs(todos: readonly TaskTodo[]): void {
+  const pendingStubs = getPendingStubTodos(todos)
+  if (pendingStubs.length === 0) return
+  for (const todo of todos) {
+    if (todo.status === TODO_STATUS_IN_PROGRESS || todo.status === TODO_STATUS_REVIEWING) {
+      assertNoBlockedImplTodo(todo, pendingStubs)
+    }
+  }
+}
+
 function mergeWorktrees(
   existing: readonly WorktreeState[],
   incoming: readonly WorktreeState[],
@@ -532,7 +542,7 @@ export function applyTodoAdd(state: TaskState, input: AddTodoInput, now: string)
   const existing = state.todos ?? []
   const todo = buildNewTodo(existing, input)
   const nextTodos = [...existing, todo]
-  assertNoBlockedImplTodo(todo, getPendingStubTodos(nextTodos))
+  assertNoActiveImplWithPendingStubs(nextTodos)
   return {
     ...state,
     todos: nextTodos,
@@ -641,12 +651,7 @@ export function applyReplan(
     indexByTitle.set(normalizeTodoTitle(built.title), nextTodos.length)
     nextTodos.push(built)
   }
-  const pendingStubs = getPendingStubTodos(nextTodos)
-  for (const todo of nextTodos) {
-    if (todo.status === TODO_STATUS_IN_PROGRESS || todo.status === TODO_STATUS_REVIEWING) {
-      assertNoBlockedImplTodo(todo, pendingStubs)
-    }
-  }
+  assertNoActiveImplWithPendingStubs(nextTodos)
   return {
     ...state,
     stage: STAGE_PLANNED,
