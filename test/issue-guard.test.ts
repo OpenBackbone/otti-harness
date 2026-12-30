@@ -82,9 +82,19 @@ describe("issue edit guard argument parsing", () => {
       ["issue", "edit", "42", "--add-label", "-t"],
       ["issue", "edit", "42", "-m", "-b"],
       ["issue", "edit", "42", "-m-t"],
-      ["issue", "edit", "42", "--", "-t"],
+      ["issue", "edit", "42", "--add-label", "pending", "--", "-t"],
     ]) {
       expect(hasIssueSpecEditFlags(args)).toBe(false);
+    }
+
+    for (const args of [
+      ["issue", "edit", "42"],
+      ["issue", "edit", "42", "--repo", "acme/widget"],
+      ["issue", "edit", "42", "--dry-run"],
+      ["issue", "edit", "42", "--add-label", "pending", "--unknown-flag"],
+      ["issue", "edit", "42", "--", "-t"],
+    ]) {
+      expect(hasIssueSpecEditFlags(args)).toBe(true);
     }
   });
 
@@ -109,9 +119,11 @@ describe("issue edit guard argument parsing", () => {
     expect(matchesIdentityAccount("owner", GITEA_AGENT)).toBe(false);
     expect(matchesIdentityAccount("app/agent-bot", GITEA_AGENT)).toBe(false);
 
-    expect(matchesIdentityAccount("acme-agent", GITHUB_APP_AGENT)).toBe(true);
+    expect(matchesIdentityAccount("acme-agent", GITHUB_APP_AGENT)).toBe(false);
     expect(matchesIdentityAccount("app/acme-agent", GITHUB_APP_AGENT)).toBe(true);
+    expect(matchesIdentityAccount("APP/ACME-AGENT", GITHUB_APP_AGENT)).toBe(true);
     expect(matchesIdentityAccount("acme-agent[bot]", GITHUB_APP_AGENT)).toBe(true);
+    expect(matchesIdentityAccount("ACME-AGENT[BOT]", GITHUB_APP_AGENT)).toBe(true);
     expect(matchesIdentityAccount("owner", GITHUB_APP_AGENT)).toBe(false);
   });
 });
@@ -174,6 +186,41 @@ describe("runIssueEditGuard", () => {
       createGuardRequest("gh", ["issue", "edit", "42", "--body-file", "spec.md"], GITHUB_APP_AGENT),
       async () => ({ ok: true, output: JSON.stringify({ author: { login: "app/acme-agent" } }) }),
     );
+  });
+
+  test("forwards --cwd and --remote and verifies interactive edits against the selected repo", async () => {
+    const authorsByDir: Record<string, string> = {
+      "/workspace/agent-repo": "agent-bot",
+      "/workspace/human-repo": "owner",
+    };
+    const seen: Array<{ cwd: string; args: string[] }> = [];
+    const lookup: Parameters<typeof runIssueEditGuard>[1] = async (_tool, _cwd, args) => {
+      const cwdIndex = args.indexOf("--cwd");
+      const targetDir = cwdIndex >= 0 ? args[cwdIndex + 1] : _cwd;
+      seen.push({ cwd: _cwd, args });
+      return { ok: true, output: JSON.stringify({ author: authorsByDir[targetDir] ?? "" }) };
+    };
+    await runIssueEditGuard(
+      createGuardRequest("gt", ["issue", "edit", "1", "--cwd", "/workspace/agent-repo", "--remote", "upstream"]),
+      lookup,
+    );
+    expect(seen[0]?.args).toEqual([
+      "issue",
+      "view",
+      "1",
+      "--remote",
+      "upstream",
+      "--cwd",
+      "/workspace/agent-repo",
+      "--json",
+      "author",
+    ]);
+    await expect(
+      runIssueEditGuard(
+        createGuardRequest("gt", ["issue", "edit", "1", "--cwd", "/workspace/human-repo"]),
+        lookup,
+      ),
+    ).rejects.toThrow(/authored by owner/);
   });
 
   test("refuses owner-authored issues and fails closed on errors", async () => {

@@ -166,6 +166,7 @@ async function guardIssueEdit(
       args,
       identity,
       repo,
+      cwd: process.cwd(),
       env,
     },
     runCommand,
