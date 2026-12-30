@@ -366,31 +366,60 @@ function parseHunkStart(line: string): number {
   return Number.parseInt(match[1], 10)
 }
 
-/** Extracts the added lines of a unified diff, validating its structure. */
-export function getAddedDiffLines(diffText: string): AddedLine[] {
+const BINARY_DIFF_FILES_PATTERN = /^Binary files .+ and ("b\/.+"|b\/.+) differ$/
+const GIT_BINARY_PATCH_LINE = "GIT binary patch"
+const RENAME_TO_PREFIX = "rename to "
+
+function stripTrailingCarriageReturn(line: string): string {
+  return line.endsWith("\r") ? line.slice(0, -1) : line
+}
+
+function scanUnifiedDiff(diffText: string): { added: AddedLine[]; binaryPaths: Set<string> } {
   const added: AddedLine[] = []
+  const binaryPaths = new Set<string>()
   let currentPath: string | undefined
   let inHunk = false
   let newLine = 0
   for (const rawLine of diffText.split(DIFF_LINE_SEPARATOR)) {
-    if (rawLine.startsWith(DIFF_HEADER_PREFIX)) {
+    const headerLine = stripTrailingCarriageReturn(rawLine)
+    if (headerLine.startsWith(DIFF_HEADER_PREFIX)) {
       currentPath = undefined
       inHunk = false
       continue
     }
     if (!inHunk) {
-      if (rawLine.startsWith(TARGET_FILE_PREFIX)) {
-        currentPath = parseDiffTargetPath(rawLine)
+      if (headerLine.startsWith(TARGET_FILE_PREFIX)) {
+        currentPath = parseDiffTargetPath(headerLine)
         continue
       }
-      if (rawLine.startsWith(HUNK_HEADER_PREFIX)) {
-        newLine = parseHunkStart(rawLine)
+      if (headerLine.startsWith(RENAME_TO_PREFIX)) {
+        currentPath = decodeGitPath(headerLine.slice(RENAME_TO_PREFIX.length))
+        continue
+      }
+      const binaryMatch = BINARY_DIFF_FILES_PATTERN.exec(headerLine)
+      if (binaryMatch) {
+        const decoded = decodeGitPath(binaryMatch[1])
+        binaryPaths.add(
+          normalizePath(
+            decoded.startsWith(TARGET_REPOSITORY_PREFIX)
+              ? decoded.slice(TARGET_REPOSITORY_PREFIX.length)
+              : decoded,
+          ),
+        )
+        continue
+      }
+      if (headerLine === GIT_BINARY_PATCH_LINE && currentPath !== undefined) {
+        binaryPaths.add(normalizePath(currentPath))
+        continue
+      }
+      if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
+        newLine = parseHunkStart(headerLine)
         inHunk = true
       }
       continue
     }
-    if (rawLine.startsWith(HUNK_HEADER_PREFIX)) {
-      newLine = parseHunkStart(rawLine)
+    if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
+      newLine = parseHunkStart(headerLine)
       continue
     }
     if (rawLine.startsWith(ADDED_LINE_PREFIX)) {
@@ -398,11 +427,41 @@ export function getAddedDiffLines(diffText: string): AddedLine[] {
       newLine++
       continue
     }
-    if (rawLine.startsWith(DELETED_LINE_PREFIX)) continue
-    if (rawLine.startsWith(NO_NEWLINE_PREFIX)) continue
+    if (rawLine.startsWith(DELETED_LINE_PREFIX) || rawLine.startsWith(NO_NEWLINE_PREFIX)) continue
     if (rawLine.startsWith(CONTEXT_LINE_PREFIX)) newLine++
   }
-  return added
+  return { added, binaryPaths }
+}
+
+/** Extracts the added lines of a unified diff, validating its structure. */
+export function getAddedDiffLines(diffText: string): AddedLine[] {
+  return scanUnifiedDiff(diffText).added
+}
+
+/** Reports missing or truncated diff coverage for non-generated source files with reported additions. */
+export function checkSourceDiffCoverage(
+  diffText: string,
+  files: readonly { filename: string; status: string; additions: number }[],
+  generatedPaths: readonly string[],
+): string | undefined {
+  const { added, binaryPaths } = scanUnifiedDiff(diffText)
+  const counts = new Map<string, number>()
+  for (const entry of added) {
+    const key = normalizePath(entry.path)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const file of files) {
+    if (file.status === "deleted" || file.additions === 0) continue
+    if (matchesAnyGlob(generatedPaths, file.filename, true)) continue
+    const key = normalizePath(file.filename)
+    if (!SOURCE_SUFFIXES.has(extname(key).toLowerCase())) continue
+    if (binaryPaths.has(key) && (counts.get(key) ?? 0) === 0) continue
+    const actual = counts.get(key) ?? 0
+    if (actual !== file.additions) {
+      return `incomplete PR diff for ${file.filename}: expected ${file.additions} added lines, got ${actual}`
+    }
+  }
+  return undefined
 }
 
 const TRAILING_LINE_BREAK_PATTERN = /(?:\r\n|[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029])$/
