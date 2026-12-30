@@ -2,9 +2,45 @@ import { describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { CODING_RULES_RUST_RELATIVE_PATH, CODING_RULES_SKILL_RELATIVE_PATH } from "../src/constants"
-import { loadCodingRulesInstructions } from "../src/task/instructions"
-import { TEST_TEMP_PREFIX } from "./constants"
+import {
+  CODING_RULES_RUST_RELATIVE_PATH,
+  CODING_RULES_SKILL_RELATIVE_PATH,
+  FORGE_GITHUB,
+  STAGE_APPROVED,
+  STAGE_PLANNED,
+  SUBAGENT_ROLE_ERRAND_RUNNER,
+  SUBAGENT_ROLE_REVIEWER,
+  SUBAGENT_ROLE_WORKER,
+  TODO_KIND_STUB,
+  TODO_SOURCE_PLAN,
+  TODO_STATUS_DONE,
+  TODO_STATUS_PENDING,
+  TOOL_NAMES,
+  fullToolName,
+} from "../src/constants"
+import {
+  findCrossFamilyReviewers,
+  formatRootInstruction,
+  formatSubagentBrief,
+  formatTruncationContext,
+  loadCodingRulesInstructions,
+  resolveSubagentRole,
+} from "../src/task/instructions"
+import type { TaskState } from "../src/task/workflow"
+import {
+  TEST_BRANCH,
+  TEST_FAMILY_A,
+  TEST_FAMILY_B,
+  TEST_IMPLEMENTER_AGENT,
+  TEST_NOW,
+  TEST_PULL_REQUEST,
+  TEST_REPO_LABEL,
+  TEST_REVIEWER_AGENT,
+  TEST_SOURCE_REPO,
+  TEST_TASK_REF,
+  TEST_TEMP_PREFIX,
+  TEST_WORKTREE_PATH,
+} from "./constants"
 
 describe("loadCodingRulesInstructions", () => {
   test("loads the bundled coding-rules and Rust prompt assets from the default plugin root", () => {
@@ -33,5 +69,209 @@ describe("loadCodingRulesInstructions", () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+/** Builds a minimal active task state for instruction formatting tests. */
+function buildState(overrides: Partial<TaskState> = {}): TaskState {
+  return {
+    taskRef: TEST_TASK_REF,
+    issueForge: FORGE_GITHUB,
+    issueCwd: TEST_SOURCE_REPO,
+    branch: TEST_BRANCH,
+    stage: STAGE_PLANNED,
+    worktrees: [
+      { repo: TEST_REPO_LABEL, path: TEST_WORKTREE_PATH, sourceRepo: TEST_SOURCE_REPO, forge: FORGE_GITHUB },
+    ],
+    pullRequests: [],
+    implementerFamily: TEST_FAMILY_A,
+    createdAt: TEST_NOW,
+    updatedAt: TEST_NOW,
+    ...overrides,
+  }
+}
+
+describe("resolveSubagentRole and findCrossFamilyReviewers", () => {
+  test("resolves built-in roles and configured reviewer agents only", () => {
+    const configured = { [TEST_REVIEWER_AGENT]: TEST_FAMILY_B }
+    expect(resolveSubagentRole(SUBAGENT_ROLE_WORKER, {})).toBe(SUBAGENT_ROLE_WORKER)
+    expect(resolveSubagentRole(SUBAGENT_ROLE_ERRAND_RUNNER, {})).toBe(SUBAGENT_ROLE_ERRAND_RUNNER)
+    expect(resolveSubagentRole(SUBAGENT_ROLE_REVIEWER, {})).toBe(SUBAGENT_ROLE_REVIEWER)
+    expect(resolveSubagentRole(TEST_REVIEWER_AGENT, configured)).toBe(SUBAGENT_ROLE_REVIEWER)
+    expect(resolveSubagentRole(TEST_IMPLEMENTER_AGENT, configured)).toBeUndefined()
+    expect(resolveSubagentRole("plan", configured)).toBeUndefined()
+  })
+
+  test("keeps only deduped candidates from another family and fails closed without a family", () => {
+    const candidates = [
+      { id: TEST_REVIEWER_AGENT, family: TEST_FAMILY_B },
+      { id: TEST_IMPLEMENTER_AGENT, family: TEST_FAMILY_A },
+      { id: TEST_REVIEWER_AGENT, family: TEST_FAMILY_B },
+      { id: "other", family: "" },
+    ]
+    expect(findCrossFamilyReviewers(TEST_FAMILY_A, candidates)).toEqual([
+      { id: TEST_REVIEWER_AGENT, family: TEST_FAMILY_B },
+    ])
+    expect(findCrossFamilyReviewers(undefined, candidates)).toEqual([])
+  })
+})
+
+describe("formatRootInstruction", () => {
+  test("gives read-only guidance without an active task", () => {
+    const text = formatRootInstruction({
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+    })
+    expect(text).toContain(fullToolName(TOOL_NAMES.taskStart))
+    expect(text).toContain(fullToolName(TOOL_NAMES.taskPlan))
+    expect(text).toContain("Never silently drop")
+  })
+
+  test("marks discussion mode read-only and build mode executable", () => {
+    const state = buildState()
+    const discussion = formatRootInstruction({
+      state,
+      agent: "plan",
+      isDiscussionMode: true,
+      manualMode: false,
+    })
+    expect(discussion).toContain("Discussion mode: read-only")
+    expect(discussion).toContain("do not edit, commit, push, open PRs, review, merge, or finish")
+    const build = formatRootInstruction({
+      state,
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+    })
+    expect(build).toContain("Build mode: execute the task")
+    expect(build).toContain(`Next: implement inside the task worktree, commit, then call ${fullToolName(TOOL_NAMES.taskOpenPr)}`)
+  })
+
+  test("surfaces the stub gate, pending todos, and the recorded plan", () => {
+    const state = buildState({
+      plan: "Ship the widget",
+      todos: [
+        { id: "T1", title: "Add stubs", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN, kind: TODO_KIND_STUB },
+        { id: "T2", title: "Build widget", status: TODO_STATUS_DONE, source: TODO_SOURCE_PLAN },
+      ],
+    })
+    const text = formatRootInstruction({
+      state,
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+    })
+    expect(text).toContain("Stub gate: pending stub todos must merge before any implementation PR opens.")
+    expect(text).toContain(`- [${TODO_STATUS_PENDING}] T1 Add stubs [stub]`)
+    expect(text).toContain("Recorded plan: Ship the widget")
+  })
+
+  test("lists cross-family reviewers or warns when none is available", () => {
+    const state = buildState()
+    const available = formatRootInstruction({
+      state,
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+      reviewers: [
+        { id: TEST_REVIEWER_AGENT, family: TEST_FAMILY_B },
+        { id: TEST_IMPLEMENTER_AGENT, family: TEST_FAMILY_A },
+      ],
+    })
+    expect(available).toContain(`Cross-family reviewers available: ${TEST_REVIEWER_AGENT}`)
+    const none = formatRootInstruction({
+      state,
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+      reviewers: [{ id: TEST_IMPLEMENTER_AGENT, family: TEST_FAMILY_A }],
+    })
+    expect(none).toContain("No cross-family reviewer is available")
+  })
+
+  test("blocks autonomous merge guidance while manual mode is on", () => {
+    const state = buildState({ stage: STAGE_APPROVED, manualMode: true })
+    const text = formatRootInstruction({
+      state,
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: true,
+    })
+    expect(text).toContain("Manual mode is active: do not merge autonomously")
+    expect(text).toContain("/manual off")
+  })
+})
+
+describe("formatSubagentBrief", () => {
+  const state = buildState()
+
+  test("briefs the reviewer with status-first checks and the review tool", () => {
+    const brief = formatSubagentBrief(SUBAGENT_ROLE_REVIEWER, state)
+    expect(brief).toContain(TEST_TASK_REF)
+    expect(brief).toContain(fullToolName(TOOL_NAMES.taskStatus))
+    expect(brief).toContain("Return CHANGES")
+    expect(brief).toContain(fullToolName(TOOL_NAMES.taskReview))
+    expect(brief).toContain("Do not edit files, commit, push, or contact servers.")
+  })
+
+  test("briefs the worker with edit scope and no-commit rules", () => {
+    const brief = formatSubagentBrief(SUBAGENT_ROLE_WORKER, state)
+    expect(brief).toContain(TEST_WORKTREE_PATH)
+    expect(brief).toContain("enough to compile; no logic")
+    expect(brief).toContain("Do not commit, push, run forge commands")
+  })
+
+  test("briefs the errand runner with read-only distilled output rules", () => {
+    const brief = formatSubagentBrief(SUBAGENT_ROLE_ERRAND_RUNNER, state)
+    expect(brief).toContain("one per shell call")
+    expect(brief).toContain("not-found")
+    expect(brief).toContain("Do not edit files")
+  })
+
+  test("stays usable without task state", () => {
+    expect(formatSubagentBrief(SUBAGENT_ROLE_WORKER)).toContain("Task: (none recorded).")
+  })
+})
+
+describe("formatTruncationContext", () => {
+  test("renders stage, snapshot, todos, notes, PRs, worktrees, and next step deterministically", () => {
+    const state = buildState({
+      plan: "Ship the widget",
+      issueSnapshot: {
+        title: "Add widget",
+        body: "Spec body",
+        author: "owner",
+        hash: "abc123",
+        capturedAt: TEST_NOW,
+      },
+      todos: [
+        { id: "T1", title: "Add stubs", status: TODO_STATUS_DONE, source: TODO_SOURCE_PLAN, kind: TODO_KIND_STUB, evidence: "PR #1" },
+      ],
+      notes: [{ at: TEST_NOW, text: "Checked the parser" }],
+      pullRequests: [{ ...TEST_PULL_REQUEST }],
+    })
+    const text = formatTruncationContext(state)
+    expect(text).toContain("Deterministic task-state compaction")
+    expect(text).toContain(`stage: ${STAGE_PLANNED}`)
+    expect(text).toContain("Issue snapshot: Add widget (hash abc123")
+    expect(text).toContain("Spec body")
+    expect(text).toContain(`- [${TODO_STATUS_DONE}] T1 Add stubs [stub] evidence: PR #1`)
+    expect(text).toContain(`- ${TEST_NOW}: Checked the parser`)
+    expect(text).toContain(`${TEST_REPO_LABEL}#7 [${FORGE_GITHUB}, open]`)
+    expect(text).toContain(TEST_WORKTREE_PATH)
+    expect(text).toContain("Next:")
+    expect(text).not.toContain("spec drift")
+  })
+
+  test("flags live-issue drift against the snapshot and stays silent when unchanged", () => {
+    const state = buildState({
+      issueSnapshot: { title: "Add widget", body: "Spec body", author: "owner", hash: "abc123", capturedAt: TEST_NOW },
+    })
+    const drifted = formatTruncationContext(state, { title: "Add widget v2", body: "Spec body" })
+    expect(drifted).toContain("Live issue differs from the initial snapshot (spec drift).")
+    expect(drifted).toContain("Add widget v2")
+    const unchanged = formatTruncationContext(state, { title: "Add widget", body: "Spec body" })
+    expect(unchanged).not.toContain("spec drift")
   })
 })
