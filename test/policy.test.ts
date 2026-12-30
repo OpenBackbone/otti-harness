@@ -477,6 +477,29 @@ describe("issue spec snapshot and checklist helpers", () => {
     ])
   })
 
+  test("handles fences nested inside Markdown lists", () => {
+    expect(getChecklistItems("- ```text\n  example\n  ```\n- [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- parent\n\n    ~~~\n    - [ ] example\n    ~~~\n- [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- parent\n  - ```text\n    - [ ] example\n    ```\n  - [ ] nested")).toEqual({
+      checked: [],
+      unchecked: ["nested"],
+    })
+    expect(getChecklistItems("- ```text\n- [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("Intro\n\n    ```\n- [ ] after top-level code")).toEqual({
+      checked: [],
+      unchecked: ["after top-level code"],
+    })
+  })
+
   test("detects spec drift and dropped checklist items including duplicates", () => {
     const body = "- [ ] Keep A\n- [ ] Keep A\n- [ ] Keep B"
     const snapshot = {

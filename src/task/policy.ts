@@ -9,7 +9,6 @@ import {
   BRANCH_SLUG_INVALID,
   BRANCH_SLUG_MAX_LENGTH,
   BRANCH_SLUG_SEPARATOR,
-  CHECKLIST_ITEM_PATTERN,
   CONTEXT_LINE_PREFIX,
   DELETED_LINE_PREFIX,
   DIFF_HEADER_PREFIX,
@@ -30,6 +29,9 @@ import {
   ISSUE_SNAPSHOT_REMOVED_LABEL,
   ISSUE_SNAPSHOT_TITLE_LABEL,
   ISSUE_SNAPSHOT_UNKNOWN_AUTHOR,
+  LIST_CODE_PADDING_THRESHOLD,
+  LIST_MARKER_PATTERN,
+  MARKDOWN_TAB_WIDTH,
   MAXIMUM_BYTE_VALUE,
   MAXIMUM_OCTAL_DIGITS,
   NOTE_SEPARATOR,
@@ -39,6 +41,7 @@ import {
   PATH_ESCAPES,
   PATH_ESCAPE_PREFIX,
   QUOTED_PATH_PREFIX,
+  TASK_CHECKBOX_PATTERN,
   REVIEW_VERDICT_APPROVE_LINE,
   REVIEW_VERDICT_CHANGES_LINE,
   REVIEW_VERDICT_PREFIX,
@@ -583,27 +586,84 @@ function isClosingFence(line: string, activeFence: string): boolean {
   return marker[0] === activeFence[0] && marker.length >= activeFence.length
 }
 
+function expandLeadingTabs(line: string): string {
+  const leading = /^[ \t]*/.exec(line)?.[0] ?? ""
+  if (!leading.includes("\t")) return line
+  let column = 0
+  let expanded = ""
+  for (const ch of leading) {
+    const width = ch === "\t" ? MARKDOWN_TAB_WIDTH - (column % MARKDOWN_TAB_WIDTH) : 1
+    expanded += " ".repeat(width)
+    column += width
+  }
+  return expanded + line.slice(leading.length)
+}
+
+function countLeadingSpaces(line: string): number {
+  let index = 0
+  while (index < line.length && line[index] === " ") index++
+  return index
+}
+
+function parseListItem(
+  content: string,
+  containerIndent: number,
+): { itemIndent: number; rest: string } | undefined {
+  const match = LIST_MARKER_PATTERN.exec(content)
+  if (!match) return undefined
+  const markerIndent = match[1].length
+  const fullPrefix = match[0]
+  const rawPadding = match[2].length
+  const markerWidth = fullPrefix.length - markerIndent - rawPadding
+  const padding = rawPadding === 0 || rawPadding >= LIST_CODE_PADDING_THRESHOLD ? 1 : rawPadding
+  const restOffset = markerIndent + markerWidth + padding
+  return {
+    itemIndent: containerIndent + restOffset,
+    rest: expandLeadingTabs(content.slice(restOffset)),
+  }
+}
+
 /** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
 export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
   const checked: string[] = []
   const unchecked: string[] = []
-  let activeFence: string | undefined
-  for (const line of markdown.split(/\r?\n/)) {
-    if (activeFence === undefined) {
-      const opening = matchOpeningFence(line)
-      if (opening) {
-        activeFence = opening
+  const listIndents: number[] = []
+  let activeFence: { marker: string; listIndent: number } | undefined
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = expandLeadingTabs(rawLine)
+    if (line.trim().length === 0) continue
+    const leadingSpaces = countLeadingSpaces(line)
+    if (activeFence !== undefined) {
+      if (leadingSpaces >= activeFence.listIndent) {
+        if (isClosingFence(line.slice(activeFence.listIndent), activeFence.marker)) {
+          activeFence = undefined
+        }
         continue
       }
-    } else {
-      if (isClosingFence(line, activeFence)) activeFence = undefined
+      activeFence = undefined
+    }
+    while (listIndents.length > 0 && leadingSpaces < listIndents[listIndents.length - 1]!) {
+      listIndents.pop()
+    }
+    const containerIndent = listIndents[listIndents.length - 1] ?? 0
+    const content = line.slice(containerIndent)
+    const item = parseListItem(content, containerIndent)
+    if (item) {
+      listIndents.push(item.itemIndent)
+      const opening = matchOpeningFence(item.rest)
+      if (opening) {
+        activeFence = { marker: opening, listIndent: item.itemIndent }
+        continue
+      }
+      const task = TASK_CHECKBOX_PATTERN.exec(item.rest)
+      if (!task) continue
+      const label = task[2].trim()
+      if (task[1] === " ") unchecked.push(label)
+      else checked.push(label)
       continue
     }
-    const match = CHECKLIST_ITEM_PATTERN.exec(line)
-    if (!match) continue
-    const label = match[2].trim()
-    if (match[1] === " ") unchecked.push(label)
-    else checked.push(label)
+    const opening = matchOpeningFence(content)
+    if (opening) activeFence = { marker: opening, listIndent: containerIndent }
   }
   return { checked, unchecked }
 }
