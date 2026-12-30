@@ -274,7 +274,6 @@ to the home directory.
 | `workspaceLayoutPath` | `"workspace.yaml"` | Workspace layout file used to resolve host addresses and checkouts. |
 | `ingressRoutesPath` | `"routes.yaml"` | Ingress routes file used to resolve host web domains. |
 | `prPolicyCheckerPath` | `"pr_policy.py"` | PR policy checker run before `gh pr create` / `gt pr create`. |
-| `autoMergeScriptPath` | `"auto_merge.py"` | Merge preflight script used by the merge guard. |
 | `sync` | `true` | Fast-forward clean workspace checkouts through `agent-identity sync`. |
 
 ### Other options

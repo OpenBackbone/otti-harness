@@ -2,7 +2,6 @@ import { execFile } from "node:child_process"
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { delimiter, join, resolve } from "node:path"
 import {
-  AUTO_MERGE_SCRIPT_PATH_ENV,
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
   CLI_NAME,
@@ -91,7 +90,6 @@ export function getIdentityEnvironmentValues(
     [WORKSPACE_LAYOUT_PATH_ENV]: options.workspaceLayoutPath,
     [INGRESS_ROUTES_PATH_ENV]: options.ingressRoutesPath,
     [PR_POLICY_CHECKER_PATH_ENV]: options.prPolicyCheckerPath,
-    [AUTO_MERGE_SCRIPT_PATH_ENV]: options.autoMergeScriptPath,
     [MERGE_POLICY_ENV]: JSON.stringify(buildMergePolicy(task)),
   }
 }

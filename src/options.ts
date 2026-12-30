@@ -8,7 +8,6 @@ import {
   DEFAULT_COMPACTION_INPUT_LIMIT,
   DEFAULT_FORGE,
   DEFAULT_GENERATED_PATHS,
-  DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH,
   DEFAULT_IDENTITY_ENABLED,
   DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
   DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
@@ -119,7 +118,6 @@ export interface IdentityOptions {
   workspaceLayoutPath: string
   ingressRoutesPath: string
   prPolicyCheckerPath: string
-  autoMergeScriptPath: string
   sync: boolean
 }
 export interface HarnessOptions {
@@ -450,13 +448,6 @@ function parseIdentityOptions(raw: unknown): IdentityOptions {
         options.prPolicyCheckerPath,
         "identity.prPolicyCheckerPath",
         DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
-      ),
-    ),
-    autoMergeScriptPath: expandHomeDirectory(
-      readString(
-        options.autoMergeScriptPath,
-        "identity.autoMergeScriptPath",
-        DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH,
       ),
     ),
     sync: readBoolean(options.sync, "identity.sync", DEFAULT_IDENTITY_SYNC),

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import { getOptionValues, runMain } from "./command-line";
-import { getAutoMergeScriptPath, getPrPolicyCheckerPath, getWorkspaceRoot, loadConfig } from "./config";
+import { getMergePolicy, getPrPolicyCheckerPath, getWorkspaceRoot, loadConfig } from "./config";
 import {
   ACTIVE_TOOL_ENV,
   BIN_DIR_ENV,
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
     const env = applyEnv(provider.env, provider.config, GT_TOOL);
     await guardIssueEdit(GT_TOOL, args, identity, resolved.repo, env);
     await guardPrCreate(args, identity, resolved.repo, resolved.remote);
-    const checkedHeadSha = await guardMerge(args, resolved.repo, resolved.remote, env);
+    const checkedHeadSha = await guardMerge(args, identity, resolved.repo, resolved.remote, env);
     exec(tool, getMergeExecArgs(args, checkedHeadSha), env);
   }
 }
@@ -196,6 +196,7 @@ async function guardPrCreate(
 /** Runs the merge guard when the forge command merges a pull request. */
 async function guardMerge(
   args: string[],
+  identity: Identity,
   repo: RepoInfo,
   remote: ParsedRemote,
   env: NodeJS.ProcessEnv,
@@ -203,11 +204,12 @@ async function guardMerge(
   if (!isPrMergeCommand(args)) return null;
   return runMergeGuard(
     {
-      scriptPath: getAutoMergeScriptPath(getWorkspaceRoot()),
       repoRoot: repo.root,
       remote,
       args,
       env,
+      expectedAuthor: identity.account,
+      policy: getMergePolicy(),
     },
     runCommand,
   );

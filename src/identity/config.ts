@@ -3,8 +3,6 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import {
-  AUTO_MERGE_SCRIPT_PATH,
-  AUTO_MERGE_SCRIPT_PATH_ENV,
   CONFIG_PATH_ENV,
   HOME_DIRECTORY_PREFIX,
   HOME_DIRECTORY_SYMBOL,
@@ -93,11 +91,6 @@ export function getIngressRoutesPath(root = getWorkspaceRoot()): string {
 /** Resolves the PR policy checker path against a workspace root. */
 export function getPrPolicyCheckerPath(root = getWorkspaceRoot()): string {
   return resolve(root, getPathSetting(PR_POLICY_CHECKER_PATH_ENV, PR_POLICY_CHECKER_PATH));
-}
-
-/** Resolves the task merge preflight path against a workspace root. */
-export function getAutoMergeScriptPath(root = getWorkspaceRoot()): string {
-  return resolve(root, getPathSetting(AUTO_MERGE_SCRIPT_PATH_ENV, AUTO_MERGE_SCRIPT_PATH));
 }
 
 const REQUIRED_MERGE_POLICY_KEYS = [

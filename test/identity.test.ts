@@ -8,7 +8,6 @@ import { basename, delimiter, dirname, join, relative } from "node:path";
 import { runCheck } from "../src/identity/check";
 import {
   expandHome,
-  getAutoMergeScriptPath,
   getIngressRoutesPath,
   getMergePolicy,
   getPrPolicyCheckerPath,
@@ -16,6 +15,7 @@ import {
   loadConfig,
   parseMergePolicy,
   validateConfig,
+  type MergePolicy,
 } from "../src/identity/config";
 import {
   ACTIVE_TOOL_ENV,
@@ -27,9 +27,13 @@ import {
   BIN_DIR_LIST_ENV,
   CONFIG_PATH_ENV,
   DEFAULT_BRANCH,
+  DEFAULT_GENERATED_PATHS,
+  DEFAULT_MAX_CHANGED_LINES,
+  DEFAULT_NEEDS_HUMAN_LABELS,
+  DEFAULT_PRIOR_ART_HEADING,
+  DEFAULT_PROTECTED_PATHS,
   DEFAULT_REMOTE,
   END_OF_OPTIONS_TOKEN,
-  AUTO_MERGE_SCRIPT_PATH,
   AUTO_TASK_MARKER_PREFIX,
   FETCH_SUBCOMMAND,
   FORCE_REFSPEC_PREFIX,
@@ -44,7 +48,6 @@ import {
   HOME_ENV,
   WORKSPACE_ENV,
   INGRESS_ROUTES_PATH_ENV,
-  AUTO_MERGE_SCRIPT_PATH_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
   LINE_SEPARATOR,
@@ -383,32 +386,83 @@ function createPrGuardSetup(root: string, args: string[] = PR_CREATE_ARGS): PrGu
 /** Arguments of a pr merge invocation. */
 const PR_MERGE_ARGS = [PR_COMMAND, MERGE_CAPABILITY, TEST_PR_NUMBER];
 
-/** Creates a checkout and placeholder merge preflight for one merge guard run. */
-function createMergeGuardSetup(
-  root: string,
-  args: string[] = PR_MERGE_ARGS,
-  writeScript = true,
-): MergeGuardRequest {
-  const checkout = createCheckout(root, OTTI_CHECKOUT_PATH, OTTI_REMOTE_URL);
-  const scriptPath = join(root, basename(AUTO_MERGE_SCRIPT_PATH));
-  if (writeScript) writeFileSync(scriptPath, "");
+const MERGE_BOT = "demo-gitea-bot";
+const MERGE_CI = "ci / checks (pull_request)";
+const MERGE_ROOT = `repos/${MERGE_TEST_REPOSITORY}`;
+const MERGE_TASK_PATH = "repos/example/tasks/issues/1";
+const MERGE_TASK_REF = "example/tasks#1";
+
+function createMergePolicy(overrides: Partial<MergePolicy> = {}): MergePolicy {
   return {
-    scriptPath,
+    baseBranch: "main",
+    requirePlan: true,
+    requireReview: true,
+    requireCi: true,
+    requiredChecks: [MERGE_CI],
+    requireBranchProtection: true,
+    priorArtHeading: DEFAULT_PRIOR_ART_HEADING,
+    protectedPaths: [...DEFAULT_PROTECTED_PATHS],
+    repositoryProtectedPaths: { otti: ["config/custom/**"] },
+    generatedPaths: [...DEFAULT_GENERATED_PATHS],
+    maxChangedLines: DEFAULT_MAX_CHANGED_LINES,
+    protectTests: true,
+    needsHumanLabels: [...DEFAULT_NEEDS_HUMAN_LABELS],
+    ...overrides,
+  };
+}
+
+/** Creates an in-memory Gitea API fixture and runner for TypeScript merge guard tests. */
+function createMergeFixture() {
+  const api: Record<string, unknown> = {
+    user: { login: MERGE_BOT },
+    [MERGE_TASK_PATH]: { state: "open", labels: [], comments: 1 },
+    [`${MERGE_TASK_PATH}/comments?limit=50&page=1`]: [
+      { id: 1, user: { login: MERGE_BOT }, created_at: 1, updated_at: 1, body: "Auto-Plan\nShip.\n\n## Prior art\n- Reuse." },
+    ],
+    [`${MERGE_ROOT}/branches/main`]: {
+      protected: true, enable_status_check: true, status_check_contexts: [MERGE_CI], user_can_push: false, user_can_merge: true,
+    },
+    [`${MERGE_ROOT}/commits/${TEST_HEAD_SHA}/status`]: {
+      state: "success", statuses: [{ context: MERGE_CI, status: "success" }],
+    },
+    [`${MERGE_ROOT}/pulls/${TEST_PR_NUMBER}`]: {
+      state: "open", draft: false, mergeable: true, user: { login: MERGE_BOT }, base: { ref: "main" },
+      head: { repo: { full_name: MERGE_TEST_REPOSITORY }, sha: TEST_HEAD_SHA },
+      comments: 1, body: `${AUTO_TASK_MARKER_PREFIX} ${MERGE_TASK_REF}`, labels: [], changed_files: 1,
+    },
+    [`${MERGE_ROOT}/pulls/${TEST_PR_NUMBER}/files?limit=50&page=1`]: [
+      { filename: "src/app.py", status: "added", additions: 1, deletions: 0 },
+    ],
+    [`${MERGE_ROOT}/issues/${TEST_PR_NUMBER}/comments?limit=50&page=1`]: [
+      { id: 1, user: { login: MERGE_BOT }, created_at: 1, updated_at: 1, body: `Auto-Review: ${TEST_HEAD_SHA}\nChecked.\nVERDICT: APPROVE` },
+    ],
+  };
+  const state: { api: Record<string, unknown>; diff: string; calls: RunCall[]; runner: typeof runCommand } = {
+    api,
+    diff: "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n+ok\n",
+    calls: [],
+    runner: async (program, cwd, args, env) => {
+      state.calls.push({ program, cwd, args, env });
+      const path = args[1];
+      if (args[0] === GT_API_SUBCOMMAND && path === `${MERGE_ROOT}/pulls/${TEST_PR_NUMBER}.diff`) return { ok: true, output: state.diff };
+      if (args[0] === GT_API_SUBCOMMAND && path in state.api) return { ok: true, output: JSON.stringify(state.api[path]) };
+      return { ok: false, output: `unexpected call: ${program} ${args.join(" ")}` };
+    },
+  };
+  return state;
+}
+
+function createMergeGuardSetup(root: string, args: string[] = PR_MERGE_ARGS, overrides: Partial<MergeGuardRequest> = {}): MergeGuardRequest {
+  const checkout = createCheckout(root, OTTI_CHECKOUT_PATH, OTTI_REMOTE_URL);
+  return {
     repoRoot: repoInfo(checkout)!.root,
     remote: parseRemote(OTTI_REMOTE_URL, hosts)!,
     args,
     env: {},
+    expectedAuthor: MERGE_BOT,
+    policy: createMergePolicy(),
+    ...overrides,
   };
-}
-
-/** Returns forge API JSON for a pull request with the given body lines. */
-function createPullRequestJson(bodyLines: string[], sha: string = TEST_HEAD_SHA): string {
-  return JSON.stringify({ head: { sha }, body: bodyLines.join(LINE_SEPARATOR) });
-}
-
-/** Returns a body line naming the task issue of merge guard tests. */
-function getAutoTaskLine(): string {
-  return `${AUTO_TASK_MARKER_PREFIX} ${TEST_TASK_REFERENCE}`;
 }
 
 interface AgentExecFixture {
@@ -917,190 +971,174 @@ describe("merge guard", () => {
     expect(isPrMergeCommand([PR_COMMAND, "view", TEST_PR_NUMBER])).toBe(false);
   });
 
-  test("fetches the PR and runs preflight with its marker and head SHA", async () => {
+  test("passes preflight using only gt api calls and returns pinned SHA", async () => {
     await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createSequenceRunner(
-        [
-          { ok: true, output: createPullRequestJson([getAutoTaskLine()]) },
-          { ok: true, output: "" },
-        ],
-        calls,
-      );
-
-      const checkedSha = await runMergeGuard(setup, runner);
-
+      const fx = createMergeFixture();
+      const args = [...PR_MERGE_ARGS, REPO_OPTION, MERGE_TEST_REPOSITORY, MATCH_HEAD_COMMIT_OPTION, TEST_HEAD_SHA];
+      const checkedSha = await runMergeGuard(createMergeGuardSetup(root, args), fx.runner);
       expect(checkedSha).toBe(TEST_HEAD_SHA);
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL, PYTHON_PROGRAM]);
-      expect(calls[0].args).toEqual([GT_API_SUBCOMMAND, MERGE_TEST_PULL_PATH]);
-      expect(calls[0].env).toBe(setup.env);
-      expect(calls[1].args).toEqual([
-        setup.scriptPath,
-        TEST_TASK_REFERENCE,
-        [MERGE_TEST_REPOSITORY, TEST_PR_NUMBER].join(REFERENCE_SEPARATOR),
-        TEST_HEAD_SHA,
-      ]);
-      expect(calls[1].env).toBe(setup.env);
-    });
-  });
-
-  test("uses a same-repository --repo accepted by policy", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const args = [...PR_MERGE_ARGS, REPO_OPTION, MERGE_TEST_REPOSITORY];
-      const setup = createMergeGuardSetup(root, args);
-      expect(() => planGt(args, setup.remote)).not.toThrow();
-      const calls: RunCall[] = [];
-      const runner = createSequenceRunner(
-        [
-          { ok: true, output: createPullRequestJson([getAutoTaskLine()]) },
-          { ok: true, output: "" },
-        ],
-        calls,
-      );
-
-      await runMergeGuard(setup, runner);
-
-      expect(calls[0].args).toEqual([GT_API_SUBCOMMAND, MERGE_TEST_PULL_PATH]);
-      expect(calls[1].args[2]).toBe([MERGE_TEST_REPOSITORY, TEST_PR_NUMBER].join(REFERENCE_SEPARATOR));
+      expect(fx.calls.every((call) => call.program === GT_TOOL && call.args[0] === GT_API_SUBCOMMAND)).toBe(true);
     });
   });
 
   test("does nothing for non-merge commands", async () => {
     await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root, [PR_COMMAND, PR_CREATE_SUBCOMMAND]);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner({ ok: true, output: "" }, calls);
-
-      const result = await runMergeGuard(setup, runner);
-
-      expect(result).toBeNull();
-      expect(calls).toEqual([]);
+      const fx = createMergeFixture();
+      expect(await runMergeGuard(createMergeGuardSetup(root, [PR_COMMAND, PR_CREATE_SUBCOMMAND]), fx.runner)).toBeNull();
+      expect(fx.calls).toEqual([]);
     });
   });
 
-  test("refuses when fetching the PR fails", async () => {
+  test("refuses invalid request config, bad head, and blocked API states", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const fx = createMergeFixture();
+      const baseSetup = createMergeGuardSetup(root);
+      await expect(runMergeGuard({ ...baseSetup, expectedAuthor: "" }, fx.runner)).rejects.toThrow("expected forge account is required");
+      await expect(runMergeGuard({ ...baseSetup, policy: createMergePolicy({ requiredChecks: [] }) }, fx.runner)).rejects.toThrow("task.requiredChecks must be configured");
+      await expect(runMergeGuard({ ...baseSetup, args: [...PR_MERGE_ARGS, MATCH_HEAD_COMMIT_OPTION, TEST_OTHER_HEAD_SHA] }, fx.runner)).rejects.toThrow("does not match");
+      const pullPath = `${MERGE_ROOT}/pulls/${TEST_PR_NUMBER}`;
+      const cases: Array<[string, Record<string, unknown>, string]> = [
+        ["user", { login: "other" }, "wrong forge identity"],
+        [MERGE_TASK_PATH, { state: "closed" }, "expected an open task issue"],
+        [MERGE_TASK_PATH, { pull_request: {} }, "expected an open task issue"],
+        [MERGE_TASK_PATH, { comments: 2 }, "incomplete or changed task comment list"],
+        [MERGE_TASK_PATH, { labels: [{ name: "needs-human" }] }, "needs-human"],
+        [MERGE_TASK_PATH, { labels: undefined }, "labels must be a list"],
+        [MERGE_TASK_PATH, { labels: [{}] }, "invalid label entry"],
+        [pullPath, { labels: [{ name: "needs-human" }] }, "needs-human"],
+        [pullPath, { labels: "bad" }, "labels must be a list"],
+        [pullPath, { labels: [{ name: 123 }] }, "invalid label entry"],
+        [pullPath, { body: "no marker" }, "exactly one Auto-Task marker, found 0"],
+        [pullPath, { body: `    ${AUTO_TASK_MARKER_PREFIX} ${MERGE_TASK_REF}` }, "exactly one Auto-Task marker, found 0"],
+        [pullPath, { body: `${AUTO_TASK_MARKER_PREFIX} example/..#1` }, "invalid task reference"],
+        [pullPath, { body: `${AUTO_TASK_MARKER_PREFIX} ${MERGE_TASK_REF}\n${AUTO_TASK_MARKER_PREFIX} ${MERGE_TASK_REF}` }, "exactly one Auto-Task marker, found 2"],
+        [pullPath, { head: { sha: "not-a-sha" } }, "head SHA"],
+        [pullPath, { comments: 2 }, "incomplete or changed comment list"],
+        [pullPath, { changed_files: 2 }, "empty or incomplete diff"],
+        [`${MERGE_ROOT}/branches/main`, { protected: false }, "unexpected branch protection"],
+        [`${MERGE_ROOT}/commits/${TEST_HEAD_SHA}/status`, { statuses: [] }, "CI missing or not green"],
+      ];
+      for (const [path, patch, expectedError] of cases) {
+        const caseFx = createMergeFixture();
+        caseFx.api[path] = { ...(caseFx.api[path] as Record<string, unknown>), ...patch };
+        await expect(runMergeGuard(baseSetup, caseFx.runner)).rejects.toThrow(expectedError);
+      }
+      await expect(runMergeGuard(baseSetup, async () => ({ ok: false, output: "not found" }))).rejects.toThrow(MERGE_GUARD_FAILED_PREFIX);
+    });
+  });
+
+  test("refuses mid-flight changes, skip markers, and per-repo protected paths", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const baseSetup = createMergeGuardSetup(root);
+      const pullPath = `${MERGE_ROOT}/pulls/${TEST_PR_NUMBER}`;
+      for (const [callIndex, patch, expectedError] of [
+        [2, { head: { sha: TEST_OTHER_HEAD_SHA } }, "head changed before preflight"],
+        [3, { body: `${AUTO_TASK_MARKER_PREFIX} example/tasks#10` }, "exactly one line"],
+      ] as const) {
+        const fx = createMergeFixture();
+        let pullCalls = 0;
+        await expect(
+          runMergeGuard(baseSetup, async (program, cwd, args, env) => {
+            if (args[1] === pullPath && ++pullCalls === callIndex) {
+              return { ok: true, output: JSON.stringify({ ...(fx.api[pullPath] as Record<string, unknown>), ...patch }) };
+            }
+            return fx.runner(program, cwd, args, env);
+          }),
+        ).rejects.toThrow(expectedError);
+      }
+      const skipFx = createMergeFixture();
+      skipFx.diff = `diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n+x = 1 #${" noqa"}\n`;
+      await expect(runMergeGuard(baseSetup, skipFx.runner)).rejects.toThrow("skip/ignore marker");
+      const protectedFx = createMergeFixture();
+      protectedFx.api[`${pullPath}/files?limit=50&page=1`] = [{ filename: "config/custom/secret.txt", status: "added", additions: 1, deletions: 0 }];
+      await expect(runMergeGuard(baseSetup, protectedFx.runner)).rejects.toThrow("protected path");
+    });
+  });
+
+  test("paginates comments/files safely and validates diff coverage, bytes, and disabled gates", async () => {
     await withTemporaryDirectory(async (root) => {
       const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner({ ok: false, output: "not found" }, calls);
+      const mkComment = (id: number, body: string) => ({ id, user: { login: MERGE_BOT }, created_at: 1, updated_at: 1, body });
+      const mkDiff = (path: string, line = "+ok") => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n${line}\n`;
+      const pullPath = `${MERGE_ROOT}/pulls/${TEST_PR_NUMBER}`;
+      const prCommentsPath = `${MERGE_ROOT}/issues/${TEST_PR_NUMBER}/comments`;
+      const fx = createMergeFixture();
+      (fx.api[MERGE_TASK_PATH] as Record<string, unknown>).comments = 51;
+      fx.api[`${MERGE_TASK_PATH}/comments?limit=50&page=1`] = Array.from({ length: 50 }, (_, i) => mkComment(i + 1, "note"));
+      fx.api[`${MERGE_TASK_PATH}/comments?limit=50&page=2`] = [mkComment(51, "Auto-Plan\nShip.\n\n## Prior art\n- Reuse.")];
+      (fx.api[pullPath] as Record<string, unknown>).comments = 51;
+      fx.api[`${prCommentsPath}?limit=50&page=1`] = Array.from({ length: 50 }, (_, i) => mkComment(i + 1, "note"));
+      fx.api[`${prCommentsPath}?limit=50&page=2`] = [mkComment(51, `Auto-Review: ${TEST_HEAD_SHA}\nChecked.\nVERDICT: APPROVE`)];
+      (fx.api[pullPath] as Record<string, unknown>).changed_files = 51;
+      fx.api[`${pullPath}/files?limit=50&page=1`] = Array.from({ length: 50 }, (_, i) => ({ filename: `src/f${i}.py`, status: "added", additions: 1, deletions: 0 }));
+      fx.api[`${pullPath}/files?limit=50&page=2`] = [{ filename: "src/f50.py", status: "added", additions: 1, deletions: 0 }];
+      fx.diff = Array.from({ length: 51 }, (_, i) => mkDiff(`src/f${i}.py`)).join("");
+      expect(await runMergeGuard(setup, fx.runner)).toBe(TEST_HEAD_SHA);
 
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow(MERGE_GUARD_FAILED_PREFIX);
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL]);
-    });
-  });
+      // Overlapping/duplicate pages and repeating full pages fail closed and terminate.
+      for (const [countPath, countKey, basePath, p1, p2] of [
+        [pullPath, "changed_files", `${pullPath}/files`, Array.from({ length: 50 }, (_, i) => ({ filename: `src/f${i}.py`, status: "added", additions: 0, deletions: 0 })), [{ filename: "src/f49.py", status: "added", additions: 0, deletions: 0 }]],
+        [MERGE_TASK_PATH, "comments", `${MERGE_TASK_PATH}/comments`, Array.from({ length: 50 }, (_, i) => mkComment(i + 1, "Auto-Plan\nShip.\n\n## Prior art\n- Reuse.")), [mkComment(50, "dup")]],
+        [pullPath, "comments", prCommentsPath, Array.from({ length: 50 }, (_, i) => mkComment(i + 1, `Auto-Review: ${TEST_HEAD_SHA}\nVERDICT: APPROVE`)), [mkComment(50, "dup")]],
+      ] as const) {
+        const dupFx = createMergeFixture();
+        (dupFx.api[countPath] as Record<string, unknown>)[countKey] = 51;
+        dupFx.api[`${basePath}?limit=50&page=1`] = p1;
+        dupFx.api[`${basePath}?limit=50&page=2`] = p2;
+        await expect(runMergeGuard(setup, dupFx.runner)).rejects.toThrow("duplicate entry");
+      }
+      const repeatFx = createMergeFixture();
+      (repeatFx.api[pullPath] as Record<string, unknown>).changed_files = 51;
+      const fiftyFiles = Array.from({ length: 50 }, (_, i) => ({ filename: `src/f${i}.py`, status: "added", additions: 0, deletions: 0 }));
+      repeatFx.api[`${pullPath}/files?limit=50&page=1`] = fiftyFiles;
+      repeatFx.api[`${pullPath}/files?limit=50&page=2`] = fiftyFiles;
+      await expect(runMergeGuard(setup, repeatFx.runner)).rejects.toThrow("duplicate entry");
+      const overFx = createMergeFixture();
+      overFx.api[`${pullPath}/files?limit=50&page=1`] = Array.from({ length: 51 }, (_, i) => ({ filename: `src/f${i}.py`, status: "added", additions: 0, deletions: 0 }));
+      await expect(runMergeGuard(setup, overFx.runner)).rejects.toThrow("oversized page");
 
-  test("refuses when the PR body has no Auto-Task marker", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner(
-        { ok: true, output: createPullRequestJson(["no marker here"]) },
-        calls,
-      );
+      // Empty, truncated, wrong-file, and failed diffs refuse; rename-only and binary pass.
+      for (const badDiff of ["", "not a diff", mkDiff("src/other.py")]) {
+        const badFx = createMergeFixture();
+        badFx.diff = badDiff;
+        await expect(runMergeGuard(setup, badFx.runner)).rejects.toThrow("incomplete PR diff");
+      }
+      const truncFx = createMergeFixture();
+      truncFx.api[`${pullPath}/files?limit=50&page=1`] = [{ filename: "src/app.py", status: "added", additions: 2, deletions: 0 }];
+      await expect(runMergeGuard(setup, truncFx.runner)).rejects.toThrow("incomplete PR diff");
+      const failDiffFx = createMergeFixture();
+      await expect(runMergeGuard(setup, async (p, c, a, e) => (a[1] === `${pullPath}.diff` ? { ok: false, output: "diff failed" } : failDiffFx.runner(p, c, a, e)))).rejects.toThrow("diff failed");
+      const renameBinFx = createMergeFixture();
+      (renameBinFx.api[pullPath] as Record<string, unknown>).changed_files = 2;
+      renameBinFx.api[`${pullPath}/files?limit=50&page=1`] = [
+        { filename: "src/new.py", previous_filename: "src/old.py", status: "renamed", additions: 0, deletions: 0 },
+        { filename: "src/blob.py", status: "changed", additions: 1, deletions: 0 },
+      ];
+      renameBinFx.diff = "diff --git a/src/old.py b/src/new.py\nrename from src/old.py\nrename to src/new.py\ndiff --git a/src/blob.py b/src/blob.py\nBinary files a/src/blob.py and b/src/blob.py differ\n";
+      expect(await runMergeGuard(setup, renameBinFx.runner)).toBe(TEST_HEAD_SHA);
 
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("exactly one Auto-Task marker, found 0");
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL]);
-    });
-  });
+      // Raw UTF-8 replacement decoding, untrimmed output, and CRLF headers via runCommand.
+      const binScript = join(root, "emit-diff.sh");
+      writeFileSync(binScript, `#!/bin/sh\nprintf 'diff --git a/src/app.py b/src/app.py\\r\\n--- a/src/app.py\\r\\n+++ b/src/app.py\\r\\n@@ -0,0 +1 @@\\r\\n+\\377\\376 x = 1 #${" noqa"}   \\r\\n'\n`, { mode: 0o755 });
+      const rawDiff = await runCommand(binScript, root, [], undefined, { trim: false });
+      expect(rawDiff.output.endsWith("   \r\n")).toBe(true);
+      expect(rawDiff.output).toContain("\uFFFD");
+      const crlfFx = createMergeFixture();
+      crlfFx.diff = rawDiff.output;
+      await expect(runMergeGuard(setup, crlfFx.runner)).rejects.toThrow("skip/ignore marker");
 
-  test("refuses when the PR body has two Auto-Task markers", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner(
-        { ok: true, output: createPullRequestJson([getAutoTaskLine(), getAutoTaskLine()]) },
-        calls,
-      );
-
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("exactly one Auto-Task marker, found 2");
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL]);
-    });
-  });
-
-  test("refuses when the preflight fails", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createSequenceRunner(
-        [
-          { ok: true, output: createPullRequestJson([getAutoTaskLine()]) },
-          { ok: false, output: "CI missing or not green" },
-        ],
-        calls,
-      );
-
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("CI missing or not green");
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL, PYTHON_PROGRAM]);
-    });
-  });
-
-  test("refuses an Auto-Task marker that is not a task reference", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner(
-        { ok: true, output: createPullRequestJson([`${AUTO_TASK_MARKER_PREFIX} --help`]) },
-        calls,
-      );
-
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("invalid task reference");
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL]);
-    });
-  });
-
-  test("refuses a head SHA that is not a full SHA", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner(
-        { ok: true, output: createPullRequestJson([getAutoTaskLine()], "not-a-sha") },
-        calls,
-      );
-
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("head SHA");
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL]);
-    });
-  });
-
-  test("refuses a --match-head-commit that names another commit", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root, [
-        ...PR_MERGE_ARGS,
-        MATCH_HEAD_COMMIT_OPTION,
-        TEST_OTHER_HEAD_SHA,
-      ]);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner(
-        { ok: true, output: createPullRequestJson([getAutoTaskLine()]) },
-        calls,
-      );
-
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("does not match");
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL]);
-    });
-  });
-
-  test("accepts a --match-head-commit naming the checked head", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root, [
-        ...PR_MERGE_ARGS,
-        MATCH_HEAD_COMMIT_OPTION,
-        TEST_HEAD_SHA,
-      ]);
-      const calls: RunCall[] = [];
-      const runner = createSequenceRunner(
-        [
-          { ok: true, output: createPullRequestJson([getAutoTaskLine()]) },
-          { ok: true, output: "" },
-        ],
-        calls,
-      );
-
-      const checkedSha = await runMergeGuard(setup, runner);
-
-      expect(checkedSha).toBe(TEST_HEAD_SHA);
-      expect(calls.map((call) => call.program)).toEqual([GT_TOOL, PYTHON_PROGRAM]);
+      // Disabled policy gates and slash-encoded baseBranch.
+      const branchFx = createMergeFixture();
+      branchFx.api[`${MERGE_ROOT}/branches/release%2Fv1`] = branchFx.api[`${MERGE_ROOT}/branches/main`];
+      (branchFx.api[pullPath] as Record<string, unknown>).base = { ref: "release/v1" };
+      expect(await runMergeGuard({ ...setup, policy: createMergePolicy({ baseBranch: "release/v1" }) }, branchFx.runner)).toBe(TEST_HEAD_SHA);
+      const minimalFx = createMergeFixture();
+      minimalFx.api[`${MERGE_TASK_PATH}/comments?limit=50&page=1`] = [];
+      (minimalFx.api[MERGE_TASK_PATH] as Record<string, unknown>).comments = 0;
+      (minimalFx.api[pullPath] as Record<string, unknown>).comments = 0;
+      delete minimalFx.api[`${MERGE_ROOT}/branches/main`];
+      delete minimalFx.api[`${MERGE_ROOT}/commits/${TEST_HEAD_SHA}/status`];
+      expect(await runMergeGuard({ ...setup, policy: createMergePolicy({ requirePlan: false, requireReview: false, requireCi: false, requireBranchProtection: false, requiredChecks: [] }) }, minimalFx.runner)).toBe(TEST_HEAD_SHA);
     });
   });
 
@@ -1138,17 +1176,6 @@ describe("merge guard", () => {
       MATCH_HEAD_COMMIT_OPTION,
       TEST_OTHER_HEAD_SHA,
     ]);
-  });
-
-  test("refuses when the merge preflight script is missing", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const setup = createMergeGuardSetup(root, PR_MERGE_ARGS, false);
-      const calls: RunCall[] = [];
-      const runner = createRecordingRunner({ ok: true, output: "" }, calls);
-
-      await expect(runMergeGuard(setup, runner)).rejects.toThrow("merge preflight missing");
-      expect(calls).toEqual([]);
-    });
   });
 });
 
@@ -2051,13 +2078,11 @@ describe("workspace path overrides", () => {
     });
   });
 
-  test("honors configured PR policy checker and merge script paths", async () => {
+  test("honors configured PR policy checker path", async () => {
     await withTemporaryDirectory((root, environment) => {
       environment.set(PR_POLICY_CHECKER_PATH_ENV, "checks/custom_pr_policy.py");
-      environment.set(AUTO_MERGE_SCRIPT_PATH_ENV, "scripts/custom_merge.py");
 
       expect(getPrPolicyCheckerPath(root)).toBe(join(root, "checks", "custom_pr_policy.py"));
-      expect(getAutoMergeScriptPath(root)).toBe(join(root, "scripts", "custom_merge.py"));
     });
   });
 

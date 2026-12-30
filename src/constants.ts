@@ -702,10 +702,24 @@ export const GT_API_SUBCOMMAND = "api";
 export const REPOS_PATH_SEGMENT = "repos";
 /** Path segment naming a repository's pull requests in the forge API. */
 export const PULLS_PATH_SEGMENT = "pulls";
+/** Path segment naming a repository's issues in the forge API. */
+export const ISSUES_PATH_SEGMENT = "issues";
+/** Path segment naming issue or PR comments in the forge API. */
+export const COMMENTS_PATH_SEGMENT = "comments";
+/** Path segment naming a repository's branches in the forge API. */
+export const BRANCHES_PATH_SEGMENT = "branches";
+/** Path segment naming a repository's commits in the forge API. */
+export const COMMITS_PATH_SEGMENT = "commits";
+/** Path segment naming a commit's combined status in the forge API. */
+export const STATUS_PATH_SEGMENT = "status";
+/** Path segment naming a pull request's changed files in the forge API. */
+export const FILES_PATH_SEGMENT = "files";
+/** Forge API path returning the authenticated account. */
+export const USER_API_PATH = "user";
+/** Suffix appended to a pull request API path to fetch its raw unified diff. */
+export const DIFF_PATH_SUFFIX = ".diff";
 /** Marker prefix naming a pull request's task issue in its body. */
 export const AUTO_TASK_MARKER_PREFIX = "Auto-Task:";
-/** Workspace-relative path of the task merge preflight script. */
-export const AUTO_MERGE_SCRIPT_PATH = "auto_merge.py";
 /** Prefix of refusal lines from the merge guard. */
 export const MERGE_GUARD_FAILED_PREFIX = `${CLI_NAME}: merge guard refused`;
 /** Line separator inside forge API text bodies. */
@@ -771,7 +785,6 @@ export const PLUGIN_ROOT_ENV = "OTTI_HARNESS_ROOT";
 export const WORKSPACE_LAYOUT_PATH_ENV = "OTTI_IDENTITY_WORKSPACE_LAYOUT";
 export const INGRESS_ROUTES_PATH_ENV = "OTTI_IDENTITY_INGRESS_ROUTES";
 export const PR_POLICY_CHECKER_PATH_ENV = "OTTI_IDENTITY_PR_POLICY_CHECKER";
-export const AUTO_MERGE_SCRIPT_PATH_ENV = "OTTI_IDENTITY_AUTO_MERGE_SCRIPT";
 /** Environment variable carrying serialized task merge policy JSON to agent-exec. */
 export const MERGE_POLICY_ENV = "OTTI_IDENTITY_MERGE_POLICY";
 /** Identity plugin option defaults. */
@@ -780,5 +793,4 @@ export const DEFAULT_IDENTITY_REGISTRY_PATH = ".opencode/identities.yaml";
 export const DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH = WORKSPACE_LAYOUT_PATH;
 export const DEFAULT_IDENTITY_INGRESS_ROUTES_PATH = INGRESS_ROUTES_PATH;
 export const DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH = PR_POLICY_CHECKER_PATH;
-export const DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH = AUTO_MERGE_SCRIPT_PATH;
 export const DEFAULT_IDENTITY_SYNC = true;
