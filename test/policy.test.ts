@@ -498,6 +498,18 @@ describe("issue spec snapshot and checklist helpers", () => {
       checked: [],
       unchecked: ["after top-level code"],
     })
+    expect(getChecklistItems("-\t```text\n    example\n  - [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- - [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- - ```text\n    - [ ] example\n    ```\n  - [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
   })
 
   test("detects spec drift and dropped checklist items including duplicates", () => {

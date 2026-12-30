@@ -586,10 +586,10 @@ function isClosingFence(line: string, activeFence: string): boolean {
   return marker[0] === activeFence[0] && marker.length >= activeFence.length
 }
 
-function expandLeadingTabs(line: string): string {
+function expandLeadingTabs(line: string, startColumn = 0): string {
   const leading = /^[ \t]*/.exec(line)?.[0] ?? ""
   if (!leading.includes("\t")) return line
-  let column = 0
+  let column = startColumn
   let expanded = ""
   for (const ch of leading) {
     const width = ch === "\t" ? MARKDOWN_TAB_WIDTH - (column % MARKDOWN_TAB_WIDTH) : 1
@@ -613,14 +613,19 @@ function parseListItem(
   if (!match) return undefined
   const markerIndent = match[1].length
   const fullPrefix = match[0]
-  const rawPadding = match[2].length
-  const markerWidth = fullPrefix.length - markerIndent - rawPadding
-  const padding = rawPadding === 0 || rawPadding >= LIST_CODE_PADDING_THRESHOLD ? 1 : rawPadding
-  const restOffset = markerIndent + markerWidth + padding
-  return {
-    itemIndent: containerIndent + restOffset,
-    rest: expandLeadingTabs(content.slice(restOffset)),
-  }
+  const rawPadding = match[2]
+  const markerWidth = fullPrefix.length - markerIndent - rawPadding.length
+  const markerEndColumn = containerIndent + markerIndent + markerWidth
+  const expandedPadding = expandLeadingTabs(rawPadding, markerEndColumn)
+  const rawPaddingWidth = expandedPadding.length
+  const restAfterMarker = content.slice(markerIndent + markerWidth + rawPadding.length)
+  const isEmptyOrCodePadding =
+    rawPaddingWidth === 0 || rawPaddingWidth >= LIST_CODE_PADDING_THRESHOLD
+  const paddingWidth = isEmptyOrCodePadding ? 1 : rawPaddingWidth
+  const rest = isEmptyOrCodePadding
+    ? expandedPadding.slice(paddingWidth) + restAfterMarker
+    : restAfterMarker
+  return { itemIndent: markerEndColumn + paddingWidth, rest }
 }
 
 /** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
@@ -645,25 +650,31 @@ export function getChecklistItems(markdown: string): { checked: string[]; unchec
     while (listIndents.length > 0 && leadingSpaces < listIndents[listIndents.length - 1]!) {
       listIndents.pop()
     }
-    const containerIndent = listIndents[listIndents.length - 1] ?? 0
-    const content = line.slice(containerIndent)
-    const item = parseListItem(content, containerIndent)
-    if (item) {
+    let containerIndent = listIndents[listIndents.length - 1] ?? 0
+    let content = line.slice(containerIndent)
+    while (true) {
+      const item = parseListItem(content, containerIndent)
+      if (!item) {
+        const opening = matchOpeningFence(content)
+        if (opening) activeFence = { marker: opening, listIndent: containerIndent }
+        break
+      }
       listIndents.push(item.itemIndent)
       const opening = matchOpeningFence(item.rest)
       if (opening) {
         activeFence = { marker: opening, listIndent: item.itemIndent }
-        continue
+        break
       }
       const task = TASK_CHECKBOX_PATTERN.exec(item.rest)
-      if (!task) continue
-      const label = task[2].trim()
-      if (task[1] === " ") unchecked.push(label)
-      else checked.push(label)
-      continue
+      if (task) {
+        const label = task[2].trim()
+        if (task[1] === " ") unchecked.push(label)
+        else checked.push(label)
+        break
+      }
+      containerIndent = item.itemIndent
+      content = item.rest
     }
-    const opening = matchOpeningFence(content)
-    if (opening) activeFence = { marker: opening, listIndent: containerIndent }
   }
   return { checked, unchecked }
 }
