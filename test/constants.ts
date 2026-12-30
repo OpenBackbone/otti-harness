@@ -44,6 +44,16 @@ export const TEST_PULL_REQUEST = {
 /* Identity layer test fixtures and constants. */
 /** Fixtures captured or derived for the tests. */
 export const TEST_DATA_DIRECTORY = join(import.meta.dir, "fixtures", "identity");
+export const TEST_CUSTOM_IDENTITY_OPTIONS = {
+  enabled: false,
+  registryPath: ".config/identities.yaml",
+  workspaceLayoutPath: "layout/workspace.yaml",
+  ingressRoutesPath: "layout/routes.yaml",
+  prPolicyCheckerPath: "checks/policy.py",
+  autoMergeScriptPath: "scripts/merge.py",
+  sync: false,
+};
+
 /** Registry with one Gitea agent and one owner identity. */
 export const TEST_REGISTRY_PATH = join(TEST_DATA_DIRECTORY, "identities.yaml");
 /** Workspace whose Gitea host is resolved from its layout and ingress routes. */

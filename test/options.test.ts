@@ -21,6 +21,7 @@ import {
   LOG_PREFIX,
 } from "../src/constants"
 import { InvalidOptionsError, parseOptions } from "../src/options"
+import { TEST_CUSTOM_IDENTITY_OPTIONS } from "./constants"
 
 describe("plugin options", () => {
   test("fills every default for an empty options object", () => {
@@ -142,15 +143,7 @@ describe("plugin options", () => {
         providerFamilies: { "opencode-go": "deepseek" },
       },
       binaries: { git: "/usr/bin/git", gh: "/usr/bin/gh", gt: "/usr/bin/gt" },
-      identity: {
-        enabled: false,
-        registryPath: ".config/identities.yaml",
-        workspaceLayoutPath: "layout/workspace.yaml",
-        ingressRoutesPath: "layout/routes.yaml",
-        prPolicyCheckerPath: "checks/policy.py",
-        autoMergeScriptPath: "scripts/merge.py",
-        sync: false,
-      },
+      identity: TEST_CUSTOM_IDENTITY_OPTIONS,
     })
     expect(options.task.enabled).toBe(false)
     expect(options.task.forge).toBe("gitea")
@@ -164,15 +157,7 @@ describe("plugin options", () => {
     expect(options.codingRules.enabled).toBe(false)
     expect(options.reviewers.agents["reviewer-astra"]).toBe("openai")
     expect(options.binaries.gh).toBe("/usr/bin/gh")
-    expect(options.identity).toEqual({
-      enabled: false,
-      registryPath: ".config/identities.yaml",
-      workspaceLayoutPath: "layout/workspace.yaml",
-      ingressRoutesPath: "layout/routes.yaml",
-      prPolicyCheckerPath: "checks/policy.py",
-      autoMergeScriptPath: "scripts/merge.py",
-      sync: false,
-    })
+    expect(options.identity).toEqual(TEST_CUSTOM_IDENTITY_OPTIONS)
   })
 
   test("expands a leading home directory prefix", () => {
