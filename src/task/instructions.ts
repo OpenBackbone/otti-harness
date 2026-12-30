@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import {
+  CODING_RULES_PROMPT_RELATIVE_PATH,
   CODING_RULES_RUST_RELATIVE_PATH,
-  CODING_RULES_SKILL_RELATIVE_PATH,
   ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
   FILE_ENCODING,
   LINE_SEPARATOR,
@@ -19,7 +20,6 @@ import {
   WORKER_BRIEF_RELATIVE_PATH,
   fullToolName,
 } from "../constants"
-import { getPluginRoot } from "../coding-rules"
 import { HarnessError } from "../errors"
 import { getNextStep, hasPendingStubTodos, type TaskState } from "./workflow"
 
@@ -257,6 +257,11 @@ export function findCrossFamilyReviewers(
   return reviewers
 }
 
+/** Returns the plugin package root directory. */
+export function getPluginRoot(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
+}
+
 /** Reads one bundled prompt asset from the plugin package, naming the file on failure. */
 function readPromptAsset(pluginRoot: string, relativePath: string): string {
   const path = resolve(pluginRoot, relativePath)
@@ -271,7 +276,7 @@ function readPromptAsset(pluginRoot: string, relativePath: string): string {
 /** Loads the bundled coding-rules prompt assets injected into build and review sessions. */
 export function loadCodingRulesInstructions(pluginRoot?: string): string {
   const root = pluginRoot ?? getPluginRoot()
-  const codingRules = readPromptAsset(root, CODING_RULES_SKILL_RELATIVE_PATH)
+  const codingRules = readPromptAsset(root, CODING_RULES_PROMPT_RELATIVE_PATH)
   const rustRules = readPromptAsset(root, CODING_RULES_RUST_RELATIVE_PATH)
   return `${codingRules.trimEnd()}${NOTE_SEPARATOR}${rustRules.trimEnd()}${LINE_SEPARATOR}`
 }

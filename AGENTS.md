@@ -13,7 +13,7 @@ bundled coding rules.
   and tool registration (`tools.ts`).
 - `src/guards/` holds independent guards (background shell, compaction cap,
   and direct merge guard).
-- `skills/coding-rules/SKILL.md` is registered by the plugin.
+- Coding-rules and task prompt assets live in `src/task/prompts/` and are injected by the plugin.
 - Tests live in `test/` and call only the public API of the modules they cover.
 
 ## Rules

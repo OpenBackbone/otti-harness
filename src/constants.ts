@@ -268,6 +268,7 @@ export const DEFAULT_DETERMINISTIC_TRUNCATION = true
 export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true
 export const DEFAULT_IDLE_GUARD = true
 export const DEFAULT_MAX_IDLE_NUDGES = 1
+export const IDLE_NUDGE_DESCRIPTION = "otti-harness idle task reminder"
 const SENSITIVE_PATH_NAMES = [
   "auth",
   "authn",
@@ -605,24 +606,12 @@ export const MIN_RETENTION_DAYS = 1
 export const MAX_LOGGED_CALLS = 10_000
 export const HOME_DIRECTORY_PREFIX = "~/"
 
-/** Coding rules skill bundled with the plugin. */
-export const CODING_RULES_SKILL_ID = "coding-rules"
-export const CODING_RULES_SKILL_NAME = "Coding rules"
-export const CODING_RULES_SKILL_DESCRIPTION =
-  "Must use whenever you write, refactor or review code: naming, comments, constants, functions, complexity, errors, reuse and tests."
-export const CODING_RULES_SKILL_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
+/** Prompt assets bundled with the plugin and injected by the harness. */
+export const CODING_RULES_PROMPT_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
 export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
 export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
 export const WORKER_BRIEF_RELATIVE_PATH = "src/task/prompts/worker.md"
 export const ERRAND_RUNNER_BRIEF_RELATIVE_PATH = "src/task/prompts/errand-runner.md"
-export const CODING_RULES_SKILL_AUTOINVOKE = true
-/** Task workflow skill bundled with the plugin. */
-export const TASK_SKILL_ID = "task"
-export const TASK_SKILL_NAME = "Task"
-export const TASK_SKILL_DESCRIPTION =
-  "Must use before starting, updating, or finishing any task that changes a repo or a server (including a review or lookup that ends up changing something), and whenever asked for the status of such work. Covers task issues, subagents, PR delivery and merge, records, and owner updates."
-export const TASK_SKILL_RELATIVE_PATH = "skills/task/SKILL.md"
-export const TASK_SKILL_AUTOINVOKE = true
 export const FILE_ENCODING = "utf8"
 
 /** Command binaries configured by the user; defaults resolve through PATH. */
