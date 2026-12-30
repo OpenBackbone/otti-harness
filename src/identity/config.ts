@@ -82,7 +82,7 @@ export function getAutoMergeScriptPath(root = getWorkspaceRoot()): string {
 }
 
 /** Expands `~` and resolves relative paths against `baseDirectory` (defaulting to the workspace root). */
-export function expandHome(path: string, baseDirectory = workspaceRoot()): string {
+export function expandHome(path: string, baseDirectory = getWorkspaceRoot()): string {
   const home = process.env[HOME_ENV] || homedir();
   if (path === HOME_DIRECTORY_SYMBOL) return home;
   if (path.startsWith(HOME_DIRECTORY_PREFIX)) return join(home, path.slice(HOME_DIRECTORY_PREFIX.length));

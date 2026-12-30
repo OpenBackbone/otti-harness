@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
 import { tmpdir } from "node:os"
 import {
@@ -22,7 +22,9 @@ import {
   VERDICT_APPROVE,
   fullToolName,
 } from "../src/constants"
+import { createBunCommandRunner } from "../src/command"
 import plugin from "../src/index"
+import { createIdentityCommandEnvironment } from "../src/identity/runtime"
 import type { TaskState } from "../src/task/workflow"
 import {
   TEST_BRANCH,
@@ -383,11 +385,39 @@ describe("plugin setup", () => {
       expect(shellEvent.env[BIN_DIR_ENV]).toBe(bin)
       expect(shellEvent.env[BIN_DIR_LIST_ENV]?.split(delimiter)[0]).toBe(bin)
       expect(shellEvent.env[WORKSPACE_ENV]).toBe(workspace)
-      expect(shellEvent.env[PLUGIN_ROOT_ENV]).toBe(join(import.meta.dir, ".."))
+      expect(existsSync(join(shellEvent.env[PLUGIN_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
       expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe("layout/workspace.yaml")
       expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe("layout/routes.yaml")
       expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe("checks/pr_policy.py")
       expect(shellEvent.env[AUTO_MERGE_SCRIPT_PATH_ENV]).toBe("scripts/auto_merge.py")
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test("task command runner executes identity wrappers first on PATH", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-runner-"))
+    try {
+      const bin = join(workspace, ".opencode", "bin")
+      mkdirSync(bin, { recursive: true })
+      const wrapper = join(bin, "git")
+      writeFileSync(wrapper, "#!/bin/sh\necho wrapper-executed\n")
+      chmodSync(wrapper, 0o755)
+      const values = {
+        [CONFIG_PATH_ENV]: join(workspace, ".opencode", "identities.yaml"),
+        [BIN_DIR_ENV]: bin,
+        [WORKSPACE_ENV]: workspace,
+        [PLUGIN_ROOT_ENV]: join(import.meta.dir, ".."),
+        [WORKSPACE_LAYOUT_PATH_ENV]: "workspace.yaml",
+        [INGRESS_ROUTES_PATH_ENV]: "routes.yaml",
+        [PR_POLICY_CHECKER_PATH_ENV]: "pr_policy.py",
+        [AUTO_MERGE_SCRIPT_PATH_ENV]: "auto_merge.py",
+      }
+      const environment = createIdentityCommandEnvironment(values, bin, ["git"])
+      const runner = createBunCommandRunner(environment)
+      const result = await runner("git", ["status"], { cwd: workspace })
+      expect(result.exitCode).toBe(0)
+      expect(result.stdout.trim()).toBe("wrapper-executed")
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }

@@ -2,21 +2,21 @@ import { execFile } from "node:child_process"
 import { existsSync, readdirSync, statSync } from "node:fs"
 import { delimiter, join, resolve } from "node:path"
 import {
+  AUTO_MERGE_SCRIPT_PATH_ENV,
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
   CLI_NAME,
   CONFIG_PATH_ENV,
   GIT_DIRECTORY_NAME,
   HIDDEN_FILE_PREFIX,
+  INGRESS_ROUTES_PATH_ENV,
   PLUGIN_ROOT_ENV,
+  PR_POLICY_CHECKER_PATH_ENV,
   SYNC_COMMAND,
   SYNC_INTERVAL_MILLISECONDS,
   SYNC_LOG_PREFIX,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
-  INGRESS_ROUTES_PATH_ENV,
-  PR_POLICY_CHECKER_PATH_ENV,
-  AUTO_MERGE_SCRIPT_PATH_ENV,
   WORKSPACE_OPTION,
 } from "../constants"
 import type { IdentityOptions } from "../options"
@@ -89,17 +89,43 @@ export function applyIdentityShellEnvironment(
   env[BIN_DIR_LIST_ENV] = [...new Set([bin, ...inheritedBinDirectories])].join(delimiter)
 }
 
-/** Starts throttled workspace sync runs through the installed plugin's CLI wrapper. */
-export function createWorkspaceSync(
-  workspace: string,
+/** Builds the process environment overrides used by plugin-spawned commands. */
+export function createIdentityCommandEnvironment(
+  values: Record<string, string>,
   bin: string,
-  environment: Record<string, string>,
-): { start(): void } {
-  let syncRunning = false
-  let lastSyncStart = 0
+  wrapperNames: string[],
+): Record<string, string> {
+  const environment: Record<string, string | undefined> = {}
+  applyIdentityShellEnvironment(environment, bin, wrapperNames, values)
+  return environment as Record<string, string>
+}
 
-  function reportSyncResult(error: Error | null, stdout: string, stderr: string): void {
-    syncRunning = false
+/** Runs throttled workspace syncs through the installed plugin's CLI wrapper. */
+export class WorkspaceSync {
+  private running = false
+  private lastSyncStart = 0
+
+  constructor(
+    private readonly workspace: string,
+    private readonly bin: string,
+    private readonly environment: Record<string, string>,
+  ) {}
+
+  /** Starts a sync if none is running and the throttle interval has elapsed. */
+  start(): void {
+    if (this.running || Date.now() - this.lastSyncStart < SYNC_INTERVAL_MILLISECONDS) return
+    this.running = true
+    this.lastSyncStart = Date.now()
+    execFile(
+      join(this.bin, CLI_NAME),
+      [SYNC_COMMAND, WORKSPACE_OPTION, this.workspace],
+      { env: { ...process.env, ...this.environment } },
+      (error, stdout, stderr) => this.report(error, stdout, stderr),
+    )
+  }
+
+  private report(error: Error | null, stdout: string, stderr: string): void {
+    this.running = false
     const output = `${stdout}${stderr}`.trim()
     if (error) {
       console.warn(`${SYNC_LOG_PREFIX} ${output || error.message}`)
@@ -107,19 +133,4 @@ export function createWorkspaceSync(
     }
     console.log(`${SYNC_LOG_PREFIX} ${output}`)
   }
-
-  function start(): void {
-    if (syncRunning || Date.now() - lastSyncStart < SYNC_INTERVAL_MILLISECONDS) return
-    syncRunning = true
-    lastSyncStart = Date.now()
-    execFile(
-      join(bin, CLI_NAME),
-      [SYNC_COMMAND, WORKSPACE_OPTION, workspace],
-      { env: { ...process.env, ...environment } },
-      reportSyncResult,
-    )
-  }
-
-  return { start }
 }
-

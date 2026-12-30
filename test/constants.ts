@@ -160,3 +160,9 @@ export const GITEA_CLI_VALID_FIXTURE = "gitea-cli-valid";
 /** Fixture directory name with a missing gitea-cli ssh_host mapping. */
 export const GITEA_CLI_MISSING_FIXTURE = "gitea-cli-missing";
 
+/** Fixture names used by push-guard committed-tree tests. */
+export const TEST_COMMITTED_LEAK_FILENAME = "committed-leak.txt";
+export const TEST_UNTRACKED_LEAK_FILENAME = "untracked-leak.txt";
+export const TEST_IGNORED_LEAK_FILENAME = "ignored-leak.txt";
+export const TEST_LEAK_CONTENT = "secret";
+export const TEST_LEAK_DIRECTORY_NAME = "target";

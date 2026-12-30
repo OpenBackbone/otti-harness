@@ -7,6 +7,7 @@ import { basename, delimiter, dirname, join, relative } from "node:path";
 
 import { runCheck } from "../src/identity/check";
 import {
+  expandHome,
   getAutoMergeScriptPath,
   getIngressRoutesPath,
   getPrPolicyCheckerPath,
@@ -39,6 +40,7 @@ import {
   HEAD_BRANCH_OPTION,
   HOME_DIRECTORY_PREFIX,
   HOME_ENV,
+  WORKSPACE_ENV,
   INGRESS_ROUTES_PATH_ENV,
   AUTO_MERGE_SCRIPT_PATH_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
@@ -101,7 +103,12 @@ import {
   TEST_COMMIT_IDENTITY,
   TEST_DATA_DIRECTORY,
   TEST_MISSING_TAG_BRANCH_NAME,
+  TEST_COMMITTED_LEAK_FILENAME,
+  TEST_IGNORED_LEAK_FILENAME,
+  TEST_LEAK_CONTENT,
+  TEST_LEAK_DIRECTORY_NAME,
   TEST_PUSH_GUARD,
+  TEST_UNTRACKED_LEAK_FILENAME,
   TEST_REGISTRY_PATH,
   TEST_TAG_NAME,
   GIT_INIT_ARGUMENTS,
@@ -172,6 +179,7 @@ async function withTemporaryDirectory(
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), TEMPORARY_DIRECTORY_PREFIX));
   const environment = new ToolEnvironment();
+  environment.set(WORKSPACE_ENV, undefined);
   try {
     await body(root, environment);
   } finally {
@@ -1460,23 +1468,23 @@ describe("push guard", () => {
     await withTemporaryDirectory(async (root, environment) => {
       environment.set(CONFIG_PATH_ENV, registryPath(root));
       const checkout = createCheckout(root, OTTI_CHECKOUT_PATH, OTTI_REMOTE_URL);
-      writeFileSync(join(checkout, "committed-leak.txt"), "secret");
-      runGit(checkout, ["add", "committed-leak.txt"]);
+      writeFileSync(join(checkout, TEST_COMMITTED_LEAK_FILENAME), TEST_LEAK_CONTENT);
+      runGit(checkout, ["add", TEST_COMMITTED_LEAK_FILENAME]);
       runGit(checkout, [...TEST_COMMIT_IDENTITY, "commit", "-q", "-m", "committed leak"]);
-      rmSync(join(checkout, "committed-leak.txt"));
-      writeFileSync(join(checkout, ".gitignore"), "target/\n");
-      writeFileSync(join(checkout, "untracked-leak.txt"), "secret");
-      mkdirSync(join(checkout, "target"));
-      writeFileSync(join(checkout, "target", "ignored-leak.txt"), "secret");
+      rmSync(join(checkout, TEST_COMMITTED_LEAK_FILENAME));
+      writeFileSync(join(checkout, ".gitignore"), `${TEST_LEAK_DIRECTORY_NAME}/\n`);
+      writeFileSync(join(checkout, TEST_UNTRACKED_LEAK_FILENAME), TEST_LEAK_CONTENT);
+      mkdirSync(join(checkout, TEST_LEAK_DIRECTORY_NAME));
+      writeFileSync(join(checkout, TEST_LEAK_DIRECTORY_NAME, TEST_IGNORED_LEAK_FILENAME), TEST_LEAK_CONTENT);
 
       let scannedTree = "";
       let found = { committed: false, untracked: false, ignored: false };
       const runner: typeof runCommand = async (_program, _cwd, args) => {
         scannedTree = args[args.length - 1] ?? "";
         found = {
-          committed: existsSync(join(scannedTree, "committed-leak.txt")),
-          untracked: existsSync(join(scannedTree, "untracked-leak.txt")),
-          ignored: existsSync(join(scannedTree, "target", "ignored-leak.txt")),
+          committed: existsSync(join(scannedTree, TEST_COMMITTED_LEAK_FILENAME)),
+          untracked: existsSync(join(scannedTree, TEST_UNTRACKED_LEAK_FILENAME)),
+          ignored: existsSync(join(scannedTree, TEST_LEAK_DIRECTORY_NAME, TEST_IGNORED_LEAK_FILENAME)),
         };
         return { ok: !found.committed, output: found.committed ? "committed leak found" : "" };
       };
@@ -2002,6 +2010,24 @@ describe("workspace path overrides", () => {
 
       expect(getPrPolicyCheckerPath(root)).toBe(join(root, "checks", "custom_pr_policy.py"));
       expect(getAutoMergeScriptPath(root)).toBe(join(root, "scripts", "custom_merge.py"));
+    });
+  });
+});
+
+describe("configured workspace environment", () => {
+  test("resolves relative paths and push guard cwd from the workspace environment", async () => {
+    await withTemporaryDirectory(async (root, environment) => {
+      const customRegistry = join(root, "nested", "registry", REGISTRY_FILE_NAME);
+      environment.set(CONFIG_PATH_ENV, customRegistry);
+      environment.set(WORKSPACE_ENV, root);
+
+      expect(expandHome("keys/app.pem")).toBe(join(root, "keys", "app.pem"));
+
+      const checkout = createCheckout(root, OTTI_CHECKOUT_PATH, OTTI_REMOTE_URL);
+      const calls: RunCall[] = [];
+      const runner = createRecordingRunner({ ok: true, output: "" }, calls);
+      await runPushGuard(pushGuardConfig([TEST_PUSH_GUARD]), repoInfo(checkout)!, [], runner);
+      expect(calls[0].cwd).toBe(root);
     });
   });
 });

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { workspaceRoot } from "./config";
+import { getWorkspaceRoot } from "./config";
 import {
   ALL_BRANCH_PUSH_OPTIONS,
   ALL_BRANCHES_GLOB,
@@ -111,7 +111,7 @@ export async function runPushGuard(
     const [program, ...argv] = pushGuard;
     for (const remote of remotes) {
       const extraArgs = getCheckoutGuardArguments(config, remote);
-      const outcome = await run(program, workspaceRoot(), [...argv, treeDirectory, ...extraArgs]);
+      const outcome = await run(program, getWorkspaceRoot(), [...argv, treeDirectory, ...extraArgs]);
       if (!outcome.ok) throw guardFailure(remote, outcome);
     }
   } finally {

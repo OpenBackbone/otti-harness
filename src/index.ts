@@ -30,10 +30,11 @@ import { VerdictLog } from "./guards/loop-guard/verdict-log"
 import { getWrapperDirectory } from "./identity/config"
 import {
   applyIdentityShellEnvironment,
-  createWorkspaceSync,
+  createIdentityCommandEnvironment,
   getIdentityEnvironmentValues,
   getWrapperNames,
   isMainCheckout,
+  WorkspaceSync,
 } from "./identity/runtime"
 import {
   InvalidOptionsError,
@@ -188,6 +189,8 @@ async function registerTaskWorkflow(
   })
 }
 
+// Package root locates the installed plugin's identity entry points for wrappers.
+// Workspace paths never derive from module location: they come from options/env.
 const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 
 async function registerIdentity(
@@ -208,7 +211,7 @@ async function registerIdentity(
     pluginRoot,
   )
   const sync = options.identity.sync && isMainCheckout(workspace)
-    ? createWorkspaceSync(workspace, bin, environment)
+    ? new WorkspaceSync(workspace, bin, environment)
     : undefined
   if (sync) sync.start()
   await ctx.tool.hook(TOOL_EXECUTE_BEFORE_HOOK, () => {
@@ -218,7 +221,7 @@ async function registerIdentity(
   await ctx.shell.hook(SHELL_CREATE_BEFORE_HOOK, (event) => {
     applyIdentityShellEnvironment(event.env, bin, wrapperNames, environment)
   })
-  return environment
+  return createIdentityCommandEnvironment(environment, bin, wrapperNames)
 }
 
 function loadOptions(ctx: PluginContext): HarnessOptions | undefined {
