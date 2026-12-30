@@ -644,14 +644,16 @@ function parseListItem(
   return { itemIndent: markerEndColumn + paddingWidth, rest }
 }
 
-/** One non-fenced content unit emitted by `walkMarkdownContent`. */
+/** One content unit emitted by `walkMarkdownContent`. */
 export interface MarkdownContentLine {
   content: string
   inList: boolean
+  isItemStart: boolean
+  inFence: boolean
 }
 
 /**
- * Walks Markdown lines outside CommonMark fenced code blocks (including fences nested
+ * Walks Markdown lines tracking CommonMark fenced code blocks (including fences nested
  * inside list items and same-line list openers), expanding leading tabs at tab stops.
  * Return `false` from `visit` to stop early.
  */
@@ -667,8 +669,14 @@ export function walkMarkdownContent(
     const leadingSpaces = countLeadingSpaces(line)
     if (activeFence !== undefined) {
       if (leadingSpaces >= activeFence.listIndent) {
-        if (isClosingFence(line.slice(activeFence.listIndent), activeFence.marker)) {
+        const inner = line.slice(activeFence.listIndent)
+        if (isClosingFence(inner, activeFence.marker)) {
           activeFence = undefined
+        } else if (
+          visit({ content: inner, inList: listIndents.length > 0, isItemStart: false, inFence: true }) ===
+          false
+        ) {
+          return
         }
         continue
       }
@@ -687,7 +695,9 @@ export function walkMarkdownContent(
           activeFence = { marker: opening, listIndent: containerIndent }
           break
         }
-        if (visit({ content, inList: listIndents.length > 0 }) === false) return
+        if (visit({ content, inList: listIndents.length > 0, isItemStart: false, inFence: false }) === false) {
+          return
+        }
         break
       }
       listIndents.push(item.itemIndent)
@@ -698,7 +708,7 @@ export function walkMarkdownContent(
       }
       const nextItem = parseListItem(item.rest, item.itemIndent)
       if (!nextItem) {
-        if (visit({ content: item.rest, inList: true }) === false) return
+        if (visit({ content: item.rest, inList: true, isItemStart: true, inFence: false }) === false) return
         break
       }
       containerIndent = item.itemIndent
@@ -711,8 +721,8 @@ export function walkMarkdownContent(
 export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
   const checked: string[] = []
   const unchecked: string[] = []
-  walkMarkdownContent(markdown, ({ content, inList }) => {
-    if (!inList) return
+  walkMarkdownContent(markdown, ({ content, isItemStart, inFence }) => {
+    if (!isItemStart || inFence) return
     const task = TASK_CHECKBOX_PATTERN.exec(content)
     if (!task) return
     const label = task[2].trim()

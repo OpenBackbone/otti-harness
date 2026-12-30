@@ -5,7 +5,7 @@ import {
   DEFAULT_NEEDS_HUMAN_LABELS,
   DEFAULT_PROTECTED_PATHS,
 } from "../src/constants"
-import { checkSkipMarkers, getProtectedPathsForRepo, isTestPath } from "../src/task/policy"
+import { checkSkipMarkers, getChecklistItems, getProtectedPathsForRepo, isTestPath } from "../src/task/policy"
 import {
   checkBranchProtection,
   checkCommitStatus,
@@ -65,6 +65,15 @@ function checkFiles(files: PullRequestFile[], count = files.length, repo = REPO)
 describe("merge preflight plan and review parity", () => {
   test("accepts valid Auto-Plan with non-empty Prior art and rejects invalid ones", () => {
     expect(checkPlanComments([makePlan()], { expectedAuthor: BOT })).toBeUndefined()
+    expect(
+      checkPlanComments([makePlan({ body: "Auto-Plan\n\n## Prior art\n```\nreal comparison\n```\n" })], {
+        expectedAuthor: BOT,
+      }),
+    ).toBeUndefined()
+    expect(getChecklistItems("- notes\n  [ ] literal example\n  - [ ] real task")).toEqual({
+      checked: [],
+      unchecked: ["real task"],
+    })
     for (const comments of [
       [],
       [makePlan({ updated_at: 2 })],
@@ -83,6 +92,8 @@ describe("merge preflight plan and review parity", () => {
       [makePlan({ body: "Auto-Plan\n\n- ```\n  ## Prior art\n  - Example\n  ```" })],
       [makePlan({ body: "Auto-Plan\n\n- ```\n  ## Prior art\n  - Example" })],
       [makePlan({ body: "Auto-Plan\n\n## Prior art\n  ```\n  ```\n" })],
+      [makePlan({ body: "Auto-Plan\n\n## Prior art\n    ```\n    ```\n" })],
+      [makePlan({ body: "Auto-Plan\n\n## Prior art\n\t```\n\t```\n" })],
       [makePlan({ body: "Auto-Plan\n\n## Prior art\n- ```\n  ```\n" })],
     ]) {
       expect(checkPlanComments(comments, { expectedAuthor: BOT })).toBeDefined()

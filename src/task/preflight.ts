@@ -78,6 +78,8 @@ function sortById(comments: readonly ForgeComment[]): ForgeComment[] {
   return [...comments].sort((left, right) => left.id - right.id)
 }
 
+const BARE_FENCE_MARKER_PATTERN = /^(?:`{3,}|~{3,})$/
+
 /** Reports whether a Markdown body contains non-empty content under the exact ATX heading. */
 export function hasNonEmptySection(body: string, heading: string): boolean {
   const targetMatch = ATX_HEADING_PATTERN.exec(heading)
@@ -86,8 +88,8 @@ export function hasNonEmptySection(body: string, heading: string): boolean {
   const targetTitle = targetMatch[2]
   let inSection = false
   let foundContent = false
-  walkMarkdownContent(body, ({ content, inList }) => {
-    if (!inList) {
+  walkMarkdownContent(body, ({ content, inList, inFence }) => {
+    if (!inFence && !inList) {
       const headingMatch = ATX_HEADING_PATTERN.exec(content)
       if (headingMatch) {
         const level = headingMatch[1].length
@@ -99,7 +101,11 @@ export function hasNonEmptySection(body: string, heading: string): boolean {
     }
     if (!inSection) return
     const stripped = content.trim()
-    if (stripped.length > 0 && !EMPTY_LIST_ITEM_PATTERN.test(stripped)) {
+    if (
+      stripped.length > 0 &&
+      !EMPTY_LIST_ITEM_PATTERN.test(stripped) &&
+      (inFence || !BARE_FENCE_MARKER_PATTERN.test(stripped))
+    ) {
       foundContent = true
       return false
     }
