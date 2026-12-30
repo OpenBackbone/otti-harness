@@ -10,6 +10,10 @@ into deterministic tools, gates, and hooks:
 - **Runtime guards** — a model compaction cap, automatic backgrounding of long
   shell commands, a loop guard for repeated tool calls, and a guard that blocks
   direct forge merges.
+- **Identity layer** — puts workspace wrapper commands (`agent-identity`, `git`,
+  `gh`, `gt`) first on `PATH`, injects the selected agent identity's author and
+  credential, throttles workspace sync, and guards pushes, PR creation, and
+  merges.
 - **Bundled coding rules skill** — registered on startup so every session can
   invoke the same coding rules.
 
@@ -179,6 +183,27 @@ results) and removes files older than `retentionDays`.
 Shell commands invoking `gh pr merge` or `gt pr merge` are denied with a message
 pointing to `otti_task_merge`. Other `gh`/`gt` commands are unaffected.
 
+### Identity layer
+
+When `identity.enabled` is true and both the registry file and its sibling
+wrapper directory exist, the plugin:
+
+- puts the wrapper directory first on the shell `PATH` and exports the registry,
+  workspace root, plugin package root (`OTTI_HARNESS_ROOT`), and configured
+  workspace paths so wrapper scripts can find the plugin's `src/identity/`
+  entry points;
+- exports the same settings to plugin-spawned commands such as task workflow
+  git calls;
+- on the workspace's main checkout, starts a throttled `agent-identity sync`
+  run when the plugin activates and before tool calls.
+
+The wrappers execute `$OTTI_HARNESS_ROOT/src/identity/cli.ts` or
+`agent-exec.ts` (for `git`, `gh`, `gt`). The resolver requires a selected agent
+identity for writes, injects commit author and forge credentials, and borrows
+repo credential helpers only through the wrapper. See
+[`src/identity/README.md`](src/identity/README.md) for the identity model and
+safety rules.
+
 ### Coding rules skill
 
 The plugin registers the `coding-rules` skill from `skills/coding-rules/SKILL.md`
@@ -234,6 +259,21 @@ on startup so repositories do not need to copy the skill.
 | `loopGuard.verdictLog.directory` | `"~/.local/share/opencode/otti-harness"` | Verdict log directory; a leading `~/` is expanded. |
 | `loopGuard.verdictLog.retentionDays` | `30` | Days of verdict files to keep. |
 
+### `identity`
+
+Paths are relative to the workspace root unless absolute; a leading `~/` expands
+to the home directory.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `enabled` | `true` | Enable the identity wrapper hook, workspace sync, and identity environment export. |
+| `registryPath` | `".opencode/identities.yaml"` | Identity registry file; its sibling `bin/` directory holds the wrappers. |
+| `workspaceLayoutPath` | `"workspace.yaml"` | Workspace layout file used to resolve host addresses and checkouts. |
+| `ingressRoutesPath` | `"routes.yaml"` | Ingress routes file used to resolve host web domains. |
+| `prPolicyCheckerPath` | `"pr_policy.py"` | PR policy checker run before `gh pr create` / `gt pr create`. |
+| `autoMergeScriptPath` | `"auto_merge.py"` | Merge preflight script used by the merge guard. |
+| `sync` | `true` | Fast-forward clean workspace checkouts through `agent-identity sync`. |
+
 ### Other options
 
 | Option | Default | Description |
@@ -250,8 +290,9 @@ on startup so repositories do not need to copy the skill.
 The plugin is intentionally generic:
 
 - Forges are reached through `gh` (GitHub) and `gt` (Gitea), or through plain
-  git for the `local` forge. It does not manage credentials, GitHub Apps, or
-  git identity wrappers.
+  git for the `local` forge. The optional identity layer manages git identity
+  wrappers and forge credential providers from a workspace registry, while
+  machine-specific hosts, keys, and paths stay in local configuration.
 - There is one active task per workspace; finish it before starting another.
 - The bundled coding rules are the default rules; repositories can still keep
   their own skills and documentation.

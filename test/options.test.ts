@@ -6,6 +6,11 @@ import {
   DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
   DEFAULT_BASE_BRANCH,
   DEFAULT_COMPACTION_INPUT_LIMIT,
+  DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH,
+  DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
+  DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
+  DEFAULT_IDENTITY_REGISTRY_PATH,
+  DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
   DEFAULT_LOOP_GUARD_MESSAGES,
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_MERGE_METHOD,
@@ -72,6 +77,15 @@ describe("plugin options", () => {
     expect(options.codingRules).toEqual({ enabled: true })
     expect(options.reviewers).toEqual({ agents: {}, providerFamilies: {} })
     expect(options.binaries).toEqual({ git: "git", gh: "gh", gt: "gt" })
+    expect(options.identity).toEqual({
+      enabled: true,
+      registryPath: DEFAULT_IDENTITY_REGISTRY_PATH,
+      workspaceLayoutPath: DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
+      ingressRoutesPath: DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
+      prPolicyCheckerPath: DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
+      autoMergeScriptPath: DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH,
+      sync: true,
+    })
   })
 
   test("accepts a complete custom configuration", () => {
@@ -128,6 +142,15 @@ describe("plugin options", () => {
         providerFamilies: { "opencode-go": "deepseek" },
       },
       binaries: { git: "/usr/bin/git", gh: "/usr/bin/gh", gt: "/usr/bin/gt" },
+      identity: {
+        enabled: false,
+        registryPath: ".config/identities.yaml",
+        workspaceLayoutPath: "layout/workspace.yaml",
+        ingressRoutesPath: "layout/routes.yaml",
+        prPolicyCheckerPath: "checks/policy.py",
+        autoMergeScriptPath: "scripts/merge.py",
+        sync: false,
+      },
     })
     expect(options.task.enabled).toBe(false)
     expect(options.task.forge).toBe("gitea")
@@ -141,13 +164,24 @@ describe("plugin options", () => {
     expect(options.codingRules.enabled).toBe(false)
     expect(options.reviewers.agents["reviewer-astra"]).toBe("openai")
     expect(options.binaries.gh).toBe("/usr/bin/gh")
+    expect(options.identity).toEqual({
+      enabled: false,
+      registryPath: ".config/identities.yaml",
+      workspaceLayoutPath: "layout/workspace.yaml",
+      ingressRoutesPath: "layout/routes.yaml",
+      prPolicyCheckerPath: "checks/policy.py",
+      autoMergeScriptPath: "scripts/merge.py",
+      sync: false,
+    })
   })
 
   test("expands a leading home directory prefix", () => {
     const options = parseOptions({
       guards: { loopGuard: { verdictLog: { directory: "~/verdicts" } } },
+      identity: { registryPath: "~/identities.yaml" },
     })
     expect(options.guards.loopGuard.verdictLog.directory).toBe(join(homedir(), "verdicts"))
+    expect(options.identity.registryPath).toBe(join(homedir(), "identities.yaml"))
   })
 
   test("rejects invalid option types and ranges", () => {
@@ -172,6 +206,10 @@ describe("plugin options", () => {
       { guards: { loopGuard: { repeatDetection: { warnAt: 4, correctAt: 3 } } } },
       { guards: { loopGuard: { verdictLog: { retentionDays: 0 } } } },
       { codingRules: { enabled: "no" } },
+      { identity: { enabled: "yes" } },
+      { identity: { registryPath: "" } },
+      { identity: { workspaceLayoutPath: 42 } },
+      { identity: { sync: "no" } },
     ]
     for (const input of invalidInputs) {
       expect(() => parseOptions(input)).toThrow(InvalidOptionsError)

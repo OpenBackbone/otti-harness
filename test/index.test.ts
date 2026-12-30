@@ -1,7 +1,19 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { delimiter, join } from "node:path"
+import { tmpdir } from "node:os"
 import {
+  BIN_DIR_ENV,
+  BIN_DIR_LIST_ENV,
   CODING_RULES_SKILL_ID,
+  CONFIG_PATH_ENV,
   INSTRUCTION_ENTRY_KEY,
+  PLUGIN_ROOT_ENV,
+  WORKSPACE_ENV,
+  WORKSPACE_LAYOUT_PATH_ENV,
+  INGRESS_ROUTES_PATH_ENV,
+  PR_POLICY_CHECKER_PATH_ENV,
+  AUTO_MERGE_SCRIPT_PATH_ENV,
   STAGE_APPROVED,
   STAGE_PLANNED,
   STORAGE_KEY_TASK,
@@ -31,6 +43,7 @@ type Hook = (event: Record<string, unknown>) => Promise<void> | void
 interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
   initialState?: TaskState
+  locationDirectory?: string
 }
 
 function createFakeContext(input: FakeContextOptions = {}) {
@@ -48,9 +61,18 @@ function createFakeContext(input: FakeContextOptions = {}) {
   const compactionCalls: string[] = []
   if (input.initialState) storage.set(STORAGE_KEY_TASK, input.initialState)
 
+  const registerHook = (name: string, callback: Hook) => {
+    const previous = hooks[name]
+    hooks[name] = previous
+      ? async (event) => {
+          await previous(event)
+          await callback(event)
+        }
+      : callback
+  }
   const context = {
     options: input.rawOptions ?? {},
-    location: { directory: "/workspace" },
+    location: { directory: input.locationDirectory ?? "/workspace" },
     skill: {
       transform: async (callback: (editor: { add: (skill: unknown) => void }) => void) => {
         callback({ add: (skill) => skills.push(skill) })
@@ -96,17 +118,22 @@ function createFakeContext(input: FakeContextOptions = {}) {
         })
       },
       hook: async (name: string, callback: Hook) => {
-        hooks[name] = callback
+        registerHook(name, callback)
+      },
+    },
+    shell: {
+      hook: async (name: string, callback: Hook) => {
+        registerHook(name, callback)
       },
     },
     permission: {
       hook: async (name: string, callback: Hook) => {
-        hooks[name] = callback
+        registerHook(name, callback)
       },
     },
     session: {
       hook: async (name: string, callback: Hook) => {
-        hooks[name] = callback
+        registerHook(name, callback)
       },
       get: async () => ({ model: { providerID: "p", id: "m" } }),
       compact: async ({ sessionID }: { sessionID: string }) => {
@@ -323,6 +350,47 @@ describe("plugin setup", () => {
     expect(fake.instructionRemoves).toEqual([
       { sessionID: TEST_SESSION_ID, key: INSTRUCTION_ENTRY_KEY },
     ])
+  })
+
+  test("registers identity shell PATH and environment hooks when a registry and wrappers exist", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-plugin-"))
+    try {
+      const opencode = join(workspace, ".opencode")
+      const bin = join(opencode, "bin")
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(opencode, "identities.yaml"), "version: 1\nhosts: {}\nidentities: []\n")
+      writeFileSync(join(bin, "agent-identity"), "#!/bin/sh\n")
+      writeFileSync(join(bin, "git"), "#!/bin/sh\n")
+      const fake = createFakeContext({
+        locationDirectory: workspace,
+        rawOptions: {
+          identity: {
+            sync: false,
+            workspaceLayoutPath: "layout/workspace.yaml",
+            ingressRoutesPath: "layout/routes.yaml",
+            prPolicyCheckerPath: "checks/pr_policy.py",
+            autoMergeScriptPath: "scripts/auto_merge.py",
+          },
+        },
+      })
+      await setupPlugin(fake)
+      const shellEvent: { env: Record<string, string | undefined> } = {
+        env: { PATH: "/usr/bin:/bin" },
+      }
+      await fake.hooks["create.before"]!(shellEvent)
+      expect(shellEvent.env.PATH?.startsWith(`${bin}:`)).toBe(true)
+      expect(shellEvent.env[CONFIG_PATH_ENV]).toBe(join(opencode, "identities.yaml"))
+      expect(shellEvent.env[BIN_DIR_ENV]).toBe(bin)
+      expect(shellEvent.env[BIN_DIR_LIST_ENV]?.split(delimiter)[0]).toBe(bin)
+      expect(shellEvent.env[WORKSPACE_ENV]).toBe(workspace)
+      expect(shellEvent.env[PLUGIN_ROOT_ENV]).toBe(join(import.meta.dir, ".."))
+      expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe("layout/workspace.yaml")
+      expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe("layout/routes.yaml")
+      expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe("checks/pr_policy.py")
+      expect(shellEvent.env[AUTO_MERGE_SCRIPT_PATH_ENV]).toBe("scripts/auto_merge.py")
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
   })
 
   test("honors component disable flags", async () => {

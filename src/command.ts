@@ -15,33 +15,40 @@ export type CommandRunner = (
   options?: { cwd?: string },
 ) => Promise<CommandResult>
 
-/** Runs commands through Bun on the host's PATH, inheriting the server environment. */
-export const bunCommandRunner: CommandRunner = async (command, args, options) => {
-  let process: ReturnType<typeof Bun.spawn>
-  try {
-    process = Bun.spawn([command, ...args], {
-      cwd: options?.cwd,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: processEnv(),
-    })
-  } catch (error) {
-    return {
-      exitCode: COMMAND_NOT_FOUND_EXIT_CODE,
-      stdout: "",
-      stderr: `cannot run ${command}: ${(error as Error).message}`,
+/** Creates a runner that inherits the server environment plus the given overrides. */
+export function createBunCommandRunner(
+  environment: Record<string, string | undefined> = {},
+): CommandRunner {
+  return async (command, args, options) => {
+    let process: ReturnType<typeof Bun.spawn>
+    try {
+      process = Bun.spawn([command, ...args], {
+        cwd: options?.cwd,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: processEnv(environment),
+      })
+    } catch (error) {
+      return {
+        exitCode: COMMAND_NOT_FOUND_EXIT_CODE,
+        stdout: "",
+        stderr: `cannot run ${command}: ${(error as Error).message}`,
+      }
     }
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(process.stdout as ReadableStream<Uint8Array>).text(),
+      new Response(process.stderr as ReadableStream<Uint8Array>).text(),
+      process.exited,
+    ])
+    return { exitCode, stdout, stderr }
   }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(process.stdout as ReadableStream<Uint8Array>).text(),
-    new Response(process.stderr as ReadableStream<Uint8Array>).text(),
-    process.exited,
-  ])
-  return { exitCode, stdout, stderr }
 }
 
-function processEnv(): Record<string, string | undefined> {
-  return { ...process.env }
+/** Runs commands through Bun on the host's PATH, inheriting the server environment. */
+export const bunCommandRunner: CommandRunner = createBunCommandRunner()
+
+function processEnv(environment: Record<string, string | undefined>): Record<string, string | undefined> {
+  return { ...process.env, ...environment }
 }
 
 /** Joins the useful part of a failed command's output, preferring stderr. */

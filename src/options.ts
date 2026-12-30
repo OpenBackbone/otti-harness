@@ -8,6 +8,13 @@ import {
   DEFAULT_COMPACTION_INPUT_LIMIT,
   DEFAULT_FORGE,
   DEFAULT_GENERATED_PATHS,
+  DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH,
+  DEFAULT_IDENTITY_ENABLED,
+  DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
+  DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
+  DEFAULT_IDENTITY_REGISTRY_PATH,
+  DEFAULT_IDENTITY_SYNC,
+  DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
   DEFAULT_LOOP_GUARD_CORRECT_AT,
   DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
   DEFAULT_LOOP_GUARD_MESSAGES,
@@ -101,12 +108,22 @@ export interface CodingRulesOptions {
   enabled: boolean
 }
 
+export interface IdentityOptions {
+  enabled: boolean
+  registryPath: string
+  workspaceLayoutPath: string
+  ingressRoutesPath: string
+  prPolicyCheckerPath: string
+  autoMergeScriptPath: string
+  sync: boolean
+}
 export interface HarnessOptions {
   task: TaskOptions
   guards: GuardsOptions
   codingRules: CodingRulesOptions
   reviewers: ReviewersOptions
   binaries: BinariesOptions
+  identity: IdentityOptions
 }
 
 /** Raised when plugin options are missing a field or hold a value of the wrong type. */
@@ -178,7 +195,7 @@ function readRegex(value: unknown, field: string, fallback: string, flags: strin
   }
 }
 
-function expandHomeDirectory(directory: string): string {
+export function expandHomeDirectory(directory: string): string {
   if (!directory.startsWith(HOME_DIRECTORY_PREFIX)) return directory
   return join(homedir(), directory.slice(HOME_DIRECTORY_PREFIX.length))
 }
@@ -366,6 +383,44 @@ function parseLoopGuardOptions(raw: unknown): LoopGuardOptions {
   }
 }
 
+function parseIdentityOptions(raw: unknown): IdentityOptions {
+  const options = readRecord(raw, "identity")
+  return {
+    enabled: readBoolean(options.enabled, "identity.enabled", DEFAULT_IDENTITY_ENABLED),
+    registryPath: expandHomeDirectory(
+      readString(options.registryPath, "identity.registryPath", DEFAULT_IDENTITY_REGISTRY_PATH),
+    ),
+    workspaceLayoutPath: expandHomeDirectory(
+      readString(
+        options.workspaceLayoutPath,
+        "identity.workspaceLayoutPath",
+        DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
+      ),
+    ),
+    ingressRoutesPath: expandHomeDirectory(
+      readString(
+        options.ingressRoutesPath,
+        "identity.ingressRoutesPath",
+        DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
+      ),
+    ),
+    prPolicyCheckerPath: expandHomeDirectory(
+      readString(
+        options.prPolicyCheckerPath,
+        "identity.prPolicyCheckerPath",
+        DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
+      ),
+    ),
+    autoMergeScriptPath: expandHomeDirectory(
+      readString(
+        options.autoMergeScriptPath,
+        "identity.autoMergeScriptPath",
+        DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH,
+      ),
+    ),
+    sync: readBoolean(options.sync, "identity.sync", DEFAULT_IDENTITY_SYNC),
+  }
+}
 function parseGuardsOptions(raw: unknown): GuardsOptions {
   const options = readRecord(raw, "guards")
   return {
@@ -385,5 +440,6 @@ export function parseOptions(raw: unknown): HarnessOptions {
     codingRules: { enabled: readBoolean(codingRules.enabled, "codingRules.enabled", true) },
     reviewers: parseReviewersOptions(options.reviewers),
     binaries: parseBinariesOptions(options.binaries),
+    identity: parseIdentityOptions(options.identity),
   }
 }

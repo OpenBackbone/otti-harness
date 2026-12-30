@@ -1,3 +1,5 @@
+import { join } from "node:path"
+
 /** Plugin ID, also the prefix of every plugin log line. */
 export const PLUGIN_ID = "otti-harness"
 export const LOG_PREFIX = `${PLUGIN_ID}:`
@@ -470,3 +472,257 @@ export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 export const DIRECT_FORGE_MERGE_PATTERN = /(?:^|[\s;&|(/])(?:gh|gt)\s+pr\s+merge(?:\s|$)/
 export const DIRECT_FORGE_MERGE_DENIAL =
   "direct `gh pr merge` / `gt pr merge` is disabled by otti-harness: use the otti_task_merge tool, which runs the merge preflight"
+
+/* Identity layer constants carried over from general-guard. */
+// Shared names and values of the identity layer; the plugin, CLI, wrappers and
+// tests import them from here instead of repeating the literals.
+
+/** Name of the CLI, also the prefix of its messages. */
+export const CLI_NAME = "agent-identity";
+/** Prefix of every fatal error the CLI and wrappers print. */
+export const ERROR_PREFIX = `${CLI_NAME}:`;
+
+/** Hint that ends messages asking for an identity choice. */
+export const STATUS_HINT = `run ${CLI_NAME} status`;
+/** CLI command line that selects an identity, followed by its ID. */
+export const USE_COMMAND = `${CLI_NAME} use`;
+/** Error for a command run outside any git checkout. */
+export const NOT_IN_CHECKOUT_MESSAGE = "not in a git checkout";
+/** Error for a checkout whose push remote is missing or not in the registry. */
+export const UNKNOWN_PUSH_REMOTE_MESSAGE = "checkout has no known push remote";
+/** Detail of the problem when a selection file exists but cannot be read or parsed. */
+export const UNREADABLE_SELECTION_DETAIL = "selection file is unreadable or invalid; fix or remove it, then run";
+/** Detail of the refusal for work in a checkout that is not registered. */
+export const UNREGISTERED_CHECKOUT_DETAIL =
+  "is not registered in the workspace layout or the registry checkouts; register it first or stop and ask the owner";
+/** Git arguments printing a checkout's common directory as an absolute path. */
+export const GIT_COMMON_DIR_ARGUMENTS = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+/** Git config key naming the main worktree path for a separate git directory. */
+export const CORE_WORKTREE_CONFIG_KEY = "core.worktree";
+/** Git arguments reading the configured main worktree path for a separate git directory. */
+export const GIT_CORE_WORKTREE_ARGUMENTS = ["config", "--get", CORE_WORKTREE_CONFIG_KEY];
+/** Hint in the error for a push form the guard cannot vet. */
+export const PUSH_CURRENT_BRANCH_HINT = "push the current branch instead";
+/** Prefix of the error when the configured push guard fails. */
+export const PUSH_GUARD_FAILED_PREFIX = "push guard failed";
+/** Prefix of the private temporary directory holding an archived checkout HEAD for the guard. */
+export const PUSH_GUARD_ARCHIVE_PREFIX = "agent-identity-push-guard-";
+/** Archive file name inside the push guard's temporary directory. */
+export const PUSH_GUARD_ARCHIVE_FILE_NAME = "HEAD.tar";
+/** Extracted tree directory name inside the push guard's temporary directory. */
+export const PUSH_GUARD_TREE_DIRECTORY_NAME = "tree";
+/** Program that unpacks the archived checkout for the push guard. */
+export const TAR_TOOL = "tar";
+/** Push flags that make git print its usage instead of pushing. */
+export const PUSH_HELP_FLAGS = ["--help", "-h"];
+/** Flags that only print help or a version, which every wrapper passes through. */
+export const HELP_FLAGS = ["--version", ...PUSH_HELP_FLAGS];
+/** The only host gh may talk to. */
+
+/** Real tools the wrappers stand in for. */
+export const GIT_TOOL = "git";
+export const GH_TOOL = "gh";
+export const GT_TOOL = "gt";
+
+/** Environment variable naming the identity registry file. */
+export const CONFIG_PATH_ENV = "AGENT_IDENTITY_CONFIG";
+/** Environment variable naming the workspace root the shell runs in. */
+export const WORKSPACE_ENV = "AGENT_IDENTITY_WORKSPACE";
+/** Environment variable naming the directory that holds the agent-identity wrappers. */
+export const BIN_DIR_ENV = "AGENT_IDENTITY_BIN";
+/** Environment variable listing wrapper directories to skip when resolving a real tool binary. */
+export const BIN_DIR_LIST_ENV = "AGENT_IDENTITY_BIN_DIRS";
+/** Environment variable naming the tool a wrapper already handled, so nested calls run it directly. */
+export const ACTIVE_TOOL_ENV = "AGENT_IDENTITY_ACTIVE";
+/** Value of ACTIVE_TOOL_ENV while the resolver reads repo state. */
+export const RESOLVER_ACTIVE_TOOL = "resolve";
+/** Git's count of `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` entries. */
+export const GIT_CONFIG_COUNT_ENV = "GIT_CONFIG_COUNT";
+
+/** Registry file name, next to the wrapper directory in `.opencode`. */
+export const OPENCODE_DIRECTORY_NAME = ".opencode";
+export const REGISTRY_FILE_NAME = "identities.yaml";
+/** Directory in `.opencode` holding the git/gh/gt/agent-identity wrappers. */
+export const WRAPPER_DIRECTORY_NAME = "bin";
+/** Git's metadata entry in a checkout: a directory in a main checkout, a file in a linked worktree. */
+export const GIT_DIRECTORY_NAME = ".git";
+/** Per-checkout file in the git directory that records the selected identity. */
+export const SELECTION_FILE_NAME = "agent-identity.json";
+/** Workspace layout listing every repo, relative to the workspace root. */
+export const WORKSPACE_LAYOUT_PATH = "workspace.yaml";
+/** Ingress routes that give model hosts their web hostname, relative to the workspace root. */
+export const INGRESS_ROUTES_PATH = "routes.yaml";
+
+/** CLI option naming the workspace root. */
+export const WORKSPACE_OPTION = "--workspace";
+/** gh and gt options naming the repo a command acts on. */
+export const REPO_OPTIONS = ["--repo", "-R"];
+/** CLI command that fast-forwards the shared checkouts. */
+export const SYNC_COMMAND = "sync";
+/** Label of the workspace root checkout in check and sync output. */
+export const ROOT_CHECKOUT_LABEL = ".";
+
+/** Remote a checkout fetches from and pushes to unless git config names another. */
+export const DEFAULT_REMOTE = "origin";
+/** Branch a checkout follows when its remote does not name a default branch. */
+export const DEFAULT_BRANCH = "main";
+
+/** Shortest gap between two plugin syncs, so bursts of sessions and subagents fetch once. */
+export const SYNC_INTERVAL_MILLISECONDS = 5 * 60_000;
+/** Longest a non-blocking git command may run before it counts as failed. */
+export const GIT_COMMAND_TIMEOUT_MILLISECONDS = 60_000;
+/** Git setting that fails instead of prompting for credentials. */
+export const GIT_TERMINAL_PROMPT_ENV = "GIT_TERMINAL_PROMPT";
+/** GIT_TERMINAL_PROMPT value that disables prompts. */
+export const GIT_TERMINAL_PROMPT_DISABLED = "0";
+/**
+ * Checkouts fetched at once. OpenSSH's default MaxStartups drops connections past
+ * 10 pending handshakes, which made a full parallel sync fail at random.
+ */
+export const SYNC_CONCURRENCY = 4;
+/** Git subcommand sync runs through the wrapper, for the checkout's credential. */
+export const FETCH_SUBCOMMAND = "fetch";
+/** Ref prefix of the default remote's tracking branches. */
+export const REMOTE_HEAD_PREFIX = `refs/remotes/${DEFAULT_REMOTE}/`;
+/** Length of the abbreviated commits in sync output. */
+export const SHORT_COMMIT_LENGTH = 7;
+/** Prefixes of git's own error lines, which say more than its trailing advice. */
+export const GIT_ERROR_PREFIXES = ["fatal:", "error:"];
+/** Sync detail when git failed without printing anything. */
+export const GIT_FAILED_DETAIL = "git exited with an error";
+/** Git error fragments that mean another git process holds the checkout or a ref. */
+export const LOCK_ERROR_MARKERS = [".lock'", "cannot lock ref"];
+/** Sync detail for a checkout an overlapping run holds. */
+export const SYNC_LOCKED_DETAIL = "another sync running";
+/** Check and sync detail for a listed checkout that is not on disk. */
+export const MISSING_CHECKOUT_DETAIL = "checkout missing (clone it)";
+/** Check and sync detail for a listed path that is not a git checkout. */
+export const NOT_GIT_CHECKOUT_DETAIL = "not a git checkout";
+/** Sync detail for a checkout that is a linked worktree of another. */
+export const LINKED_WORKTREE_DETAIL = "linked worktree";
+
+/** Prefix of the plugin's sync log lines. */
+export const SYNC_LOG_PREFIX = `${CLI_NAME} ${SYNC_COMMAND}:`;
+/** Prefix of hidden file names skipped when listing wrapper commands. */
+export const HIDDEN_FILE_PREFIX = ".";
+/** Tool hook that runs before a tool executes. */
+/** Shell hook that runs before a shell is created. */
+export const SHELL_CREATE_BEFORE_HOOK = "create.before" as const;
+/** Branches that may only be pushed while the remote branch does not exist yet. */
+export const PROTECTED_PUSH_BRANCHES = [DEFAULT_BRANCH, "master"];
+/** Repository name suffix identifying a forge wiki repository, which has no pull requests. */
+export const WIKI_REPO_SUFFIX = ".wiki";
+/** Prefix of a full branch ref, used to recognise branch destinations. */
+export const BRANCH_REF_PREFIX = "refs/heads/";
+/** Prefix of a full tag ref, used to recognise tag refspecs. */
+export const TAG_REF_PREFIX = "refs/tags/";
+/** Separator between a refspec's source and destination. */
+export const REFSPEC_SEPARATOR = ":";
+/** Prefix forcing a refspec update. */
+export const FORCE_REFSPEC_PREFIX = "+";
+/** Glob matching every branch in a refspec destination. */
+export const ALL_BRANCHES_GLOB = "*";
+/** Push options that update every branch on the remote. */
+export const ALL_BRANCH_PUSH_OPTIONS = ["--all", "--branches", "--mirror"];
+/** Push option naming the push repository. */
+export const REPO_OPTION = "--repo";
+/** Prefix of a `--repo=<repository>` push option with its value attached. */
+export const REPO_OPTION_PREFIX = `${REPO_OPTION}=`;
+/** Python program that runs the PR policy checker. */
+export const PYTHON_PROGRAM = "python3";
+/** Forge command that manages pull requests. */
+export const PR_COMMAND = "pr";
+/** Forge subcommand that creates a pull request. */
+export const PR_CREATE_SUBCOMMAND = "create";
+/** Option requiring a pull request merge to match a given head commit. */
+export const MATCH_HEAD_COMMIT_OPTION = "--match-head-commit";
+/** Position of a pull request number among merge command positionals (pr, merge, number). */
+export const MERGE_PR_NUMBER_POSITION = 2;
+/** Separator between segments of a forge API path. */
+export const API_PATH_SEPARATOR = "/";
+/** Separator between a repository name and an issue or pull request number in a reference. */
+export const REFERENCE_SEPARATOR = "#";
+/** Task reference naming an issue as `owner/repo#number`, as the merge preflight accepts. */
+export const TASK_REFERENCE_PATTERN = /^[\w.-]+\/[\w.-]+#[1-9][0-9]*$/;
+/** Full-length lowercase hexadecimal commit SHA, as the merge preflight accepts. */
+export const HEAD_SHA_PATTERN = /^[0-9a-f]{40}$/;
+/** Forge subcommand that calls the forge API directly. */
+export const GT_API_SUBCOMMAND = "api";
+/** First path segment of a forge API repository path. */
+export const REPOS_PATH_SEGMENT = "repos";
+/** Path segment naming a repository's pull requests in the forge API. */
+export const PULLS_PATH_SEGMENT = "pulls";
+/** Marker prefix naming a pull request's task issue in its body. */
+export const AUTO_TASK_MARKER_PREFIX = "Auto-Task:";
+/** Workspace-relative path of the task merge preflight script. */
+export const AUTO_MERGE_SCRIPT_PATH = "auto_merge.py";
+/** Prefix of refusal lines from the merge guard. */
+export const MERGE_GUARD_FAILED_PREFIX = `${CLI_NAME}: merge guard refused`;
+/** Line separator inside forge API text bodies. */
+/** Token ending option parsing in forge arguments. */
+export const END_OF_OPTIONS_TOKEN = "--";
+/** Option naming a pull request's base branch, also the checker's base option. */
+export const BASE_BRANCH_OPTION = "--base";
+/** Short option naming a pull request's base branch. */
+export const BASE_BRANCH_SHORT_OPTION = "-B";
+/** Option naming a pull request's head branch. */
+export const HEAD_BRANCH_OPTION = "--head";
+/** Short option naming a pull request's head branch. */
+export const HEAD_BRANCH_SHORT_OPTION = "-H";
+/** Option passing the working tree to the PR policy checker. */
+export const PR_POLICY_WORKING_TREE_OPTION = "--working-tree";
+/** Option passing the repository name to the PR policy checker. */
+export const PR_POLICY_REPOSITORY_NAME_OPTION = "--repository-name";
+/** Workspace-relative path of the PR policy checker. */
+export const PR_POLICY_CHECKER_PATH = "pr_policy.py";
+/** Prefix of refusal lines from the pr-create guard. */
+export const PR_GUARD_FAILED_PREFIX = `${CLI_NAME}: pr guard refused`;
+/** Separator between a pr create head's owner and branch name. */
+export const FORGE_HEAD_BRANCH_SEPARATOR = ":";
+/** Identity use a pull request creator needs to merge its own pull request. */
+export const MERGE_CAPABILITY = "merge" as const;
+
+/** Environment variable that relocates the gt config directory. */
+export const GITEA_CLI_CONFIG_DIR_ENV = "GITEA_CLI_CONFIG_DIR";
+/** gt's config directory under the home directory on macOS. */
+export const GITEA_CLI_DIRECTORY = join("Library", "Application Support", "gitea-cli");
+/** gt's host list in its config directory. */
+export const GITEA_CLI_HOSTS_FILENAME = "hosts.yml";
+/** Port gt pairs with the SSH alias in `ssh_host`. */
+export const DEFAULT_SSH_PORT = 22;
+
+/** Detail reported when a required workspace skill configuration file is absent. */
+export const MISSING_SKILLS_CONFIG_DETAIL = "missing; cannot verify registered skills";
+/** Workspace OpenCode configuration file listing active skill directories. */
+export const OPENCODE_CONFIG_FILENAME = "opencode.json";
+/** Workspace pudu configuration file listing checked skill globs. */
+export const PUDU_CONFIG_FILENAME = "pudu.toml";
+/** Skill directory paths recognized inside each workspace checkout. */
+export const SKILL_DIRECTORY_CANDIDATES = ["skills", join(".opencode", "skills"), join(".agents", "skills")];
+/** Entry file name inside a directory-based skill. */
+export const SKILL_ENTRY_FILENAME = "SKILL.md";
+/** Glob suffix appended to a skill directory path in `pudu.toml`. */
+export const PUDU_SKILL_GLOB_SUFFIX = `/*/${SKILL_ENTRY_FILENAME}`;
+/** Prefixes identifying remote HTTP skill catalogs in `opencode.json`. */
+export const HTTP_URL_PREFIXES = ["http://", "https://"];
+/** Environment variable naming the current user's home directory. */
+export const HOME_ENV = "HOME";
+/** Prefix of a home-relative path in configuration files. */
+/** Standalone home directory symbol in configuration files. */
+export const HOME_DIRECTORY_SYMBOL = "~";
+
+/** Plugin package root, exported to workspace wrappers. */
+export const PLUGIN_ROOT_ENV = "OTTI_HARNESS_ROOT";
+/** Environment overrides for workspace-specific identity paths. */
+export const WORKSPACE_LAYOUT_PATH_ENV = "OTTI_IDENTITY_WORKSPACE_LAYOUT";
+export const INGRESS_ROUTES_PATH_ENV = "OTTI_IDENTITY_INGRESS_ROUTES";
+export const PR_POLICY_CHECKER_PATH_ENV = "OTTI_IDENTITY_PR_POLICY_CHECKER";
+export const AUTO_MERGE_SCRIPT_PATH_ENV = "OTTI_IDENTITY_AUTO_MERGE_SCRIPT";
+/** Identity plugin option defaults. */
+export const DEFAULT_IDENTITY_ENABLED = true;
+export const DEFAULT_IDENTITY_REGISTRY_PATH = ".opencode/identities.yaml";
+export const DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH = WORKSPACE_LAYOUT_PATH;
+export const DEFAULT_IDENTITY_INGRESS_ROUTES_PATH = INGRESS_ROUTES_PATH;
+export const DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH = PR_POLICY_CHECKER_PATH;
+export const DEFAULT_IDENTITY_AUTO_MERGE_SCRIPT_PATH = AUTO_MERGE_SCRIPT_PATH;
+export const DEFAULT_IDENTITY_SYNC = true;
