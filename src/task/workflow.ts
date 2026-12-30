@@ -143,6 +143,7 @@ export interface RelatedIssueState {
   taskRef: string
   issueForge: string
   issueCwd: string
+  issueUrl?: string
   issueSnapshot?: IssueSnapshot
 }
 

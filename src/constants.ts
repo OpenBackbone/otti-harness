@@ -416,6 +416,7 @@ export const AUTO_PLAN_HEADER = "Auto-Plan"
 export const AUTO_REVIEW_PREFIX = "Auto-Review"
 export const AUTO_REVIEW_HEADER_PATTERN = /^Auto-Review: ([0-9a-f]{40})$/
 export const AUTO_TASK_PREFIX = "Auto-Task"
+export const ISSUE_REF_PREFIX = "Refs"
 export const DEFAULT_PRIOR_ART_HEADING = "## Prior art"
 export const REVIEW_VERDICT_PREFIX = "VERDICT:"
 export const REVIEW_VERDICT_APPROVE_LINE = "VERDICT: APPROVE"

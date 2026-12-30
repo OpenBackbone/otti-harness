@@ -208,6 +208,9 @@ function parseRelatedIssues(value: unknown): RelatedIssueState[] | undefined {
       issueForge: requireString(item.issueForge, `${field}.issueForge`),
       issueCwd: requireString(item.issueCwd, `${field}.issueCwd`),
     }
+    if (item.issueUrl !== undefined) {
+      related.issueUrl = requireString(item.issueUrl, `${field}.issueUrl`)
+    }
     if (issueSnapshot !== undefined) related.issueSnapshot = issueSnapshot
     return related
   })

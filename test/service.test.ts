@@ -12,7 +12,7 @@ import {
   FORGE_LOCAL,
   GITHUB_API_BODY_FIELD_PREFIX,
   HTTP_METHOD_PATCH,
-  NOT_IMPLEMENTED_MESSAGE,
+  ISSUE_REF_PREFIX,
   STAGE_APPROVED,
   STAGE_FINISHED,
   STAGE_PLANNED,
@@ -65,16 +65,28 @@ interface FakeIssueComment {
   body: string
 }
 
+interface FakeIssueRecord {
+  state: string
+  title: string
+  labels: string[]
+  body: string
+  author: string
+}
+
 interface FakeForgeState {
   issueState: string
   issueTitle: string
   issueLabels: string[]
   issueBody: string
   issueAuthor: string
+  extraIssues: Record<string, FakeIssueRecord>
+  nextIssueNumber: number
+  createdIssues: Array<{ ref: string; title: string; body: string; labels: string[] }>
   closedIssues: Array<{ target: string; comment?: string }>
   failIssueView?: boolean
   failIssueComment?: boolean
   failIssueClose?: boolean
+  failIssueCloseTarget?: string
   prNumber: number
   prState: "OPEN" | "CLOSED" | "MERGED"
   prLabels: string[]
@@ -121,7 +133,7 @@ function buildFakeForge(
   return async (command, args, options) => {
     state.commands.push({ command, args, cwd: options?.cwd })
     if (command === "git") return handleGit(sourceRepo, remoteUrl, state, args, options?.cwd)
-    if (command === "gh") return handleGithub(args, state)
+    if (command === "gh" || command === "gt") return handleGithub(args, state, command)
     return fail(`unexpected command ${command}`)
   }
 }
@@ -175,7 +187,25 @@ function handleGit(
   return fail(`unexpected git command: ${args.join(" ")}`)
 }
 
-function handleGithub(args: readonly string[], state: FakeForgeState): CommandResult {
+function findExtraIssueKey(
+  extraIssues: Record<string, FakeIssueRecord>,
+  target: string,
+  cli: string,
+): string | undefined {
+  const forgePrefix = cli === "gt" ? "gitea:" : "github:"
+  const keys = Object.keys(extraIssues)
+  const matchesTarget = (rawRef: string) => {
+    const num = rawRef.split("#")[1]
+    return target === rawRef || target.endsWith(`/issues/${num}`)
+  }
+  const forgeSpecific = keys.find(
+    (key) => key.startsWith(forgePrefix) && matchesTarget(key.slice(forgePrefix.length)),
+  )
+  if (forgeSpecific) return forgeSpecific
+  return keys.find((key) => !key.includes(":") && matchesTarget(key))
+}
+
+function handleGithub(args: readonly string[], state: FakeForgeState, cli = "gh"): CommandResult {
   if (args[0] === FORGE_API && args[1] === FORGE_API_USER_ENDPOINT) {
     return ok(JSON.stringify({ login: TEST_BOT_AUTHOR }))
   }
@@ -205,15 +235,39 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     state.issueComments = state.issueCommentRecords.map((entry) => entry.body)
     return ok(JSON.stringify({ id: target.id }))
   }
+  if (args[0] === "issue" && args[1] === "create") {
+    const titleIndex = args.indexOf("--title")
+    const bodyIndex = args.indexOf("--body")
+    const title = titleIndex >= 0 ? (args[titleIndex + 1] ?? "") : ""
+    const body = bodyIndex >= 0 ? (args[bodyIndex + 1] ?? "") : ""
+    const labels: string[] = []
+    for (let index = 0; index < args.length; index += 1) {
+      if (args[index] === "--label" && args[index + 1]) labels.push(args[index + 1]!)
+    }
+    const number = state.nextIssueNumber++
+    const ref = `${TEST_REPO_LABEL}#${number}`
+    const url = `https://github.com/${TEST_REPO_LABEL}/issues/${number}`
+    state.createdIssues.push({ ref, title, body, labels })
+    state.extraIssues[ref] = {
+      state: "OPEN",
+      title,
+      labels,
+      body,
+      author: TEST_BOT_AUTHOR,
+    }
+    return ok(`${url}\n`)
+  }
   if (args[0] === "issue" && args[1] === "view") {
     if (state.failIssueView) return fail("network down")
+    const matchedKey = findExtraIssueKey(state.extraIssues, args[2] ?? "", cli)
+    const record = matchedKey ? state.extraIssues[matchedKey] : undefined
     return ok(
       JSON.stringify({
-        state: state.issueState,
-        title: state.issueTitle,
-        labels: state.issueLabels,
-        body: state.issueBody,
-        author: { login: state.issueAuthor },
+        state: record?.state ?? state.issueState,
+        title: record?.title ?? state.issueTitle,
+        labels: record?.labels ?? state.issueLabels,
+        body: record?.body ?? state.issueBody,
+        author: { login: record?.author ?? state.issueAuthor },
       }),
     )
   }
@@ -228,13 +282,21 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     return ok("")
   }
   if (args[0] === "issue" && args[1] === "close") {
-    if (state.failIssueClose) return fail("close failed")
+    const target = args[2] ?? ""
+    if (state.failIssueClose || (state.failIssueCloseTarget && target.includes(state.failIssueCloseTarget))) {
+      return fail("close failed")
+    }
     const commentIndex = args.indexOf("--comment")
     state.closedIssues.push({
-      target: args[2] ?? "",
+      target,
       comment: commentIndex >= 0 ? args[commentIndex + 1] : undefined,
     })
-    state.issueState = "CLOSED"
+    const matchedKey = findExtraIssueKey(state.extraIssues, target, cli)
+    if (matchedKey) {
+      state.extraIssues[matchedKey]!.state = "CLOSED"
+    } else {
+      state.issueState = "CLOSED"
+    }
     return ok("")
   }
   if (args[0] === "pr" && args[1] === "create") {
@@ -292,6 +354,9 @@ function createHarness(input: HarnessInput = {}) {
     issueLabels: [],
     issueBody: "Ship widget\n\n- [ ] Build widget",
     issueAuthor: "owner",
+    extraIssues: {},
+    nextIssueNumber: 90,
+    createdIssues: [],
     closedIssues: [],
     prNumber: 7,
     prState: "OPEN",
@@ -1027,19 +1092,6 @@ describe("task service session isolation", () => {
   test("hydrates bot-owned state comments, ignores spoofed comments, and closes with custom report", async () => {
     const harness = createHarness()
     try {
-      await expect(
-        harness.service.start(
-          { create: { title: "New", body: "Spec" } },
-          { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
-        ),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(
-        harness.service.start(
-          { issues: [TEST_ISSUE_URL, TEST_OTHER_TASK_REF] },
-          { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
-        ),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-
       await startTask(harness)
       await harness.service.todo(
         { action: TODO_ACTION_ADD, title: "Add tests" },
@@ -1170,6 +1222,165 @@ describe("task service session isolation", () => {
       harness.state.failIssueClose = false
       await harness.service.finish({ sessionID: "after-close-fail" })
       expect((await harness.service.loadState("after-close-fail"))?.stage).toBe(STAGE_FINISHED)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("creates task issues via start(create) and surfaces recovery info on post-create failure", async () => {
+    const harness = createHarness()
+    try {
+      const ctx = { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT }
+      await expect(
+        harness.service.start({ issue: TEST_ISSUE_URL, create: { title: "Dup", body: "Spec" } }, ctx),
+      ).rejects.toThrow(/cannot combine create/)
+      await expect(
+        harness.service.start({ create: { title: "Bad branch", body: "Spec" }, branch: "bad..branch" }, ctx),
+      ).rejects.toThrow(/invalid branch name/)
+      expect(harness.state.createdIssues).toHaveLength(0)
+
+      await harness.service.start(
+        { create: { title: "Build search", body: "Scope\n\n- [ ] Add index", labels: ["feature"] }, repos: [harness.sourceRepo] },
+        { sessionID: TEST_SESSION_ID, agent: "plan" },
+      )
+      expect(harness.state.createdIssues).toEqual([
+        { ref: `${TEST_REPO_LABEL}#90`, title: "Build search", body: "Scope\n\n- [ ] Add index", labels: ["feature"] },
+      ])
+      const created = await harness.service.loadState(TEST_SESSION_ID)
+      expect(created?.taskRef).toBe(`${TEST_REPO_LABEL}#90`)
+      expect(created?.branch).toBe("90-build-search")
+      expect(created?.worktrees).toHaveLength(0)
+      expect(created?.todos?.map((todo) => todo.title)).toEqual(["Add index"])
+      expect(created?.issueSnapshot?.author).toBe(TEST_BOT_AUTHOR)
+
+      await harness.service.plan({ plan: "Build search plan" }, ctx)
+      await harness.service.todo(
+        { action: TODO_ACTION_UPDATE, id: TEST_TODO_ID_1, status: TODO_STATUS_DONE, evidence: "test pass" },
+        { sessionID: TEST_SESSION_ID },
+      )
+      harness.state.extraIssues[`${TEST_REPO_LABEL}#90`]!.body = "Scope\n\n- [x] Add index"
+      await harness.service.finish({ sessionID: TEST_SESSION_ID })
+      expect(harness.state.closedIssues.map((entry) => entry.target)).toEqual([
+        `https://github.com/${TEST_REPO_LABEL}/issues/90`,
+      ])
+
+      // Failure after createIssue surfaces the created issue ref so the caller can resume instead of duplicating.
+      harness.state.failIssueView = true
+      await expect(
+        harness.service.start(
+          { create: { title: "Retryable", body: "Spec" }, repos: [harness.sourceRepo] },
+          { sessionID: "post-create-fail", agent: "plan" },
+        ),
+      ).rejects.toThrow(/created issue acme\/widget#91 .*resume with issue "acme\/widget#91"/)
+      harness.state.failIssueView = false
+      await harness.service.start(
+        { issue: `${TEST_REPO_LABEL}#91`, repos: [harness.sourceRepo] },
+        { sessionID: "post-create-fail", agent: "plan" },
+      )
+      expect((await harness.service.loadState("post-create-fail"))?.taskRef).toBe(`${TEST_REPO_LABEL}#91`)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("links multiple issues across forges, hydrates newly attached todos, and recovers partial close in a fresh session", async () => {
+    const harness = createHarness({ task: { giteaHosts: ["gitea.example.test"] } })
+    try {
+      const secondaryRef = `${TEST_REPO_LABEL}#43`
+      const giteaSameRefUrl = `https://gitea.example.test/${TEST_REPO_LABEL}/issues/42`
+      const tertiaryRef = `${TEST_REPO_LABEL}#44`
+      const makeIssue = (title: string, body: string): FakeIssueRecord => ({
+        state: "OPEN", title, labels: [], body, author: TEST_OTHER_AUTHOR,
+      })
+      harness.state.extraIssues[secondaryRef] = makeIssue("Update docs", "Docs\n\n- [ ] Build widget\n- [ ] Document widget")
+      harness.state.extraIssues[`gitea:${TEST_REPO_LABEL}#42`] = makeIssue("Gitea mirror", "Mirror\n\n- [ ] Sync mirror")
+      harness.state.extraIssues[tertiaryRef] = makeIssue("Followup", "Extra\n\n- [ ] Build widget\n- [ ] Verify rollout")
+      await expect(
+        harness.service.start({ issues: [] }, { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT }),
+      ).rejects.toThrow(/at least one issue reference/)
+
+      // Same owner/repo#42 on GitHub and Gitea stay distinct instead of collapsing.
+      await harness.service.start(
+        { issues: [TEST_ISSUE_URL, secondaryRef, giteaSameRefUrl, TEST_ISSUE_URL], repos: [harness.sourceRepo] },
+        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const started = await harness.service.loadState(TEST_SESSION_ID)
+      expect(started?.taskRef).toBe(`${TEST_REPO_LABEL}#42`)
+      expect(started?.relatedIssues?.map((i) => `${i.issueForge}:${i.taskRef}`)).toEqual([
+        `github:${secondaryRef}`, `gitea:${TEST_REPO_LABEL}#42`,
+      ])
+      expect(started?.todos?.map((t) => t.title)).toEqual(["Build widget", "Document widget", "Sync mirror"])
+
+      // Hydrating while attaching a new issue preserves existing todo IDs/statuses and seeds new items.
+      await harness.service.todo(
+        { action: TODO_ACTION_UPDATE, id: TEST_TODO_ID_1, status: TODO_STATUS_DONE, evidence: "checked" },
+        { sessionID: TEST_SESSION_ID },
+      )
+      await harness.service.start(
+        { issues: [TEST_ISSUE_URL, tertiaryRef], repos: [harness.sourceRepo] },
+        { sessionID: "hydrated-multi", agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const hydrated = await harness.service.loadState("hydrated-multi")
+      expect(hydrated?.todos?.find((t) => t.id === TEST_TODO_ID_1)?.status).toBe(TODO_STATUS_DONE)
+      expect(hydrated?.todos?.map((t) => `${t.id}:${t.title}`)).toEqual([
+        "T1:Build widget", "T2:Document widget", "T3:Sync mirror", "T4:Verify rollout",
+      ])
+
+      harness.state.extraIssues[secondaryRef]!.body = "Docs edited\n\n- [ ] Build widget\n- [ ] Document widget"
+      const statusText = await harness.service.status({ sessionID: "hydrated-multi" })
+      expect(statusText).toContain(`Related issues: ${secondaryRef}`)
+      expect(statusText).toContain(`### Related Issue: ${secondaryRef}`)
+      expect(statusText).toContain("Spec drift:")
+
+      await harness.service.plan({ plan: "Ship widget and docs" }, { sessionID: "hydrated-multi" })
+      await harness.service.openPullRequest(
+        { title: "Widget + docs", body: "Complete", todoIds: ["T2", "T3", "T4"] },
+        { sessionID: "hydrated-multi" },
+      )
+      expect(harness.state.prBody).toContain(`Auto-Task: ${TEST_REPO_LABEL}#42`)
+      expect(harness.state.prBody).toContain(
+        `${ISSUE_REF_PREFIX}: ${secondaryRef}, ${giteaSameRefUrl}, ${tertiaryRef}`,
+      )
+
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "Looks good" },
+        { sessionID: "hydrated-multi", agent: TEST_REVIEWER_AGENT },
+      )
+      harness.state.extraIssues[secondaryRef]!.labels = ["needs-human"]
+      await expect(harness.service.merge({ sessionID: "hydrated-multi" })).rejects.toThrow(
+        /related issue .* has label needs-human/,
+      )
+      harness.state.extraIssues[secondaryRef]!.labels = []
+      await harness.service.merge({ sessionID: "hydrated-multi" })
+
+      // Finish checks checklists across all linked issues and closes related issues before primary.
+      harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
+      await expect(harness.service.finish({ sessionID: "hydrated-multi" })).rejects.toThrow(
+        /acme\/widget#43 has unchecked checklist items/,
+      )
+      harness.state.extraIssues[secondaryRef]!.body = "Docs\n\n- [x] Build widget\n- [x] Document widget"
+      harness.state.extraIssues[`gitea:${TEST_REPO_LABEL}#42`]!.body = "Mirror\n\n- [x] Sync mirror"
+      harness.state.extraIssues[tertiaryRef]!.body = "Extra\n\n- [x] Build widget\n- [x] Verify rollout"
+      harness.state.failIssueCloseTarget = "44"
+      await expect(harness.service.finish({ sessionID: "hydrated-multi" })).rejects.toThrow(/close failed/)
+      expect(harness.state.issueState).toBe("OPEN")
+      expect(harness.state.closedIssues.map((e) => e.target)).toEqual([
+        `https://github.com/${TEST_REPO_LABEL}/issues/43`, `${TEST_REPO_LABEL}#42`,
+      ])
+
+      harness.state.failIssueCloseTarget = undefined
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL, repos: [harness.sourceRepo] },
+        { sessionID: "fresh-recovery", agent: TEST_IMPLEMENTER_AGENT },
+      )
+      await harness.service.finish({ sessionID: "fresh-recovery" })
+      expect(harness.state.closedIssues.map((e) => e.target)).toEqual([
+        `https://github.com/${TEST_REPO_LABEL}/issues/43`,
+        `${TEST_REPO_LABEL}#42`,
+        `https://github.com/${TEST_REPO_LABEL}/issues/44`,
+        TEST_ISSUE_URL,
+      ])
+      expect((await harness.service.loadState("fresh-recovery"))?.stage).toBe(STAGE_FINISHED)
     } finally {
       harness.cleanup()
     }

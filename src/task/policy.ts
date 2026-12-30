@@ -21,6 +21,7 @@ import {
   HUNK_HEADER_PATTERN,
   HUNK_HEADER_PREFIX,
   INVALID_QUOTED_PATH_MESSAGE,
+  ISSUE_REF_PREFIX,
   ISSUE_SNAPSHOT_AUTHOR_LABEL,
   ISSUE_SNAPSHOT_BODY_LABEL,
   ISSUE_SNAPSHOT_DRIFT_LABEL,
@@ -656,16 +657,44 @@ export function formatReviewComment(input: {
   return `${AUTO_REVIEW_PREFIX}: ${input.sha}${NOTE_SEPARATOR}${body}${NOTE_SEPARATOR}${verdictLine}`
 }
 
-/** Adds the `Auto-Task: <taskRef>` marker line to a PR body when it is missing. */
-export function formatPullRequestBody(body: string, taskRef: string): string {
+/** Adds the `Auto-Task: <taskRef>` marker line and optional `Refs:` line for related issues. */
+export function formatPullRequestBody(
+  body: string,
+  taskRef: string,
+  relatedTaskRefs?: readonly string[],
+): string {
   const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
   const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
+  let formatted: string
   if (markers.length > 0) {
-    if (markers.length === 1 && markers[0] === marker) return body
-    throw new HarnessError(`pull request body must contain only the marker line '${marker}'`)
+    if (markers.length !== 1 || markers[0] !== marker) {
+      throw new HarnessError(`pull request body must contain only the marker line '${marker}'`)
+    }
+    formatted = body
+  } else {
+    const trimmed = body.trimEnd()
+    formatted = trimmed.length > 0 ? `${trimmed}${NOTE_SEPARATOR}${marker}` : marker
   }
-  const trimmed = body.trimEnd()
-  return trimmed.length > 0 ? `${trimmed}${NOTE_SEPARATOR}${marker}` : marker
+  const uniqueRelated = [...new Set((relatedTaskRefs ?? []).map((ref) => ref.trim()))].filter(
+    (ref) => ref.length > 0 && ref !== taskRef,
+  )
+  if (uniqueRelated.length === 0) return formatted
+  const mentioned = new Set(
+    splitLines(formatted)
+      .filter((line) => line.startsWith(`${ISSUE_REF_PREFIX}:`))
+      .flatMap((line) =>
+        line
+          .slice(`${ISSUE_REF_PREFIX}:`.length)
+          .split(/[,\s]+/)
+          .map((token) => token.trim())
+          .filter(Boolean),
+      ),
+  )
+  const missing = uniqueRelated.filter((ref) => !mentioned.has(ref))
+  if (missing.length === 0) return formatted
+  const trimmed = formatted.trimEnd()
+  const separator = trimmed.endsWith(marker) ? "\n" : NOTE_SEPARATOR
+  return `${trimmed}${separator}${ISSUE_REF_PREFIX}: ${missing.join(", ")}`
 }
 
 /** Reports why a PR body lacks the single expected task marker line, or undefined when it is valid. */
