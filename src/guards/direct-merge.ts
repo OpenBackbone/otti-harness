@@ -22,84 +22,71 @@ interface SubstitutionFrame {
 }
 
 /**
- * Splits a shell command line into simple commands at unquoted separators
- * (`;`, `&`, `|`, newlines, parentheses, redirections, backticks and `$(...)`).
- * Single quotes keep their contents literal; double quotes and backslashes
- * escape the next character. This is tokenisation for the merge guard only,
- * not expansion: `$VAR` tokens stay as written.
+ * Single-pass shell tokeniser for the merge guard: splits a command line into
+ * simple commands at unquoted separators (`;`, `&`, `|`, newlines,
+ * parentheses, redirections, backticks and `$(...)`), removing quotes and
+ * escapes. This is tokenisation only, not expansion: `$VAR` tokens stay as
+ * written. The scanner state lives on the instance so each character class
+ * reads as one small method.
  */
-function splitShellCommands(command: string): ShellCommand[] {
-  const commands: ShellCommand[] = []
-  const substitutions: SubstitutionFrame[] = []
-  let argv: ShellCommand = []
-  let token = ""
-  let tokenStarted = false
-  let quote: "'" | '"' | undefined
+class ShellCommandSplitter {
+  private readonly commands: ShellCommand[] = []
+  private readonly substitutions: SubstitutionFrame[] = []
+  private argv: ShellCommand = []
+  private token = ""
+  private tokenStarted = false
+  private quote: "'" | '"' | undefined
+  private source = ""
+  private index = 0
 
-  const endToken = (): void => {
-    if (!tokenStarted) return
-    argv.push(token)
-    token = ""
-    tokenStarted = false
-  }
-  const endCommand = (): void => {
-    endToken()
-    if (argv.length === 0) return
-    commands.push(argv)
-    argv = []
-  }
-  // Inside a substitution the outer quote no longer applies: `$(...)` within
-  // double quotes still splits words, so the saved quote resumes at the close.
-  const openSubstitution = (kind: SubstitutionFrame["kind"], savedQuote: SubstitutionFrame["savedQuote"]): void => {
-    endCommand()
-    substitutions.push({ kind, savedQuote })
-    quote = undefined
-  }
-  const closeSubstitution = (kind: SubstitutionFrame["kind"]): boolean => {
-    const frame = substitutions.at(-1)
-    if (frame === undefined || frame.kind !== kind) return false
-    endCommand()
-    substitutions.pop()
-    quote = frame.savedQuote
-    return true
+  /** Tokenises one command line into its simple commands. */
+  split(source: string): ShellCommand[] {
+    this.source = source
+    while (this.index < this.source.length) this.readNextCharacter()
+    this.endCommand()
+    return this.commands
   }
 
-  for (let index = 0; index < command.length; index += 1) {
-    const character = command[index]
-    if (quote === "'") {
-      if (character === "'") quote = undefined
-      else token += character
-      continue
+  private readNextCharacter(): void {
+    const character = this.source[this.index]
+    this.index += 1
+    if (this.quote === "'") this.readSingleQuotedCharacter(character)
+    else if (character === "\\") this.readEscapedCharacter()
+    else if (this.quote === '"') this.readDoubleQuotedCharacter(character)
+    else this.readUnquotedCharacter(character)
+  }
+
+  private readSingleQuotedCharacter(character: string): void {
+    if (character === "'") this.quote = undefined
+    else this.appendCharacter(character)
+  }
+
+  private readEscapedCharacter(): void {
+    const escaped = this.source[this.index]
+    if (escaped === undefined) return
+    this.appendCharacter(escaped)
+    this.index += 1
+  }
+
+  private readDoubleQuotedCharacter(character: string): void {
+    if (character === '"') this.quote = undefined
+    else if (character === "$" && this.source[this.index] === "(") {
+      this.openSubstitution("substitution", '"')
+      this.index += 1
     }
-    if (character === "\\") {
-      const escaped = command[index + 1]
-      if (escaped !== undefined) {
-        token += escaped
-        tokenStarted = true
-        index += 1
-      }
-      continue
-    }
-    if (quote === '"') {
-      if (character === '"') quote = undefined
-      else if (character === "$" && command[index + 1] === "(") {
-        openSubstitution("substitution", '"')
-        index += 1
-      } else if (character === "`") openSubstitution("backtick", '"')
-      else {
-        token += character
-        tokenStarted = true
-      }
-      continue
-    }
+    else if (character === "`") this.openSubstitution("backtick", '"')
+    else this.appendCharacter(character)
+  }
+
+  private readUnquotedCharacter(character: string): void {
     switch (character) {
       case "'":
-        quote = "'"
-        tokenStarted = true
+        this.quote = "'"
+        this.tokenStarted = true
         break
       case '"':
-        quote = '"'
-        tokenStarted = true
+        this.quote = '"'
+        this.tokenStarted = true
         break
       case ";":
       case "&":
@@ -107,68 +94,110 @@ function splitShellCommands(command: string): ShellCommand[] {
       case "\n":
       case "<":
       case ">":
-        endCommand()
+        this.endCommand()
         break
       case "(":
-        endCommand()
-        substitutions.push({ kind: "subshell", savedQuote: undefined })
+        this.endCommand()
+        this.substitutions.push({ kind: "subshell", savedQuote: undefined })
         break
-      case ")": {
-        // A subshell close must not pop an enclosing substitution frame, or
-        // the commands after it are swallowed as quoted text.
-        const frame = substitutions.at(-1)
-        if (frame?.kind === "subshell" || frame?.kind === "substitution") {
-          endCommand()
-          substitutions.pop()
-          quote = frame.savedQuote
-        } else endCommand()
+      case ")":
+        this.closeParenthesis()
         break
-      }
       case "`":
-        if (!closeSubstitution("backtick")) openSubstitution("backtick", undefined)
+        if (!this.closeSubstitution("backtick")) this.openSubstitution("backtick", undefined)
         break
       case "{":
-        // Brace groups are reserved words: only recognised at command position
-        // and followed by a separator. Elsewhere (`echo {a,b}`) they are data.
-        if (
-          argv.length === 0 &&
-          !tokenStarted &&
-          (command[index + 1] === undefined || /[\s;&|]/.test(command[index + 1]))
-        ) {
-          endCommand()
-        } else {
-          token += character
-          tokenStarted = true
-        }
+        this.readBraceCharacter(character, true)
         break
       case "}":
-        if (argv.length === 0 && !tokenStarted) endCommand()
-        else {
-          token += character
-          tokenStarted = true
-        }
+        this.readBraceCharacter(character, false)
         break
       case "$":
-        if (command[index + 1] === "(") {
-          openSubstitution("substitution", undefined)
-          index += 1
-        } else {
-          token += character
-          tokenStarted = true
-        }
+        this.readDollarCharacter()
         break
       case " ":
       case "\t":
       case "\r":
-        endToken()
+        this.endToken()
         break
       default:
-        token += character
-        tokenStarted = true
+        this.appendCharacter(character)
     }
   }
-  endCommand()
-  return commands
+
+  private readDollarCharacter(): void {
+    if (this.source[this.index] !== "(") {
+      this.appendCharacter("$")
+      return
+    }
+    this.openSubstitution("substitution", undefined)
+    this.index += 1
+  }
+
+  private readBraceCharacter(character: string, opening: boolean): void {
+    // Brace groups are reserved words: `{` needs command position plus a
+    // following separator, `}` needs command position. Elsewhere the brace
+    // is an ordinary argument character (`echo {a,b}`).
+    const atCommandPosition = this.argv.length === 0 && !this.tokenStarted
+    const followedBySeparator =
+      this.source[this.index] === undefined || /[\s;&|]/.test(this.source[this.index])
+    if (atCommandPosition && (!opening || followedBySeparator)) this.endCommand()
+    else this.appendCharacter(character)
+  }
+
+  private appendCharacter(character: string): void {
+    this.token += character
+    this.tokenStarted = true
+  }
+
+  private endToken(): void {
+    if (!this.tokenStarted) return
+    this.argv.push(this.token)
+    this.token = ""
+    this.tokenStarted = false
+  }
+
+  private endCommand(): void {
+    this.endToken()
+    if (this.argv.length === 0) return
+    this.commands.push(this.argv)
+    this.argv = []
+  }
+
+  // Inside a substitution the outer quote no longer applies: `$(...)` within
+  // double quotes still splits words, so the saved quote resumes at the close.
+  private openSubstitution(kind: SubstitutionFrame["kind"], savedQuote: SubstitutionFrame["savedQuote"]): void {
+    this.endCommand()
+    this.substitutions.push({ kind, savedQuote })
+    this.quote = undefined
+  }
+
+  private closeSubstitution(kind: SubstitutionFrame["kind"]): boolean {
+    const frame = this.substitutions.at(-1)
+    if (frame === undefined || frame.kind !== kind) return false
+    this.endCommand()
+    this.substitutions.pop()
+    this.quote = frame.savedQuote
+    return true
+  }
+
+  private closeParenthesis(): void {
+    // A subshell close must not pop an enclosing substitution frame, or the
+    // commands after it are swallowed as quoted text.
+    const frame = this.substitutions.at(-1)
+    if (frame?.kind === "subshell" || frame?.kind === "substitution") {
+      this.endCommand()
+      this.substitutions.pop()
+      this.quote = frame.savedQuote
+      return
+    }
+    this.endCommand()
+  }
+}
+
+/** Splits a shell command line into simple commands; see ShellCommandSplitter. */
+function splitShellCommands(command: string): ShellCommand[] {
+  return new ShellCommandSplitter().split(command)
 }
 
 /**
