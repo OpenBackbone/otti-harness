@@ -778,6 +778,29 @@ describe("policy", () => {
     expect(planGh(["run", "rerun", "51290535458"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(planGh(["run", "cancel", "51290535458"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(planGh(["release", "delete", "v0.4.0"], giteaRemote)).toMatchObject({ access: "deny" });
+    expect(planGt(["run", "view", "1906"], giteaRemote)).toMatchObject({ access: "read", use: "read", selection: true });
+    expect(planGt(["workflow", "list"], giteaRemote)).toMatchObject({ access: "read", use: "read", selection: true });
+    expect(planGt(["run", "rerun", "1906", "--failed"], giteaRemote)).toMatchObject({
+      access: "write",
+      use: "write",
+      selection: true,
+    });
+    expect(planGh(["run", "rerun", "51290535458", "--failed", "--failed=false"], giteaRemote)).toMatchObject({
+      access: "deny",
+    });
+    expect(planGh(["run", "rerun", "51290535458", "--", "--failed"], giteaRemote)).toMatchObject({ access: "deny" });
+    expect(planGt(["run", "rerun", "1906", "--failed=true"], giteaRemote)).toMatchObject({
+      access: "write",
+      use: "write",
+      selection: true,
+    });
+    expect(planGt(["run", "rerun", "1906", "--failed", "--failed=false"], giteaRemote)).toMatchObject({
+      access: "deny",
+    });
+    expect(planGt(["run", "rerun", "1906", "--", "--failed"], giteaRemote)).toMatchObject({ access: "deny" });
+    expect(planGt(["run", "rerun", "1906", "--job", "--failed"], giteaRemote)).toMatchObject({ access: "deny" });
+    expect(planGt(["run", "rerun", "1906"], giteaRemote)).toMatchObject({ access: "deny" });
+    expect(planGt(["run", "cancel", "1906"], giteaRemote)).toMatchObject({ access: "deny" });
   });
 });
 
