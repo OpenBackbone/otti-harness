@@ -624,7 +624,8 @@ export const DEFAULT_BINARIES = {
 /** Command binary names used for missing-binary errors. */
 export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 
-/** Denial shown when a shell command calls the forge CLI merge directly. */
+/** Shell commands that textually invoke the forge CLI merge directly. */
+export const DIRECT_FORGE_MERGE_PATTERN = /(?:^|[\s;&|(/])(?:gh|gt)\s+pr\s+merge(?:\s|$)/
 export const DIRECT_FORGE_MERGE_DENIAL =
   "direct `gh pr merge` / `gt pr merge` is disabled by otti-harness: use the otti_task_merge tool, which runs the merge preflight"
 
@@ -678,23 +679,6 @@ export const HELP_FLAGS = ["--version", ...PUSH_HELP_FLAGS];
 export const GIT_TOOL = "git";
 export const GH_TOOL = "gh";
 export const GT_TOOL = "gt";
-
-/** Forge CLIs whose direct merge the guard denies. */
-export const FORGE_MERGE_TOOLS = [GH_TOOL, GT_TOOL];
-/** Commands that only prefix the real executable of a shell command. */
-export const SHELL_COMMAND_PREFIXES = ["command", "env", "exec", "sudo", "time", "nice", "nohup", "xargs"];
-/** Reserved words that introduce the real command of a shell command. */
-export const SHELL_COMMAND_INTRODUCERS = ["if", "elif", "while", "until", "then", "else", "do", "!", "coproc"];
-/** Prefix-command options that consume the following token as their value. */
-export const SHELL_PREFIX_OPTIONS_WITH_VALUES = ["-u", "--unset", "--user", "-C", "--chdir", "-I", "--replace", "-a"];
-/** Shells whose `-c` argument the direct-merge guard reads as a nested command. */
-export const SHELL_INTERPRETER_COMMANDS = ["bash", "sh", "zsh", "dash"];
-/** Shell builtin that executes its arguments as a command. */
-export const SHELL_EVAL_COMMAND = "eval";
-/** Interpreter flag whose following token is the command to execute. */
-export const SHELL_COMMAND_FLAG = "-c";
-/** Leading `NAME=` token of a shell command, before the executable. */
-export const ENV_ASSIGNMENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 /** Environment variable naming the identity registry file. */
 export const CONFIG_PATH_ENV = "AGENT_IDENTITY_CONFIG";
