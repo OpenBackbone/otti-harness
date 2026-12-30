@@ -11,8 +11,8 @@ identity layer, and bundled coding rules.
   runner interface; `src/errors.ts` and `src/validation.ts` hold the shared
   error type and the plain-record guard.
 - `src/task/` is the task workflow: pure state transitions (`workflow.ts`),
-  policy checks (`policy.ts`), merge-preflight checks shared with the
-  identity layer (`preflight.ts`), forge adapters (`forge.ts`), git helpers
+  policy checks (`policy.ts`), merge-preflight checks (`preflight.ts`, also
+  used by the identity merge guard), forge adapters (`forge.ts`), git helpers
   (`git.ts`), storage (`store.ts`), the versioned state-comment codec
   (`state-comment.ts`), session instructions and prompt-asset loading
   (`instructions.ts`), the service that joins them (`service.ts`), and tool
@@ -25,8 +25,9 @@ identity layer, and bundled coding rules.
   workspace, remote, and git helpers (`workspace.ts`, `remote.ts`, `git.ts`),
   wrapper runtime and workspace sync (`runtime.ts`, `sync.ts`), the
   `agent-identity` CLI and wrapper entry points (`cli.ts`, `command-line.ts`,
-  `agent-exec.ts`), push, PR, issue, and merge guards (`push-guard.ts`,
-  `pr-guard.ts`, `issue-guard.ts`, `merge-guard.ts`, `merge-api.ts`), registry
+  `agent-exec.ts`), wrapper command planning (`policy.ts`), push, PR, issue,
+  and merge guards (`push-guard.ts`, `pr-guard.ts`, `issue-guard.ts`,
+  `merge-guard.ts`, `merge-api.ts`), registry
   `check` and `migrate`, and forge credential providers (`providers/`).
   `src/identity/README.md` diagrams the layer.
 - Coding-rules and task prompt assets live in `src/task/prompts/` and are
@@ -37,8 +38,8 @@ identity layer, and bundled coding rules.
 
 - Every user- or workspace-specific value is a plugin option; code carries
   only generic defaults and named constants.
-- Unknown option keys are rejected in every section; map-shaped options
-  (reviewer agents, repository protected paths) keep arbitrary keys.
+- Unknown option keys are rejected in every section; map-shaped sections
+  take caller keys, subject to safe-key validation for list maps.
 - Do not add a dependency for something the standard library or the plugin API
   already provides.
 - Run `bun test` and `bun run typecheck` before delivering.
