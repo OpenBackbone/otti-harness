@@ -28,6 +28,7 @@ import {
   CONFIG_PATH_ENV,
   DEFAULT_BRANCH,
   DEFAULT_GENERATED_PATHS,
+  DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_NEEDS_HUMAN_LABELS,
   DEFAULT_PRIOR_ART_HEADING,
@@ -2172,12 +2173,12 @@ describe("workspace path overrides", () => {
 describe("identity workspace root", () => {
   test("finds the registry root above a linked-worktree session directory", async () => {
     await withTemporaryDirectory(async (root) => {
-      const registry = join(root, ".opencode", REGISTRY_FILE_NAME);
+      const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
       mkdirSync(dirname(registry), { recursive: true });
       writeFileSync(registry, "");
       const worktree = join(root, ".worktrees", "task", "repo", "nested");
       mkdirSync(worktree, { recursive: true });
-      const registryPath = join(".opencode", REGISTRY_FILE_NAME);
+      const registryPath = DEFAULT_IDENTITY_REGISTRY_PATH;
       expect(getIdentityWorkspaceRoot(worktree, registryPath)).toBe(root);
       expect(getIdentityWorkspaceRoot(root, registryPath)).toBe(root);
     });
@@ -2187,7 +2188,16 @@ describe("identity workspace root", () => {
     await withTemporaryDirectory(async (root) => {
       const nested = join(root, "a", "b");
       mkdirSync(nested, { recursive: true });
-      expect(getIdentityWorkspaceRoot(nested, join(".opencode", REGISTRY_FILE_NAME))).toBe(nested);
+      expect(getIdentityWorkspaceRoot(nested, DEFAULT_IDENTITY_REGISTRY_PATH)).toBe(nested);
+    });
+  });
+
+  test("returns the session directory for absolute registry paths", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
+      mkdirSync(dirname(registry), { recursive: true });
+      writeFileSync(registry, "");
+      expect(getIdentityWorkspaceRoot(root, registry)).toBe(root);
     });
   });
 });

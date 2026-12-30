@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { existsSync, readdirSync, statSync } from "node:fs"
-import { delimiter, dirname, join, resolve } from "node:path"
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
@@ -57,9 +57,9 @@ export function isMainCheckout(workspace: string): boolean {
 
 /** Finds the workspace root holding the identity registry at or above a session directory. */
 export function getIdentityWorkspaceRoot(location: string, registryPath: string): string {
-  const relativePath = registryPath.startsWith(HOME_DIRECTORY_PREFIX)
-    ? registryPath.slice(HOME_DIRECTORY_PREFIX.length)
-    : registryPath
+  // Home-expanded and absolute registry paths do not identify a workspace root.
+  if (isAbsolute(registryPath) || registryPath.startsWith(HOME_DIRECTORY_PREFIX)) return resolve(location)
+  const relativePath = registryPath
   let directory = resolve(location)
   while (true) {
     if (existsSync(join(directory, relativePath))) return directory
