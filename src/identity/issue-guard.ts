@@ -244,7 +244,7 @@ export async function runIssueEditGuard(
     const outcome = await run(
       request.realTool,
       lookupCwd,
-      [FORGE_ISSUE, FORGE_VIEW, target, ...contextArgs, FLAG_JSON, "author"],
+      [FORGE_ISSUE, FORGE_VIEW, ...contextArgs, FLAG_JSON, "author", END_OF_OPTIONS_TOKEN, target],
       request.env,
     );
     if (!outcome.ok) {

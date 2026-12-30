@@ -179,7 +179,7 @@ describe("runIssueEditGuard", () => {
       run,
     );
     expect(calls).toEqual([
-      ["issue", "view", "42", "--repo", "acme/widget", "--host", "https://git.example.test", "--json", "author"],
+      ["issue", "view", "--repo", "acme/widget", "--host", "https://git.example.test", "--json", "author", "--", "42"],
     ]);
 
     await runIssueEditGuard(
@@ -207,13 +207,14 @@ describe("runIssueEditGuard", () => {
     expect(seen[0]?.args).toEqual([
       "issue",
       "view",
-      "1",
       "--cwd",
       "/workspace/agent-repo",
       "--remote",
       "upstream",
       "--json",
       "author",
+      "--",
+      "1",
     ]);
     await expect(
       runIssueEditGuard(
@@ -234,7 +235,9 @@ describe("runIssueEditGuard", () => {
         },
       ),
     ).rejects.toThrow(/authored by owner/);
-    expect(seen[0]?.args).toEqual(["issue", "view", "1", "--json", "author"]);
+    expect(seen.map((entry) => entry.args)).toEqual([
+      ["issue", "view", "--json", "author", "--", "1"],
+    ]);
 
     seen.length = 0;
     await runIssueEditGuard(
@@ -244,7 +247,10 @@ describe("runIssueEditGuard", () => {
         return { ok: true, output: JSON.stringify({ author: "agent-bot" }) };
       },
     );
-    expect(seen[0]?.args).toEqual(["issue", "view", "1", "--json", "author"]);
+    expect(seen.map((entry) => entry.args)).toEqual([
+      ["issue", "view", "--json", "author", "--", "1"],
+      ["issue", "view", "--json", "author", "--", "--cwd=/workspace/human-repo"],
+    ]);
   });
 
   test("refuses owner-authored issues and fails closed on errors", async () => {
