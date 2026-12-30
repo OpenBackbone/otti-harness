@@ -73,6 +73,8 @@ interface FakeForgeState {
   issueAuthor: string
   closedIssues: Array<{ target: string; comment?: string }>
   failIssueView?: boolean
+  failIssueComment?: boolean
+  failIssueClose?: boolean
   prNumber: number
   prState: "OPEN" | "CLOSED" | "MERGED"
   prLabels: string[]
@@ -112,7 +114,7 @@ function buildFakeForge(
 ): CommandRunner {
   return async (command, args, options) => {
     state.commands.push({ command, args, cwd: options?.cwd })
-    if (command === "git") return handleGit(sourceRepo, remoteUrl, state, args)
+    if (command === "git") return handleGit(sourceRepo, remoteUrl, state, args, options?.cwd)
     if (command === "gh") return handleGithub(args, state)
     return fail(`unexpected command ${command}`)
   }
@@ -123,8 +125,12 @@ function handleGit(
   remoteUrl: string | undefined,
   state: FakeForgeState,
   args: readonly string[],
+  cwd?: string,
 ): CommandResult {
-  if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return ok(`${sourceRepo}\n`)
+  if (args[0] === "rev-parse" && args[1] === "--show-toplevel") {
+    const repo = cwd && !cwd.startsWith(sourceRepo) && existsSync(cwd) ? cwd : sourceRepo
+    return ok(`${repo}\n`)
+  }
   if (args[0] === "remote" && args[1] === "get-url") {
     return remoteUrl === undefined ? fail("no origin") : ok(`${remoteUrl}\n`)
   }
@@ -206,6 +212,7 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     )
   }
   if (args[0] === "issue" && args[1] === "comment") {
+    if (state.failIssueComment) return fail("comment failed")
     const bodyIndex = args.indexOf("--body")
     const body = bodyIndex >= 0 ? (args[bodyIndex + 1] ?? "") : ""
     if ((args[2] ?? "").includes("42")) {
@@ -215,6 +222,7 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     return ok("")
   }
   if (args[0] === "issue" && args[1] === "close") {
+    if (state.failIssueClose) return fail("close failed")
     const commentIndex = args.indexOf("--comment")
     state.closedIssues.push({
       target: args[2] ?? "",
@@ -1061,6 +1069,78 @@ describe("task service session isolation", () => {
       ).rejects.toThrow(/finish report must not be empty/)
       await harness.service.finish({ sessionID: TEST_SESSION_ID }, { report: "Shipped cleanly" })
       expect(harness.state.closedIssues).toEqual([{ target: TEST_ISSUE_URL, comment: "Shipped cleanly" }])
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("preserves implementer family, manual oversight, planned repos, plan rollback, and finish retry", async () => {
+    const harness = createHarness()
+    try {
+      const extraRepo = join(harness.root, "extra-repo")
+      mkdirSync(extraRepo, { recursive: true })
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL, repos: [extraRepo] },
+        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+      )
+      await harness.service.setManualMode(true, TEST_SESSION_ID)
+      // Hydrate into a session with a stale stored manual=false and a different model family.
+      await harness.service.setManualMode(false, "resumed-session")
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL },
+        { sessionID: "resumed-session", agent: TEST_REVIEWER_AGENT },
+      )
+      const resumed = await harness.service.loadState("resumed-session")
+      expect(resumed?.implementerFamily).toBe(TEST_FAMILY_A)
+      expect(resumed?.manualMode).toBe(true)
+      expect(resumed?.plannedRepos).toEqual([extraRepo])
+
+      // Plan failure rolls back newly created worktrees and local branches so retry succeeds.
+      harness.state.failIssueComment = true
+      harness.state.localBranchExists = true
+      await expect(
+        harness.service.plan({ plan: "Roll me back" }, { sessionID: "resumed-session" }),
+      ).rejects.toThrow(/comment failed/)
+      expect(existsSync(join(harness.root, ".worktrees", TEST_BRANCH, "extra-repo"))).toBe(false)
+      expect(harness.state.localBranchExists).toBe(false)
+      expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_STARTED)
+
+      harness.state.failIssueComment = false
+      await harness.service.plan({ plan: "Persisted repo plan" }, { sessionID: "resumed-session" })
+      const planned = await harness.service.loadState("resumed-session")
+      expect(planned?.worktrees[0]?.sourceRepo).toBe(extraRepo)
+      expect(planned?.plannedRepos).toBeUndefined()
+
+      await harness.service.openPullRequest(
+        { title: "Widget PR", body: "Done", todoIds: [TEST_TODO_ID_1] },
+        { sessionID: "resumed-session" },
+      )
+      // Original implementer still cannot approve their own PR after different-family hydration.
+      await expect(
+        harness.service.review(
+          { verdict: VERDICT_APPROVE, findings: "Self" },
+          { sessionID: "resumed-session", agent: TEST_IMPLEMENTER_AGENT },
+        ),
+      ).rejects.toThrow(/matches implementer family/)
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "Independent" },
+        { sessionID: "resumed-session", agent: TEST_REVIEWER_AGENT },
+      )
+      // Hydrated manual mode refuses merge despite resumed-session's prior manual=false preference.
+      await expect(harness.service.merge({ sessionID: "resumed-session" })).rejects.toThrow(
+        /manual oversight mode is active/,
+      )
+      await harness.service.setManualMode(false, "resumed-session")
+      await harness.service.merge({ sessionID: "resumed-session" })
+
+      // Finish failure on closeIssue keeps local state retryable so a second finish succeeds.
+      harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
+      harness.state.failIssueClose = true
+      await expect(harness.service.finish({ sessionID: "resumed-session" })).rejects.toThrow(/close failed/)
+      expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_PLANNED)
+      harness.state.failIssueClose = false
+      await harness.service.finish({ sessionID: "resumed-session" })
+      expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_FINISHED)
     } finally {
       harness.cleanup()
     }

@@ -223,6 +223,7 @@ export function parseTaskState(value: unknown): TaskState {
   if (stage === STAGE_FINISHED && value.activePullRequestKey !== undefined) {
     throw new HarnessError("stored task state is invalid: finished task has an active pull request")
   }
+  const plannedRepos = parseOptionalStringArray(value.plannedRepos, "plannedRepos")
   const relatedIssues = parseRelatedIssues(value.relatedIssues)
   const todos = parseTodos(value.todos)
   const notes = parseNotes(value.notes)
@@ -244,6 +245,7 @@ export function parseTaskState(value: unknown): TaskState {
     createdAt: requireString(value.createdAt, "createdAt"),
     updatedAt: requireString(value.updatedAt, "updatedAt"),
   }
+  if (plannedRepos !== undefined) parsed.plannedRepos = plannedRepos
   if (relatedIssues !== undefined) parsed.relatedIssues = relatedIssues
   if (todos !== undefined) parsed.todos = todos
   if (notes !== undefined) parsed.notes = notes

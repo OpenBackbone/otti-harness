@@ -156,6 +156,7 @@ export interface TaskState {
   branch: string
   stage: Stage
   worktrees: WorktreeState[]
+  plannedRepos?: string[]
   plan?: string
   issueSnapshot?: IssueSnapshot
   relatedIssues?: RelatedIssueState[]
@@ -175,6 +176,7 @@ export interface CreateTaskInput {
   issueCwd: string
   branch: string
   worktrees: WorktreeState[]
+  plannedRepos?: string[]
   requirePlan: boolean
   issueSnapshot?: IssueSnapshot
   relatedIssues?: RelatedIssueState[]
@@ -297,6 +299,9 @@ export function createTaskState(input: CreateTaskInput): TaskState {
     implementerFamily: input.implementerFamily,
     createdAt: input.now,
     updatedAt: input.now,
+  }
+  if (input.plannedRepos !== undefined && input.plannedRepos.length > 0) {
+    state.plannedRepos = [...input.plannedRepos]
   }
   if (input.relatedIssues !== undefined && input.relatedIssues.length > 0) {
     state.relatedIssues = [...input.relatedIssues]
@@ -652,8 +657,9 @@ export function applyReplan(
     nextTodos.push(built)
   }
   assertNoActiveImplWithPendingStubs(nextTodos)
+  const { plannedRepos: _cleared, ...rest } = state
   return {
-    ...state,
+    ...rest,
     stage: STAGE_PLANNED,
     plan: trimmedPlan,
     worktrees: mergedWorktrees,

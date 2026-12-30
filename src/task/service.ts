@@ -487,7 +487,6 @@ export class TaskService {
   private readonly getForgeAuthor?: (forge: string, cwd: string) => string | undefined | Promise<string | undefined>
   private readonly compactSession?: (sessionID: string) => Promise<void>
   private readonly now: () => string
-  private readonly pendingRepos = new Map<string, string[]>()
 
   constructor(deps: TaskServiceDeps) {
     this.options = deps.options
@@ -545,19 +544,29 @@ export class TaskService {
           `branch ${input.branch} conflicts with hydrated task branch ${hydrated.branch}`,
         )
       }
-      const nextManualMode = sessionManualMode ?? hydrated.manualMode
+      const nextManualMode =
+        hydrated.manualMode === true || sessionManualMode === true
+          ? true
+          : (sessionManualMode ?? hydrated.manualMode)
+      if (nextManualMode === true && sessionManualMode !== true) {
+        await this.store.saveManualMode(context.sessionID, true)
+      }
+      const nextPlannedRepos =
+        hydrated.worktrees.length === 0 && input.repos !== undefined
+          ? specs.map((spec) => spec.sourceRepo)
+          : hydrated.plannedRepos
       const state: TaskState = {
         ...hydrated,
         issueSnapshot: hydrated.issueSnapshot ?? issue.issueSnapshot,
-        implementerFamily: family ?? hydrated.implementerFamily,
+        // Preserve recorded implementer family across hydration so the original author cannot review their own PR.
+        implementerFamily: hydrated.implementerFamily ?? family,
         manualMode: nextManualMode,
+        ...(nextPlannedRepos !== undefined ? { plannedRepos: nextPlannedRepos } : {}),
         updatedAt: now,
       }
-      if (state.worktrees.length === 0 && input.repos !== undefined) {
-        this.pendingRepos.set(context.sessionID, [...input.repos])
-      }
       await this.store.save(state, context.sessionID)
-      if (nextManualMode !== hydrated.manualMode) await this.syncStateComment(state)
+      const reposChanged = JSON.stringify(nextPlannedRepos) !== JSON.stringify(hydrated.plannedRepos)
+      if (nextManualMode !== hydrated.manualMode || reposChanged) await this.syncStateComment(state)
       return formatTaskSummary(state)
     }
     const branch = resolveBranch(input.branch, issue)
@@ -565,11 +574,8 @@ export class TaskService {
     const worktrees = deferWorktrees
       ? []
       : toWorktreeStates(await this.createWorktrees(specs, branch))
-    if (deferWorktrees && input.repos !== undefined) {
-      this.pendingRepos.set(context.sessionID, [...input.repos])
-    } else {
-      this.pendingRepos.delete(context.sessionID)
-    }
+    const plannedRepos =
+      deferWorktrees && input.repos !== undefined ? specs.map((spec) => spec.sourceRepo) : undefined
     const seededTodos = seedTodosFromSnapshot(issue.issueSnapshot)
     const state = createTaskState({
       taskRef: issue.taskRef,
@@ -577,6 +583,7 @@ export class TaskService {
       issueCwd: issue.issueCwd,
       branch,
       worktrees,
+      plannedRepos,
       requirePlan: deferWorktrees,
       issueSnapshot: issue.issueSnapshot,
       implementerFamily: family,
@@ -604,12 +611,11 @@ export class TaskService {
       throw new HarnessError("task plan requires at least one repository")
     }
     const planTodos = normalizePlanTodos(input.todos)
-    const rememberedRepos = resolved.sessionID ? this.pendingRepos.get(resolved.sessionID) : undefined
     const targetRepoPaths =
       input.repos !== undefined
         ? input.repos
         : state.worktrees.length === 0
-          ? (rememberedRepos ?? [state.issueCwd || "."])
+          ? (state.plannedRepos ?? [state.issueCwd || "."])
           : []
     const specs =
       targetRepoPaths.length > 0
@@ -621,31 +627,33 @@ export class TaskService {
     const previewWorktrees = toWorktreeStates(
       missingSpecs.map((spec) => ({ spec, path: this.resolveWorktreePath(spec, state.branch) })),
     )
-    // Validate plan text, todos, and stub-PR gate before mutating git worktrees or posting comments.
+    // Validate plan text, todos, stub-PR gate, and build family before mutating git worktrees.
     applyReplan(state, trimmedPlan, previewWorktrees, planTodos, now)
-    const createdWorktrees =
-      missingSpecs.length > 0
-        ? toWorktreeStates(await this.createWorktrees(missingSpecs, state.branch))
-        : []
     const buildFamily =
-      context?.agent && context?.sessionID
+      state.implementerFamily === undefined && context?.agent && context?.sessionID
         ? await this.resolveFamily(context.agent, context.sessionID)
         : undefined
-    const replanned = applyReplan(state, trimmedPlan, createdWorktrees, planTodos, now)
-    const updated: TaskState =
-      buildFamily !== undefined ? { ...replanned, implementerFamily: buildFamily } : replanned
-    const comment = formatPlanComment(input.plan)
-    if (state.issueForge !== FORGE_LOCAL) {
-      const forge = createForge(state.issueForge, this.runner)
-      await forge.commentIssue(state.taskRef, comment, {
-        cwd: state.issueCwd,
-        binaries: this.options.binaries,
-      })
+    const created =
+      missingSpecs.length > 0 ? await this.createWorktrees(missingSpecs, state.branch) : []
+    try {
+      const replanned = applyReplan(state, trimmedPlan, toWorktreeStates(created), planTodos, now)
+      const updated: TaskState =
+        buildFamily !== undefined ? { ...replanned, implementerFamily: buildFamily } : replanned
+      const comment = formatPlanComment(input.plan)
+      if (state.issueForge !== FORGE_LOCAL) {
+        const forge = createForge(state.issueForge, this.runner)
+        await forge.commentIssue(state.taskRef, comment, {
+          cwd: state.issueCwd,
+          binaries: this.options.binaries,
+        })
+      }
+      await this.syncStateComment(updated)
+      await this.store.save(updated, resolved.sessionID)
+      return formatTaskSummary(updated)
+    } catch (error) {
+      await this.rollbackWorktrees(created, state.branch)
+      throw error
     }
-    if (resolved.sessionID) this.pendingRepos.delete(resolved.sessionID)
-    await this.store.save(updated, resolved.sessionID)
-    await this.syncStateComment(updated)
-    return formatTaskSummary(updated)
   }
 
   async openPullRequest(input: OpenPullRequestInput, context?: TaskCallContext): Promise<string> {
@@ -805,7 +813,7 @@ export class TaskService {
     let state = resolved.state
     const ownerSessionID = resolved.sessionID ?? context?.sessionID
     const storedManual = ownerSessionID ? await this.store.loadManualMode(ownerSessionID) : undefined
-    const manual = storedManual ?? state.manualMode ?? false
+    const manual = state.manualMode ?? storedManual ?? false
     if (manual) {
       throw new HarnessError(
         "merge refused: manual oversight mode is active (/manual); hand off the approved pull request to the owner or disable manual mode",
@@ -923,7 +931,6 @@ export class TaskService {
       }
     }
     const updated = applyFinished(state, this.now())
-    await this.store.save(updated, resolved.sessionID)
     await this.syncStateComment(updated)
     if (this.options.task.closeIssueOnFinish && updated.issueForge !== FORGE_LOCAL) {
       const forge = createForge(updated.issueForge, this.runner)
@@ -932,6 +939,7 @@ export class TaskService {
         binaries: this.options.binaries,
       })
     }
+    await this.store.save(updated, resolved.sessionID)
     const lines = [formatTaskSummary(updated)]
     if (leftovers.length > 0) lines.push(`Left behind dirty worktrees: ${leftovers.join(", ")}`)
     if (preservedBranches.length > 0) {
@@ -1247,6 +1255,27 @@ export class TaskService {
     }
   }
 
+  private async rollbackWorktrees(
+    created: ReadonlyArray<{ spec: RepoSpec; path: string }>,
+    branch: string,
+  ): Promise<void> {
+    const binaries = this.options.binaries
+    for (const item of [...created].reverse()) {
+      try {
+        if (existsSync(item.path)) {
+          await removeWorktree(this.runner, binaries, item.spec.sourceRepo, item.path)
+        }
+        if (await doesLocalBranchExist(this.runner, binaries, item.spec.sourceRepo, branch)) {
+          await deleteLocalBranch(this.runner, binaries, item.spec.sourceRepo, branch)
+        }
+      } catch (rollbackError) {
+        console.warn(
+          `${LOG_PREFIX} rollback of ${item.path} failed: ${(rollbackError as Error).message}`,
+        )
+      }
+    }
+  }
+
   private async createWorktrees(
     specs: readonly RepoSpec[],
     branch: string,
@@ -1264,20 +1293,7 @@ export class TaskService {
       }
       return created
     } catch (error) {
-      for (const item of created.reverse()) {
-        try {
-          if (existsSync(item.path)) {
-            await removeWorktree(this.runner, binaries, item.spec.sourceRepo, item.path)
-          }
-          if (await doesLocalBranchExist(this.runner, binaries, item.spec.sourceRepo, branch)) {
-            await deleteLocalBranch(this.runner, binaries, item.spec.sourceRepo, branch)
-          }
-        } catch (rollbackError) {
-          console.warn(
-            `${LOG_PREFIX} rollback of ${item.path} failed: ${(rollbackError as Error).message}`,
-          )
-        }
-      }
+      await this.rollbackWorktrees(created, branch)
       throw error
     }
   }
