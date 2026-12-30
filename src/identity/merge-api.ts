@@ -5,9 +5,11 @@ import {
   MERGE_GUARD_FAILED_PREFIX,
 } from "../constants";
 import { hasBlockingLabel, normalizePath } from "../task/policy";
-import type { ForgeComment, PullRequestFile } from "../task/preflight";
+import { isNonNegativeInteger, type ForgeComment, type PullRequestFile } from "../task/preflight";
 import type { runCommand } from "./git";
 import { LayerError } from "./types";
+
+export { isNonNegativeInteger };
 
 /** Execution context for read-only forge API calls made by the merge guard. */
 export interface ForgeApiContext {
@@ -18,11 +20,6 @@ export interface ForgeApiContext {
 /** Throws a standardized merge-guard refusal error for a target PR. */
 export function refuseMerge(target: string, reason: string): never {
   throw new LayerError(`${MERGE_GUARD_FAILED_PREFIX} for ${target}:\n${reason}`);
-}
-
-/** Reports whether a value is a non-negative integer. */
-export function isNonNegativeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
 /** Fetches raw text output from `gt api <path>`; optionally preserves trailing whitespace. */
@@ -118,7 +115,8 @@ export async function fetchComments(
       !entry ||
       typeof entry !== "object" ||
       typeof (entry as { id?: unknown }).id !== "number" ||
-      !Number.isInteger((entry as { id: number }).id) ||
+      !Number.isSafeInteger((entry as { id: number }).id) ||
+      (entry as { id: number }).id <= 0 ||
       typeof (entry as { body?: unknown }).body !== "string"
     ) {
       refuseMerge(target, `invalid comment entry from ${path}`);

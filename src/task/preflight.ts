@@ -66,7 +66,7 @@ export interface PullRequestShape {
   labels?: ReadonlyArray<{ name?: string }>
 }
 
-function isNonNegativeInteger(value: unknown): value is number {
+export function isNonNegativeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0
 }
 

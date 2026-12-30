@@ -117,6 +117,17 @@ describe("merge API pagination and validation", () => {
         1,
       ),
     ).rejects.toThrow("invalid comment entry");
+    for (const badId of [0, -1]) {
+      await expect(
+        fetchComments(
+          CONTEXT,
+          createApiRunner({ "comments?limit=50&page=1": [mkComment(badId)] }),
+          "comments",
+          TARGET,
+          1,
+        ),
+      ).rejects.toThrow("invalid comment entry");
+    }
 
     await expect(
       fetchPullFiles(
@@ -153,6 +164,67 @@ describe("source diff coverage and raw output decoding", () => {
       "diff --git a/src/old.py b/src/new.py\nrename from src/old.py\nrename to src/new.py\n" +
       "diff --git a/src/blob.py b/src/blob.py\nBinary files a/src/blob.py and b/src/blob.py differ\n";
     expect(checkSourceDiffCoverage(diff, renameAndBinary, DEFAULT_GENERATED_PATHS)).toBeUndefined();
+
+    // Standalone and mismatched binary markers must not exempt missing source diffs.
+    expect(
+      checkSourceDiffCoverage(
+        "Binary files a/src/app.py and b/src/app.py differ\n",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toContain("incomplete PR diff");
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/other.py b/src/other.py\nBinary files a/src/app.py and b/src/app.py differ\n",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toContain("incomplete PR diff");
+    // Standard git diff --binary (no +++) including quoted paths passes.
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/bin.py b/src/bin.py\nindex 0000000..1111111 100644\nGIT binary patch\nliteral 4\n",
+        [mkFile("src/bin.py", "added", 1)],
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toBeUndefined();
+    expect(
+      checkSourceDiffCoverage(
+        'diff --git "a/src/my bin.py" "b/src/my bin.py"\nBinary files "a/src/my bin.py" and "b/src/my bin.py" differ\n',
+        [mkFile("src/my bin.py", "added", 1)],
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toBeUndefined();
+    // Binary marker followed by fewer added lines than reported fails closed.
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/app.py b/src/app.py\nBinary files a/src/app.py and b/src/app.py differ\n+++ b/src/app.py\n@@ -0,0 +1,2 @@\n+x = 1\n",
+        [mkFile("src/app.py", "added", 2)],
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toContain("expected 2 added lines, got 1");
+    // Mid-line EOF truncation fails; legitimate blank addition and no-newline annotation pass.
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n+",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toContain("truncated hunk");
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n+\n",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toBeUndefined();
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n+ok\n\\ No newline at end of file",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toBeUndefined();
   });
 
   test("preserves untrimmed output, decodes invalid UTF-8 bytes, and catches CRLF skip markers", async () => {

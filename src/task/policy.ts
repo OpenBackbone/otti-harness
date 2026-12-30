@@ -351,13 +351,49 @@ function decodeQuotedPath(quoted: string): string {
   }
 }
 
+function stripTargetPrefix(raw: string): string {
+  const decoded = decodeGitPath(raw)
+  return decoded.startsWith(TARGET_REPOSITORY_PREFIX)
+    ? decoded.slice(TARGET_REPOSITORY_PREFIX.length)
+    : decoded
+}
+
 function parseDiffTargetPath(line: string): string | undefined {
   let target = line.slice(TARGET_FILE_PREFIX.length)
   if (target === TARGET_NULL_PATH) return undefined
   if (target.endsWith(TAB_SEPARATOR)) target = target.slice(0, -1)
-  target = decodeGitPath(target)
-  if (target.startsWith(TARGET_REPOSITORY_PREFIX)) return target.slice(TARGET_REPOSITORY_PREFIX.length)
-  return target
+  return stripTargetPrefix(target)
+}
+
+function parseDiffHeaderDestination(headerLine: string): string | undefined {
+  const rest = headerLine.slice(DIFF_HEADER_PREFIX.length)
+  if (rest.endsWith(QUOTED_PATH_PREFIX)) {
+    let index = rest.length - 2
+    while (index >= 0) {
+      if (rest[index] === QUOTED_PATH_PREFIX) {
+        let backslashes = 0
+        for (let pos = index - 1; pos >= 0 && rest[pos] === PATH_ESCAPE_PREFIX; pos--) backslashes++
+        if (backslashes % 2 === 0) return normalizePath(stripTargetPrefix(rest.slice(index)))
+      }
+      index--
+    }
+    return undefined
+  }
+  const parts = rest.split(" ")
+  if (parts.length === 2 && parts[1].startsWith(TARGET_REPOSITORY_PREFIX)) {
+    return normalizePath(stripTargetPrefix(parts[1]))
+  }
+  const separator = ` ${TARGET_REPOSITORY_PREFIX}`
+  if (rest.startsWith("a/")) {
+    const body = rest.slice(2)
+    for (let pos = body.indexOf(separator); pos !== -1; pos = body.indexOf(separator, pos + 1)) {
+      if (body.slice(0, pos) === body.slice(pos + separator.length)) {
+        return normalizePath(body.slice(0, pos))
+      }
+    }
+  }
+  const lastIndex = rest.lastIndexOf(separator)
+  return lastIndex === -1 ? undefined : normalizePath(stripTargetPrefix(rest.slice(lastIndex + 1)))
 }
 
 function parseHunkStart(line: string): number {
@@ -374,52 +410,77 @@ function stripTrailingCarriageReturn(line: string): string {
   return line.endsWith("\r") ? line.slice(0, -1) : line
 }
 
-function scanUnifiedDiff(diffText: string): { added: AddedLine[]; binaryPaths: Set<string> } {
+function scanUnifiedDiff(diffText: string): {
+  added: AddedLine[]
+  binaryPaths: Set<string>
+  truncated: boolean
+} {
   const added: AddedLine[] = []
   const binaryPaths = new Set<string>()
+  const lines = diffText.split(DIFF_LINE_SEPARATOR)
+  let inSection = false
+  let sectionDestination: string | undefined
   let currentPath: string | undefined
   let inHunk = false
   let newLine = 0
-  for (const rawLine of diffText.split(DIFF_LINE_SEPARATOR)) {
+  let truncated = false
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]
     const headerLine = stripTrailingCarriageReturn(rawLine)
+    const isUnterminated = index === lines.length - 1
     if (headerLine.startsWith(DIFF_HEADER_PREFIX)) {
+      inSection = true
+      sectionDestination = parseDiffHeaderDestination(headerLine)
       currentPath = undefined
       inHunk = false
       continue
     }
     if (!inHunk) {
-      if (headerLine.startsWith(TARGET_FILE_PREFIX)) {
+      if (inSection && headerLine.startsWith(TARGET_FILE_PREFIX)) {
         currentPath = parseDiffTargetPath(headerLine)
+        if (currentPath !== undefined) sectionDestination = normalizePath(currentPath)
         continue
       }
-      if (headerLine.startsWith(RENAME_TO_PREFIX)) {
+      if (inSection && headerLine.startsWith(RENAME_TO_PREFIX)) {
         currentPath = decodeGitPath(headerLine.slice(RENAME_TO_PREFIX.length))
+        sectionDestination = normalizePath(currentPath)
         continue
       }
       const binaryMatch = BINARY_DIFF_FILES_PATTERN.exec(headerLine)
-      if (binaryMatch) {
-        const decoded = decodeGitPath(binaryMatch[1])
-        binaryPaths.add(
-          normalizePath(
-            decoded.startsWith(TARGET_REPOSITORY_PREFIX)
-              ? decoded.slice(TARGET_REPOSITORY_PREFIX.length)
-              : decoded,
-          ),
-        )
+      if (binaryMatch && inSection && sectionDestination !== undefined) {
+        const destination = normalizePath(stripTargetPrefix(binaryMatch[1]))
+        if (destination === sectionDestination) binaryPaths.add(sectionDestination)
         continue
       }
-      if (headerLine === GIT_BINARY_PATCH_LINE && currentPath !== undefined) {
-        binaryPaths.add(normalizePath(currentPath))
+      if (headerLine === GIT_BINARY_PATCH_LINE && inSection && sectionDestination !== undefined) {
+        binaryPaths.add(sectionDestination)
         continue
       }
       if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
+        if (isUnterminated) {
+          truncated = true
+          continue
+        }
         newLine = parseHunkStart(headerLine)
         inHunk = true
       }
       continue
     }
     if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
+      if (isUnterminated) {
+        truncated = true
+        continue
+      }
       newLine = parseHunkStart(headerLine)
+      continue
+    }
+    if (
+      isUnterminated &&
+      (rawLine.startsWith(ADDED_LINE_PREFIX) ||
+        rawLine.startsWith(DELETED_LINE_PREFIX) ||
+        rawLine.startsWith(CONTEXT_LINE_PREFIX))
+    ) {
+      truncated = true
       continue
     }
     if (rawLine.startsWith(ADDED_LINE_PREFIX)) {
@@ -430,7 +491,7 @@ function scanUnifiedDiff(diffText: string): { added: AddedLine[]; binaryPaths: S
     if (rawLine.startsWith(DELETED_LINE_PREFIX) || rawLine.startsWith(NO_NEWLINE_PREFIX)) continue
     if (rawLine.startsWith(CONTEXT_LINE_PREFIX)) newLine++
   }
-  return { added, binaryPaths }
+  return { added, binaryPaths, truncated }
 }
 
 /** Extracts the added lines of a unified diff, validating its structure. */
@@ -444,7 +505,8 @@ export function checkSourceDiffCoverage(
   files: readonly { filename: string; status: string; additions: number }[],
   generatedPaths: readonly string[],
 ): string | undefined {
-  const { added, binaryPaths } = scanUnifiedDiff(diffText)
+  const { added, binaryPaths, truncated } = scanUnifiedDiff(diffText)
+  if (truncated) return "incomplete PR diff: truncated hunk at EOF"
   const counts = new Map<string, number>()
   for (const entry of added) {
     const key = normalizePath(entry.path)
