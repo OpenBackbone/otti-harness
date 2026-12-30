@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import {
   CODING_RULES_RUST_RELATIVE_PATH,
-  CODING_RULES_SKILL_RELATIVE_PATH,
+  CODING_RULES_PROMPT_RELATIVE_PATH,
   FORGE_GITHUB,
   STAGE_APPROVED,
   STAGE_PLANNED,
@@ -55,7 +55,7 @@ describe("loadCodingRulesInstructions", () => {
   test("reads assets under an explicit plugin root and names a missing asset on failure", () => {
     const root = mkdtempSync(join(tmpdir(), TEST_TEMP_PREFIX))
     try {
-      const codingRulesPath = join(root, CODING_RULES_SKILL_RELATIVE_PATH)
+      const codingRulesPath = join(root, CODING_RULES_PROMPT_RELATIVE_PATH)
       mkdirSync(dirname(codingRulesPath), { recursive: true })
       writeFileSync(codingRulesPath, "# Fixture coding rules\n")
       expect(() => loadCodingRulesInstructions(root)).toThrow(

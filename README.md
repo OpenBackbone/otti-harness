@@ -14,9 +14,10 @@ into deterministic tools, gates, and hooks:
   `gh`, `gt`) first on `PATH`, injects the selected agent identity's author and
   credential, throttles workspace sync, and guards pushes, PR creation, and
   merges.
-- **Bundled skills** — `coding-rules` (when `codingRules.enabled`) and `task`
-  (when `task.enabled`) are registered on startup so every session shares the
-  same coding rules, task workflow, anti-deferral rule, and subagent briefs.
+- **Bundled instructions** — the task workflow and coding-rules prompt assets
+  are injected into sessions by the harness (when `task.enabled` /
+  `codingRules.enabled`), so every session shares the same coding rules, task
+  workflow, anti-deferral rule, and subagent briefs without separate skills.
 
 The package contains only portable code and generic defaults. Everything that
 differs between machines or repositories (forge hosts, reviewers, protected
@@ -205,10 +206,11 @@ repo credential helpers only through the wrapper. See
 [`src/identity/README.md`](src/identity/README.md) for the identity model and
 safety rules.
 
-### Coding rules skill
+### Coding rules instructions
 
-The plugin registers the `coding-rules` skill from `skills/coding-rules/SKILL.md`
-on startup so repositories do not need to copy the skill.
+The plugin injects the bundled coding-rules prompt assets from
+`src/task/prompts/` into build and review sessions on startup, so repositories
+do not need to copy them.
 
 ## Configuration reference
 
@@ -238,6 +240,10 @@ on startup so repositories do not need to copy the skill.
 | `requireCleanFinish` | `true` | Refuse `otti_task_finish` when a worktree has uncommitted changes. |
 | `deleteLocalBranchOnFinish` | `true` | Delete the local task branch after worktree cleanup. |
 | `autoCompact` | `false` | Request session compaction after a successful merge. |
+| `discussionAgents` | `["plan"]` | Agent names treated as read-only discussion mode; they cannot run mutating task operations. |
+| `deterministicTruncation` | `true` | Render compaction summaries from durable task state instead of dropping conversation context. |
+| `closeIssueOnFinish` | `true` | Close linked issues when `otti_task_finish` completes. |
+| `idleGuard` | `true` | Nudge an idle session with an active task at most once until further activity. |
 
 ### `guards`
 
@@ -281,7 +287,7 @@ to the home directory.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `codingRules.enabled` | `true` | Register the bundled coding-rules skill. |
+| `codingRules.enabled` | `true` | Inject the bundled coding-rules instructions into build and review sessions. |
 | `reviewers.agents` | `{}` | Map an agent ID to its model family, overriding the session model. |
 | `reviewers.providerFamilies` | `{}` | Map a provider ID to a model family; unmapped providers use the provider ID as the family. |
 | `binaries.git` | `"git"` | Git executable. |

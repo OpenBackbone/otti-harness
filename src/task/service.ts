@@ -332,7 +332,8 @@ function resolveBranch(inputBranch: string | undefined, issue: IssueTarget): str
   return branch
 }
 
-function isDiscussionAgent(agent: string | undefined, discussionAgents: readonly string[]): boolean {
+/** Reports whether an agent name is a discussion (read-only) agent, ignoring case and padding. */
+export function isDiscussionAgent(agent: string | undefined, discussionAgents: readonly string[]): boolean {
   if (!agent) return false
   const normalized = agent.trim().toLowerCase()
   return discussionAgents.some((candidate) => candidate.trim().toLowerCase() === normalized)
@@ -512,15 +513,6 @@ function formatTaskSummary(state: TaskState): string {
   }
   lines.push(`Next: ${getNextStep(state)}`)
   return lines.join("\n")
-}
-
-/** Concise task state injected into session instructions so the model sees the active gates. */
-export function formatInstructionEntry(state: TaskState): string {
-  const worktrees =
-    state.worktrees.length > 0
-      ? state.worktrees.map((worktree) => `${worktree.repo} at ${worktree.path}`).join(", ")
-      : "none"
-  return `Active task ${state.taskRef} in stage ${state.stage}; branch ${state.branch}; worktrees: ${worktrees}. Next: ${getNextStep(state)}`
 }
 
 function findTargetWorktree(state: TaskState, repo: string | undefined, workspaceRoot: string): WorktreeState {
