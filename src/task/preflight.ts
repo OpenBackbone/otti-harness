@@ -14,9 +14,9 @@ import {
   checkPullRequestBody,
   evaluateMergePolicy,
   hasBlockingLabel,
-  isClosingFence,
   isTestPath,
-  matchOpeningFence,
+  splitLines,
+  walkMarkdownContent,
   type ChangeFile,
   type NumstatEntry,
 } from "./policy"
@@ -85,40 +85,32 @@ export function hasNonEmptySection(body: string, heading: string): boolean {
   const targetLevel = targetMatch[1].length
   const targetTitle = targetMatch[2]
   let inSection = false
-  let activeFence: string | undefined
-  for (const line of body.split(/\r?\n/)) {
-    if (activeFence !== undefined) {
-      if (isClosingFence(line, activeFence)) {
-        activeFence = undefined
-        continue
+  let foundContent = false
+  walkMarkdownContent(body, ({ content, inList }) => {
+    if (!inList) {
+      const headingMatch = ATX_HEADING_PATTERN.exec(content)
+      if (headingMatch) {
+        const level = headingMatch[1].length
+        const title = headingMatch[2]
+        if (inSection && level <= targetLevel) return false
+        if (!inSection && level === targetLevel && title === targetTitle) inSection = true
+        return
       }
-      if (inSection && line.trim().length > 0) return true
-      continue
     }
-    const opening = matchOpeningFence(line)
-    if (opening !== undefined) {
-      activeFence = opening
-      continue
+    if (!inSection) return
+    const stripped = content.trim()
+    if (stripped.length > 0 && !EMPTY_LIST_ITEM_PATTERN.test(stripped)) {
+      foundContent = true
+      return false
     }
-    const headingMatch = ATX_HEADING_PATTERN.exec(line)
-    if (headingMatch) {
-      const level = headingMatch[1].length
-      const title = headingMatch[2]
-      if (inSection && level <= targetLevel) return false
-      if (!inSection && level === targetLevel && title === targetTitle) inSection = true
-      continue
-    }
-    if (!inSection) continue
-    const stripped = line.trim()
-    if (stripped.length > 0 && !EMPTY_LIST_ITEM_PATTERN.test(stripped)) return true
-  }
-  return false
+  })
+  return foundContent
 }
 
 /** Returns the latest comment whose first line is `Auto-Plan`. */
 export function getLatestPlanComment(comments: readonly ForgeComment[]): ForgeComment | undefined {
   const plans = sortById(comments).filter(
-    (comment) => comment.body.trim().split(/\r?\n/)[0] === AUTO_PLAN_HEADER,
+    (comment) => splitLines(comment.body.trim())[0] === AUTO_PLAN_HEADER,
   )
   return plans.at(-1)
 }
@@ -159,7 +151,7 @@ export function checkReviewComments(
       return "untrusted or edited review"
     }
     if (!isUneditedComment(comment)) return "untrusted or edited review"
-    const lines = comment.body.trim().split(/\r?\n/)
+    const lines = splitLines(comment.body.trim())
     const validHeader = AUTO_REVIEW_HEADER_PATTERN.test(lines[0] ?? "")
     const hasFindings = lines.slice(1, -1).some((line) => line.trim().length > 0)
     const hasEarlyVerdict = lines
@@ -175,7 +167,7 @@ export function checkReviewComments(
       )
     }
   }
-  const latestLines = reviews.at(-1)!.body.trim().split(/\r?\n/)
+  const latestLines = splitLines(reviews.at(-1)!.body.trim())
   if (
     latestLines[0] !== `${AUTO_REVIEW_PREFIX}: ${sha}` ||
     latestLines.at(-1) !== REVIEW_VERDICT_APPROVE_LINE

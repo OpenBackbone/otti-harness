@@ -230,7 +230,7 @@ const PROTECTED_PATH_DIRECTORIES = [
 ] as const
 export const DEFAULT_PROTECTED_PATHS = [
   ...PROTECTED_PATH_BASENAMES.map((name) => `**/${name}`),
-  ...PROTECTED_PATH_DIRECTORIES.map((dir) => `**/${dir}/**`),
+  ...PROTECTED_PATH_DIRECTORIES.flatMap((dir) => [`**/${dir}`, `**/${dir}/**`]),
   ...SENSITIVE_PATH_NAMES.flatMap((name) => [
     `**/${name}`,
     `**/${name}/**`,
@@ -275,7 +275,6 @@ export const DEFAULT_GENERATED_PATHS = [
   "**/.pytest_cache/**",
   "**/.ruff_cache/**",
   "**/__snapshots__/**",
-  "**/fixtures/**",
   "**/test/fixtures/**",
   "**/tests/fixtures/**",
   "**/test/fixture/**",
@@ -329,8 +328,8 @@ export const VALID_PULL_FILE_STATUSES: ReadonlySet<string> = new Set([
   "deleted",
   "renamed",
 ])
-export const SKIP_LINE_BREAK_PATTERN = /[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029]/
-export const ATX_HEADING_PATTERN = /^\s*(#{1,6})[ \t]+(.+?)\s*$/
+export const SKIP_LINE_BREAK_PATTERN = /\r\n|[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029]/
+export const ATX_HEADING_PATTERN = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/
 export const EMPTY_LIST_ITEM_PATTERN = /^\s*(?:[-*+]|\d+[.)])\s*$/
 
 /** Diff policy patterns. */

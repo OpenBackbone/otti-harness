@@ -77,6 +77,13 @@ describe("merge preflight plan and review parity", () => {
       [makePlan({ body: "Auto-Plan\n\n```\n## Prior art\n- Example\n```\n" })],
       [makePlan({ body: "Auto-Plan\n\n## Prior art\n# Other\n- Item\n" })],
       [makePlan({ body: "Auto-Plan\n\n## Prior art\n##\tReuse\n- Item\n" })],
+      [makePlan(), makePlan({ id: 2, body: "Auto-Plan\rMissing prior art." })],
+      [makePlan({ body: "Auto-Plan\n\n    ```\n    ## Prior art\n    - Example\n    ```" })],
+      [makePlan({ body: "Auto-Plan\n\n\t```\n\t## Prior art\n\t- Example\n\t```" })],
+      [makePlan({ body: "Auto-Plan\n\n- ```\n  ## Prior art\n  - Example\n  ```" })],
+      [makePlan({ body: "Auto-Plan\n\n- ```\n  ## Prior art\n  - Example" })],
+      [makePlan({ body: "Auto-Plan\n\n## Prior art\n  ```\n  ```\n" })],
+      [makePlan({ body: "Auto-Plan\n\n## Prior art\n- ```\n  ```\n" })],
     ]) {
       expect(checkPlanComments(comments, { expectedAuthor: BOT })).toBeDefined()
     }
@@ -95,6 +102,7 @@ describe("merge preflight plan and review parity", () => {
       [makeReview({ user: { login: "other" } })],
       [makeReview(), { id: 9, user: { login: BOT }, created_at: 1, updated_at: 1, body: "note" }],
       [makeReview({ body: `Auto-Review: ${SHA}\nVERDICT: APPROVE\nVERDICT: APPROVE` })],
+      [makeReview({ body: `Auto-Review: ${SHA}\nNotes\rVERDICT: CHANGES\nVERDICT: APPROVE` })],
     ]) {
       expect(checkReviewComments(comments, SHA, { expectedAuthor: BOT })).toBeDefined()
     }
@@ -142,6 +150,8 @@ describe("merge preflight branch protection, status, and PR shape", () => {
       needsHumanLabels: DEFAULT_NEEDS_HUMAN_LABELS,
     }
     expect(checkPullRequestShape(pull, expected)).toBeUndefined()
+    expect(checkPullRequestShape({ ...pull, body: `Auto-Task: ${TASK_REF}\r\n` }, expected)).toBeUndefined()
+    expect(checkPullRequestShape({ ...pull, body: `    Auto-Task: ${TASK_REF}` }, expected)).toBeDefined()
     expect(checkPullRequestShape({ ...pull, draft: true }, expected)).toBeDefined()
     expect(checkPullRequestShape({ ...pull, body: "Auto-Task: example/tasks#99" }, expected)).toBeDefined()
     expect(checkPullRequestShape({ ...pull, labels: [{ name: "needs-human" }] }, expected)).toBeDefined()
@@ -178,6 +188,10 @@ describe("merge preflight path, size, and skip-marker parity", () => {
       "src/security/policy.rs",
       "config/secrets.yaml",
       "migrations/001_init.sql",
+      "nested/deploy",
+      ".gitea",
+      "nested/skills",
+      "dir\nname/AGENTS.md",
     ]
     for (const path of protectedPaths) {
       expect(checkFiles([fileEntry(path)])).toContain("protected path:")
@@ -203,6 +217,7 @@ describe("merge preflight path, size, and skip-marker parity", () => {
     expect(checkFiles([fileEntry("src/app.py", "changed", 500, 300)])).toBeUndefined()
     expect(checkFiles([fileEntry("src/app.py", "changed", 801, 0)])).toContain("over 800")
     expect(checkFiles([fileEntry("tests/fixtures/big.json", "changed", 10000, 0)])).toBeUndefined()
+    expect(checkFiles([fileEntry("src/Fixtures/app.py", "changed", 801, 0)])).toContain("over 800")
     expect(checkFiles([fileEntry("src/app.py", "changed", -1, 0)])).toContain("unknown changed-line count")
     expect(checkFiles([fileEntry("src/app.py", "changed", true, 0)])).toContain("unknown changed-line count")
     expect(checkFiles([fileEntry("src/app.py", "added")], 2)).toContain("empty or incomplete diff")
@@ -215,5 +230,9 @@ describe("merge preflight path, size, and skip-marker parity", () => {
     }
     const quoted = `diff --git a/tab\\tname.py b/tab\\tname.py\n--- "a/tab\\tname.py"\n+++ "b/tab\\tname.py"\n@@ -0,0 +1 @@\n+# noqa\n`
     expect(checkSkipMarkers(quoted, DEFAULT_GENERATED_PATHS).length).toBeGreaterThan(0)
+    const srcFixtures = `diff --git a/src/Fixtures/app.py b/src/Fixtures/app.py\n--- a/src/Fixtures/app.py\n+++ b/src/Fixtures/app.py\n@@ -0,0 +1 @@\n+# noqa\n`
+    expect(checkSkipMarkers(srcFixtures, DEFAULT_GENERATED_PATHS).length).toBeGreaterThan(0)
+    const testFixtures = `diff --git a/test/fixtures/helper.py b/test/fixtures/helper.py\n--- a/test/fixtures/helper.py\n+++ a/test/fixtures/helper.py\n@@ -0,0 +1 @@\n+# noqa\n`
+    expect(checkSkipMarkers(testFixtures, DEFAULT_GENERATED_PATHS)).toEqual([])
   })
 })

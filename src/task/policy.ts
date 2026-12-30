@@ -108,11 +108,11 @@ function globToRegExp(pattern: string, caseInsensitive = false): RegExp {
     const char = normalized[index]
     if (char === "*" && normalized[index + 1] === "*") {
       if (normalized[index + 2] === "/") {
-        source += "(?:.*/)?"
+        source += "(?:[\\s\\S]*/)?"
         index += 3
         continue
       }
-      source += ".*"
+      source += "[\\s\\S]*"
       index += 2
       continue
     }
@@ -405,13 +405,21 @@ export function getAddedDiffLines(diffText: string): AddedLine[] {
   return added
 }
 
+const TRAILING_LINE_BREAK_PATTERN = /(?:\r\n|[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029])$/
+
+/** Splits text on Python-compatible line boundaries, treating CRLF as a single break. */
+export function splitLines(text: string): string[] {
+  if (text.length === 0) return []
+  return text.replace(TRAILING_LINE_BREAK_PATTERN, "").split(SKIP_LINE_BREAK_PATTERN)
+}
+
 /** Reports added skip/ignore markers in source files, excluding generated paths. */
 export function checkSkipMarkers(diffText: string, generatedPaths: readonly string[]): string[] {
   const violations: string[] = []
   for (const added of getAddedDiffLines(diffText)) {
     if (matchesAnyGlob(generatedPaths, added.path, true)) continue
     if (!SOURCE_SUFFIXES.has(extname(normalizePath(added.path)).toLowerCase())) continue
-    const pieces = added.text.split(SKIP_LINE_BREAK_PATTERN)
+    const pieces = splitLines(added.text)
     if (
       !pieces.some((piece) => SKIP_MARKER_PATTERNS.some((pattern) => pattern.test(piece)))
     ) {
@@ -511,10 +519,9 @@ export function formatReviewComment(input: {
 /** Adds the `Auto-Task: <taskRef>` marker line to a PR body when it is missing. */
 export function formatPullRequestBody(body: string, taskRef: string): string {
   const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
-  const lines = body.split("\n")
-  const markers = lines.filter((line) => line.trim().startsWith(`${AUTO_TASK_PREFIX}:`))
+  const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
   if (markers.length > 0) {
-    if (markers.length === 1 && markers[0].trim() === marker) return body
+    if (markers.length === 1 && markers[0] === marker) return body
     throw new HarnessError(`pull request body must contain only the marker line '${marker}'`)
   }
   const trimmed = body.trimEnd()
@@ -524,10 +531,7 @@ export function formatPullRequestBody(body: string, taskRef: string): string {
 /** Reports why a PR body lacks the single expected task marker line, or undefined when it is valid. */
 export function checkPullRequestBody(body: string, taskRef: string): string | undefined {
   const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
-  const markers = body
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
+  const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
   if (markers.length === 1 && markers[0] === marker) return undefined
   return `pull request body needs exactly one line '${marker}'`
 }
@@ -640,13 +644,24 @@ function parseListItem(
   return { itemIndent: markerEndColumn + paddingWidth, rest }
 }
 
-/** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
-export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
-  const checked: string[] = []
-  const unchecked: string[] = []
+/** One non-fenced content unit emitted by `walkMarkdownContent`. */
+export interface MarkdownContentLine {
+  content: string
+  inList: boolean
+}
+
+/**
+ * Walks Markdown lines outside CommonMark fenced code blocks (including fences nested
+ * inside list items and same-line list openers), expanding leading tabs at tab stops.
+ * Return `false` from `visit` to stop early.
+ */
+export function walkMarkdownContent(
+  markdown: string,
+  visit: (line: MarkdownContentLine) => boolean | void,
+): void {
   const listIndents: number[] = []
   let activeFence: { marker: string; listIndent: number } | undefined
-  for (const rawLine of markdown.split(/\r?\n/)) {
+  for (const rawLine of splitLines(markdown)) {
     const line = expandLeadingTabs(rawLine)
     if (line.trim().length === 0) continue
     const leadingSpaces = countLeadingSpaces(line)
@@ -668,7 +683,11 @@ export function getChecklistItems(markdown: string): { checked: string[]; unchec
       const item = parseListItem(content, containerIndent)
       if (!item) {
         const opening = matchOpeningFence(content)
-        if (opening) activeFence = { marker: opening, listIndent: containerIndent }
+        if (opening) {
+          activeFence = { marker: opening, listIndent: containerIndent }
+          break
+        }
+        if (visit({ content, inList: listIndents.length > 0 }) === false) return
         break
       }
       listIndents.push(item.itemIndent)
@@ -677,17 +696,29 @@ export function getChecklistItems(markdown: string): { checked: string[]; unchec
         activeFence = { marker: opening, listIndent: item.itemIndent }
         break
       }
-      const task = TASK_CHECKBOX_PATTERN.exec(item.rest)
-      if (task) {
-        const label = task[2].trim()
-        if (task[1] === " ") unchecked.push(label)
-        else checked.push(label)
+      const nextItem = parseListItem(item.rest, item.itemIndent)
+      if (!nextItem) {
+        if (visit({ content: item.rest, inList: true }) === false) return
         break
       }
       containerIndent = item.itemIndent
       content = item.rest
     }
   }
+}
+
+/** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
+export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
+  const checked: string[] = []
+  const unchecked: string[] = []
+  walkMarkdownContent(markdown, ({ content, inList }) => {
+    if (!inList) return
+    const task = TASK_CHECKBOX_PATTERN.exec(content)
+    if (!task) return
+    const label = task[2].trim()
+    if (task[1] === " ") unchecked.push(label)
+    else checked.push(label)
+  })
   return { checked, unchecked }
 }
 
