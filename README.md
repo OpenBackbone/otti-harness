@@ -14,8 +14,9 @@ into deterministic tools, gates, and hooks:
   `gh`, `gt`) first on `PATH`, injects the selected agent identity's author and
   credential, throttles workspace sync, and guards pushes, PR creation, and
   merges.
-- **Bundled coding rules skill** — registered on startup so every session can
-  invoke the same coding rules.
+- **Bundled skills** — `coding-rules` (when `codingRules.enabled`) and `task`
+  (when `task.enabled`) are registered on startup so every session shares the
+  same coding rules, task workflow, anti-deferral rule, and subagent briefs.
 
 The package contains only portable code and generic defaults. Everything that
 differs between machines or repositories (forge hosts, reviewers, protected

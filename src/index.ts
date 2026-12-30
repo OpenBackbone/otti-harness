@@ -2,7 +2,11 @@ import { Plugin, type Skill } from "@opencode/plugin"
 import { existsSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { buildCodingRulesSkill } from "./coding-rules"
+import {
+  buildCodingRulesSkill,
+  buildTaskSkill,
+  type SkillRegistration,
+} from "./coding-rules"
 import { createBunCommandRunner } from "./command"
 import {
   DIRECT_FORGE_MERGE_DENIAL,
@@ -52,8 +56,7 @@ import { registerTaskTools, type TaskToolEditor } from "./task/tools"
 /** The OpenCode plugin context type for the promise API. */
 type PluginContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0]
 
-function registerCodingRules(ctx: PluginContext): Promise<unknown> {
-  const skill = buildCodingRulesSkill()
+function registerSkill(ctx: PluginContext, skill: SkillRegistration): Promise<unknown> {
   return ctx.skill.transform((editor) => {
     editor.add(skill as unknown as Skill.Info)
   })
@@ -161,6 +164,7 @@ async function registerTaskWorkflow(
   identityEnvironment?: Record<string, string>,
 ): Promise<void> {
   if (!options.task.enabled) return
+  await registerSkill(ctx, buildTaskSkill())
   const store = new TaskStore(ctx.storage)
   const service = new TaskService({
     options,
@@ -262,7 +266,7 @@ export default Plugin.define({
   async setup(ctx) {
     const options = loadOptions(ctx)
     if (!options) return
-    if (options.codingRules.enabled) await registerCodingRules(ctx)
+    if (options.codingRules.enabled) await registerSkill(ctx, buildCodingRulesSkill())
     await registerCompactionCap(ctx, options.guards.compactionCap)
     await registerBackgroundShell(ctx, options.guards.backgroundShell)
     await registerLoopGuard(ctx, options.guards.loopGuard)
