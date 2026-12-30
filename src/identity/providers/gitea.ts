@@ -1,0 +1,50 @@
+import { findTool } from "../git";
+import { getCommitIdentityEnv } from "./commit-identity";
+import { LayerError, type Config, type Identity } from "../types";
+
+export interface ProviderEnv {
+  env: Record<string, string>;
+  config: [string, string][];
+}
+
+export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
+  const host = config.hosts[identity.host];
+  if (!host) throw new LayerError(`identity ${identity.id} names unknown host ${identity.host}`);
+  if (host.model && (!host.canonical || !host.web)) {
+    throw new LayerError(`host ${identity.host} is unresolved; check the workspace model`);
+  }
+  if (!host.ssh_alias && !host.web) throw new LayerError(`host ${identity.host} needs ssh_alias or web`);
+
+  const env = getCommitIdentityEnv(identity);
+  const entries: [string, string][] = [];
+
+  if (host.canonical && host.ssh_alias) {
+    entries.push([`url.ssh://git@${host.ssh_alias}/.insteadOf`, host.canonical]);
+  }
+
+  if (host.web && host.gt_user) {
+    const webHost = new URL(host.web).host;
+    const gt = findTool("gt");
+    entries.push([`credential.https://${webHost}.helper`, ""]);
+    entries.push([
+      `credential.https://${webHost}.helper`,
+      `!${shellQuote(gt)} auth git-credential --host ${shellQuote(host.web)} --user ${shellQuote(host.gt_user)}`,
+    ]);
+    entries.push([`credential.https://${webHost}.useHttpPath`, "true"]);
+  }
+
+  return { env, config: entries };
+}
+
+export function giteaToolEnv(config: Config, identity: Identity): ProviderEnv {
+  const host = config.hosts[identity.host];
+  if (!host?.gt_user) throw new LayerError(`host ${identity.host} has no gt_user`);
+  return {
+    env: { GITEA_CLI_USER: host.gt_user },
+    config: [],
+  };
+}
+
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}

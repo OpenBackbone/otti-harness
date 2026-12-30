@@ -1,10 +1,14 @@
 import { Plugin, type Skill } from "@opencode/plugin"
+import { existsSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { buildCodingRulesSkill } from "./coding-rules"
-import { bunCommandRunner } from "./command"
+import { createBunCommandRunner } from "./command"
 import {
   DIRECT_FORGE_MERGE_DENIAL,
   INSTRUCTION_ENTRY_KEY,
   LOG_PREFIX,
+  PLUGIN_ROOT_ENV,
   MODEL_REFERENCE_SEPARATOR,
   PERMISSION_ACTION_EDIT,
   PERMISSION_ACTION_SHELL,
@@ -12,6 +16,7 @@ import {
   PERMISSION_EVALUATE_HOOK,
   SESSION_CONTEXT_HOOK,
   SESSION_PROMPT_HOOK,
+  SHELL_CREATE_BEFORE_HOOK,
   SHELL_TOOL,
   STAGE_FINISHED,
   TOOL_EXECUTE_AFTER_HOOK,
@@ -22,8 +27,18 @@ import { shouldCapModel, type ModelDraft } from "./guards/compaction-cap"
 import { containsDirectForgeMerge } from "./guards/direct-merge"
 import { isGuardedModel, reviewRequest, type RequestMessage } from "./guards/loop-guard/request"
 import { VerdictLog } from "./guards/loop-guard/verdict-log"
+import { getWrapperDirectory } from "./identity/config"
+import {
+  applyIdentityShellEnvironment,
+  createIdentityCommandEnvironment,
+  getIdentityEnvironmentValues,
+  getWrapperNames,
+  isMainCheckout,
+  WorkspaceSync,
+} from "./identity/runtime"
 import {
   InvalidOptionsError,
+  expandHomeDirectory,
   parseOptions,
   type CompactionCapOptions,
   type HarnessOptions,
@@ -122,12 +137,16 @@ async function getSessionFamily(
   return getModelFamily(session.model.providerID, options.reviewers.providerFamilies)
 }
 
-async function registerTaskWorkflow(ctx: PluginContext, options: HarnessOptions): Promise<void> {
+async function registerTaskWorkflow(
+  ctx: PluginContext,
+  options: HarnessOptions,
+  identityEnvironment?: Record<string, string>,
+): Promise<void> {
   if (!options.task.enabled) return
   const store = new TaskStore(ctx.storage)
   const service = new TaskService({
     options,
-    runner: bunCommandRunner,
+    runner: createBunCommandRunner(identityEnvironment),
     store,
     workspaceRoot: ctx.location.directory,
     getSessionFamily: (sessionID) => getSessionFamily(ctx, options, sessionID),
@@ -170,6 +189,41 @@ async function registerTaskWorkflow(ctx: PluginContext, options: HarnessOptions)
   })
 }
 
+// Package root locates the installed plugin's identity entry points for wrappers.
+// Workspace paths never derive from module location: they come from options/env.
+const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+
+async function registerIdentity(
+  ctx: PluginContext,
+  options: HarnessOptions,
+  pluginRoot: string,
+): Promise<Record<string, string> | undefined> {
+  if (!options.identity.enabled) return undefined
+  const workspace = ctx.location.directory
+  const registryPath = resolve(workspace, expandHomeDirectory(options.identity.registryPath))
+  const bin = getWrapperDirectory(registryPath)
+  if (!existsSync(bin) || !existsSync(registryPath)) return undefined
+  const environment = getIdentityEnvironmentValues(
+    options.identity,
+    registryPath,
+    bin,
+    workspace,
+    pluginRoot,
+  )
+  const sync = options.identity.sync && isMainCheckout(workspace)
+    ? new WorkspaceSync(workspace, bin, environment)
+    : undefined
+  if (sync) sync.start()
+  await ctx.tool.hook(TOOL_EXECUTE_BEFORE_HOOK, () => {
+    sync?.start()
+  })
+  const wrapperNames = getWrapperNames(bin)
+  await ctx.shell.hook(SHELL_CREATE_BEFORE_HOOK, (event) => {
+    applyIdentityShellEnvironment(event.env, bin, wrapperNames, environment)
+  })
+  return createIdentityCommandEnvironment(environment, bin, wrapperNames)
+}
+
 function loadOptions(ctx: PluginContext): HarnessOptions | undefined {
   try {
     return parseOptions(ctx.options)
@@ -191,6 +245,7 @@ export default Plugin.define({
     await registerCompactionCap(ctx, options.guards.compactionCap)
     await registerBackgroundShell(ctx, options.guards.backgroundShell)
     await registerLoopGuard(ctx, options.guards.loopGuard)
-    await registerTaskWorkflow(ctx, options)
+    const identityEnvironment = await registerIdentity(ctx, options, PLUGIN_ROOT)
+    await registerTaskWorkflow(ctx, options, identityEnvironment)
   },
 })
