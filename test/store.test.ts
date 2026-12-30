@@ -14,14 +14,22 @@ import {
 import type { TaskState } from "../src/task/workflow"
 import {
   TEST_BRANCH,
+  TEST_CHILD_SESSION_ID,
+  TEST_CYCLE_SESSION_A,
+  TEST_CYCLE_SESSION_B,
+  TEST_GRANDCHILD_SESSION_ID,
   TEST_NOW,
+  TEST_OTHER_TASK_REF,
   TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
+  TEST_SESSION_ID_A,
+  TEST_SESSION_ID_B,
   TEST_SHA_A,
   TEST_SOURCE_REPO,
   TEST_TASK_REF,
   TEST_WORKTREE_PATH,
 } from "./constants"
+import { computeSpecHash } from "../src/task/policy"
 
 function createState(): TaskState {
   return {
@@ -110,34 +118,36 @@ describe("task store", () => {
     }
     const store = new TaskStore(storage)
     const stateA = createState()
-    const stateB = { ...createState(), taskRef: "acme/widget#99" }
-    await store.save(stateA, "session-a")
-    await store.save(stateB, "session-b")
-    expect(data.has(getSessionTaskStorageKey("session-a"))).toBe(true)
-    expect(data.has(getSessionTaskStorageKey("session-b"))).toBe(true)
-    expect((await store.load("session-a"))?.taskRef).toBe(TEST_TASK_REF)
-    expect((await store.load("session-b"))?.taskRef).toBe("acme/widget#99")
+    const stateB = { ...createState(), taskRef: TEST_OTHER_TASK_REF }
+    await store.save(stateA, TEST_SESSION_ID_A)
+    await store.save(stateB, TEST_SESSION_ID_B)
+    expect(data.has(getSessionTaskStorageKey(TEST_SESSION_ID_A))).toBe(true)
+    expect(data.has(getSessionTaskStorageKey(TEST_SESSION_ID_B))).toBe(true)
+    expect((await store.load(TEST_SESSION_ID_A))?.taskRef).toBe(TEST_TASK_REF)
+    expect((await store.load(TEST_SESSION_ID_B))?.taskRef).toBe(TEST_OTHER_TASK_REF)
 
     const parents: Record<string, string | undefined> = {
-      "child-of-a": "session-a",
-      "grandchild-of-a": "child-of-a",
-      "cycle-1": "cycle-2",
-      "cycle-2": "cycle-1",
+      [TEST_CHILD_SESSION_ID]: TEST_SESSION_ID_A,
+      [TEST_GRANDCHILD_SESSION_ID]: TEST_CHILD_SESSION_ID,
+      [TEST_CYCLE_SESSION_A]: TEST_CYCLE_SESSION_B,
+      [TEST_CYCLE_SESSION_B]: TEST_CYCLE_SESSION_A,
     }
     const resolveParent = async (id: string) => parents[id]
-    expect(await store.resolve("grandchild-of-a", resolveParent)).toEqual({
-      sessionID: "session-a",
+    expect(await store.resolve(TEST_GRANDCHILD_SESSION_ID, resolveParent)).toEqual({
+      sessionID: TEST_SESSION_ID_A,
       state: stateA,
     })
-    expect(await store.resolve("cycle-1", resolveParent)).toBeUndefined()
+    expect(await store.resolve(TEST_CYCLE_SESSION_A, resolveParent)).toBeUndefined()
   })
 
-  test("round-trips issue snapshots and rejects malformed ones", () => {
+  test("round-trips issue snapshots and rejects malformed or tampered ones", () => {
+    const title = "Add widget"
+    const body = "- [ ] first"
     const snapshot = {
-      title: "Add widget",
-      body: "- [ ] first",
+      title,
+      body,
       author: "owner",
-      hash: "abc123",
+      hash: computeSpecHash(title, body),
       capturedAt: TEST_NOW,
     }
     const withSnapshot = { ...createState(), issueSnapshot: snapshot }
@@ -145,6 +155,12 @@ describe("task store", () => {
     expect(() => parseTaskState({ ...createState(), issueSnapshot: { title: 1 } })).toThrow(
       /stored task state is invalid/,
     )
+    expect(() =>
+      parseTaskState({
+        ...createState(),
+        issueSnapshot: { ...snapshot, hash: "abc123" },
+      }),
+    ).toThrow(/issueSnapshot\.hash mismatch/)
   })
 
   test("rejects malformed stored states", () => {

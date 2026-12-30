@@ -9,16 +9,27 @@ import {
   BRANCH_SLUG_INVALID,
   BRANCH_SLUG_MAX_LENGTH,
   BRANCH_SLUG_SEPARATOR,
+  CHECKLIST_ITEM_PATTERN,
   CONTEXT_LINE_PREFIX,
   DELETED_LINE_PREFIX,
   DIFF_HEADER_PREFIX,
   DIFF_LINE_SEPARATOR,
   EDIT_TOOL_NAMES,
+  FENCE_CLOSE_PATTERN,
+  FENCE_OPEN_PATTERN,
   FINGERPRINT_ALGORITHM,
   FINGERPRINT_ENCODING,
   HUNK_HEADER_PATTERN,
   HUNK_HEADER_PREFIX,
   INVALID_QUOTED_PATH_MESSAGE,
+  ISSUE_SNAPSHOT_AUTHOR_LABEL,
+  ISSUE_SNAPSHOT_BODY_LABEL,
+  ISSUE_SNAPSHOT_DRIFT_LABEL,
+  ISSUE_SNAPSHOT_HASH_LABEL,
+  ISSUE_SNAPSHOT_HEADER,
+  ISSUE_SNAPSHOT_REMOVED_LABEL,
+  ISSUE_SNAPSHOT_TITLE_LABEL,
+  ISSUE_SNAPSHOT_UNKNOWN_AUTHOR,
   MAXIMUM_BYTE_VALUE,
   MAXIMUM_OCTAL_DIGITS,
   NOTE_SEPARATOR,
@@ -550,14 +561,26 @@ export function isEditTool(tool: string): boolean {
   return (EDIT_TOOL_NAMES as readonly string[]).includes(tool)
 }
 
-const FENCE_LINE_PATTERN = /^\s*(`{3,}|~{3,})/
-const CHECKLIST_ITEM_PATTERN = /^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$/
-
 /** Returns the content hash of an issue's title and body. */
 export function computeSpecHash(title: string, body: string): string {
   return createHash(FINGERPRINT_ALGORITHM)
     .update(`${title}${NOTE_SEPARATOR}${body}`)
     .digest(FINGERPRINT_ENCODING)
+}
+
+function matchOpeningFence(line: string): string | undefined {
+  const match = FENCE_OPEN_PATTERN.exec(line)
+  if (!match) return undefined
+  const [, marker, info] = match
+  if (marker[0] === "`" && info.includes("`")) return undefined
+  return marker
+}
+
+function isClosingFence(line: string, activeFence: string): boolean {
+  const match = FENCE_CLOSE_PATTERN.exec(line)
+  if (!match) return false
+  const marker = match[1]
+  return marker[0] === activeFence[0] && marker.length >= activeFence.length
 }
 
 /** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
@@ -566,13 +589,16 @@ export function getChecklistItems(markdown: string): { checked: string[]; unchec
   const unchecked: string[] = []
   let activeFence: string | undefined
   for (const line of markdown.split(/\r?\n/)) {
-    const fence = FENCE_LINE_PATTERN.exec(line)?.[1]
-    if (fence) {
-      if (activeFence === undefined) activeFence = fence
-      else if (fence[0] === activeFence[0] && fence.length >= activeFence.length) activeFence = undefined
+    if (activeFence === undefined) {
+      const opening = matchOpeningFence(line)
+      if (opening) {
+        activeFence = opening
+        continue
+      }
+    } else {
+      if (isClosingFence(line, activeFence)) activeFence = undefined
       continue
     }
-    if (activeFence !== undefined) continue
     const match = CHECKLIST_ITEM_PATTERN.exec(line)
     if (!match) continue
     const label = match[2].trim()
@@ -599,12 +625,18 @@ export function getIssueSpecDrift(
   const liveHash = computeSpecHash(live.title, live.body)
   const snapshotItems = getChecklistItems(snapshot.body)
   const liveItems = getChecklistItems(live.body)
-  const present = new Set(
-    [...liveItems.checked, ...liveItems.unchecked].map(normalizeChecklistLabel),
-  )
-  const removedChecklistItems = [...snapshotItems.checked, ...snapshotItems.unchecked].filter(
-    (item) => !present.has(normalizeChecklistLabel(item)),
-  )
+  const liveCounts = new Map<string, number>()
+  for (const item of [...liveItems.checked, ...liveItems.unchecked]) {
+    const key = normalizeChecklistLabel(item)
+    liveCounts.set(key, (liveCounts.get(key) ?? 0) + 1)
+  }
+  const removedChecklistItems: string[] = []
+  for (const item of [...snapshotItems.checked, ...snapshotItems.unchecked]) {
+    const key = normalizeChecklistLabel(item)
+    const remaining = liveCounts.get(key) ?? 0
+    if (remaining > 0) liveCounts.set(key, remaining - 1)
+    else removedChecklistItems.push(item)
+  }
   return { changed: liveHash !== snapshot.hash, liveHash, removedChecklistItems }
 }
 
@@ -614,20 +646,22 @@ export function formatIssueSnapshotSection(
   live?: { title: string; body: string },
 ): string {
   const lines = [
-    "Issue snapshot:",
-    `Author: ${snapshot.author || "unknown"}`,
-    `Title: ${snapshot.title}`,
-    `Hash: ${snapshot.hash}`,
+    ISSUE_SNAPSHOT_HEADER,
+    `${ISSUE_SNAPSHOT_AUTHOR_LABEL} ${snapshot.author || ISSUE_SNAPSHOT_UNKNOWN_AUTHOR}`,
+    `${ISSUE_SNAPSHOT_TITLE_LABEL} ${snapshot.title}`,
+    `${ISSUE_SNAPSHOT_HASH_LABEL} ${snapshot.hash}`,
   ]
   if (live) {
     const drift = getIssueSpecDrift(snapshot, live)
     if (drift.changed) {
-      lines.push(`Spec drift: WARNING live issue hash ${drift.liveHash} differs from snapshot ${snapshot.hash}`)
+      lines.push(
+        `${ISSUE_SNAPSHOT_DRIFT_LABEL} live issue hash ${drift.liveHash} differs from snapshot ${snapshot.hash}`,
+      )
     }
     if (drift.removedChecklistItems.length > 0) {
-      lines.push(`Removed checklist items: ${drift.removedChecklistItems.join("; ")}`)
+      lines.push(`${ISSUE_SNAPSHOT_REMOVED_LABEL} ${drift.removedChecklistItems.join("; ")}`)
     }
   }
-  lines.push("Body:", snapshot.body)
+  lines.push(ISSUE_SNAPSHOT_BODY_LABEL, snapshot.body)
   return lines.join("\n")
 }

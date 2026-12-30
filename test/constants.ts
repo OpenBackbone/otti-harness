@@ -28,6 +28,13 @@ export const TEST_IMPLEMENTER_AGENT = "implementer"
 export const TEST_FAMILY_A = "deepseek"
 export const TEST_FAMILY_B = "openai"
 export const TEST_SESSION_ID = "session-test"
+export const TEST_SESSION_ID_A = "session-a"
+export const TEST_SESSION_ID_B = "session-b"
+export const TEST_CHILD_SESSION_ID = "child-of-a"
+export const TEST_GRANDCHILD_SESSION_ID = "grandchild-of-a"
+export const TEST_CYCLE_SESSION_A = "cycle-1"
+export const TEST_CYCLE_SESSION_B = "cycle-2"
+export const TEST_OTHER_TASK_REF = "acme/widget#99"
 export const TEST_LOCAL_REPO = "/workspace/local-repo"
 export const TEST_PULL_REQUEST = {
   key: `${TEST_REPO_LABEL}#7`,

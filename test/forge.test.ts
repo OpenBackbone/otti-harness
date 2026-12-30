@@ -322,6 +322,15 @@ describe("local forge adapter", () => {
     expect(commands).toEqual([])
   })
 
+  test("rejects remote issues with missing or non-string body", async () => {
+    const { runner } = makeRunner(() =>
+      ok(JSON.stringify({ state: "OPEN", title: "Add widget", labels: [], author: "owner" })),
+    )
+    await expect(createForge("github", runner).viewIssue(TEST_TASK_REF, callOptions)).rejects.toThrow(
+      /missing or invalid body/,
+    )
+  })
+
   test("rejects unknown forge names", () => {
     expect(() => createForge("unknown", makeRunner(() => ok("")).runner)).toThrow(
       /unknown forge/,

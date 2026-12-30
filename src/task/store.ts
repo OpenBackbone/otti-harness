@@ -1,6 +1,7 @@
 import { STAGE_FINISHED, STAGES, STORAGE_KEY_TASK, VERDICTS } from "../constants"
 import { HarnessError } from "../errors"
 import { isRecord } from "../validation"
+import { computeSpecHash } from "./policy"
 import type { TaskState } from "./workflow"
 
 /** The slice of OpenCode storage the task store needs. */
@@ -81,11 +82,15 @@ function parseIssueSnapshot(value: unknown): TaskState["issueSnapshot"] {
   if (typeof value.title !== "string" || typeof value.body !== "string" || typeof value.author !== "string") {
     throw new HarnessError("stored task state is invalid: issueSnapshot fields must be strings")
   }
+  const hash = requireString(value.hash, "issueSnapshot.hash")
+  if (hash !== computeSpecHash(value.title, value.body)) {
+    throw new HarnessError("stored task state is invalid: issueSnapshot.hash mismatch")
+  }
   return {
     title: value.title,
     body: value.body,
     author: value.author,
-    hash: requireString(value.hash, "issueSnapshot.hash"),
+    hash,
     capturedAt: requireString(value.capturedAt, "issueSnapshot.capturedAt"),
   }
 }

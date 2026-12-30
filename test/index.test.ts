@@ -346,6 +346,21 @@ describe("plugin setup", () => {
     expect(fake.instructionPuts.at(-1)?.value).toContain("stage reviewing")
   })
 
+  test("propagates parent session lookup failures during edit invalidation", async () => {
+    const fake = createFakeContext({ initialState: createApprovedState() })
+    fake.context.session.get = async () => {
+      throw new Error("session backend unavailable")
+    }
+    await setupPlugin(fake)
+    await expect(
+      fake.hooks["execute.after"]!({
+        tool: "write",
+        status: "completed",
+        sessionID: "child-session",
+      }),
+    ).rejects.toThrow(/failed to look up parent session for child-session.*session backend unavailable/)
+  })
+
   test("removes the instruction entry when the task finishes", async () => {
     const fake = createFakeContext({ initialState: { ...createPlannedState(), stage: "finished" } })
     await setupPlugin(fake)

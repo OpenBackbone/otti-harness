@@ -499,6 +499,7 @@ export class TaskService {
         `reviewer family '${family}' matches implementer family '${implementerFamily}'; use a reviewer from another model family`,
       )
     }
+    const liveIssue = state.issueSnapshot ? await this.loadLiveIssue(state) : undefined
     const synced = applyPullRequestHead(state, pr.key, headSHA, this.now())
     const comment = formatReviewComment({
       sha: headSHA,
@@ -520,10 +521,7 @@ export class TaskService {
     }
     const updated = applyReview(synced, review, this.now())
     await this.store.save(updated, resolved.sessionID)
-    const summary = formatTaskSummary(updated)
-    if (!state.issueSnapshot) return summary
-    const liveIssue = await this.loadLiveIssue(state)
-    return `${summary}\n\n${formatIssueSnapshotSection(state.issueSnapshot, liveIssue)}`
+    return this.formatTaskWithSnapshot(updated, liveIssue)
   }
 
   async merge(context?: TaskCallContext): Promise<string> {
@@ -642,7 +640,15 @@ export class TaskService {
   async status(context?: TaskCallContext): Promise<string> {
     const state = await this.loadState(context?.sessionID)
     if (!state) return `No active task. Start one with ${fullToolName(TOOL_NAMES.taskStart)}.`
-    return formatTaskSummary(state)
+    if (!state.issueSnapshot || state.stage === STAGE_FINISHED) return formatTaskSummary(state)
+    const liveIssue = await this.loadLiveIssue(state)
+    return this.formatTaskWithSnapshot(state, liveIssue)
+  }
+
+  private formatTaskWithSnapshot(state: TaskState, liveIssue?: ForgeIssue): string {
+    const summary = formatTaskSummary(state)
+    if (!state.issueSnapshot) return summary
+    return `${summary}\n\n${formatIssueSnapshotSection(state.issueSnapshot, liveIssue)}`
   }
 
   private async loadOpenPullRequest(

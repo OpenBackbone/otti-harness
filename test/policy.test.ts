@@ -446,9 +446,18 @@ describe("issue spec snapshot and checklist helpers", () => {
     const markdown = [
       "- [ ] First item",
       "* [x] Second item",
+      "+ [ ] Plus item",
+      "1. [ ] Ordered dot",
+      "2) [x] Ordered paren",
+      "    ```",
+      "- [ ] After indented backticks",
       "```md",
       "- [ ] Ignored fenced item",
       "```",
+      "~~~",
+      "~~~example",
+      "- [ ] Still ignored in tilde",
+      "~~~",
       "~~~~",
       "- [ ] Ignored tilde item",
       "~~~",
@@ -457,45 +466,48 @@ describe("issue spec snapshot and checklist helpers", () => {
       "- [X] Third item",
     ].join("\n")
     expect(getChecklistItems(markdown)).toEqual({
-      checked: ["Second item", "Third item"],
-      unchecked: ["First item"],
+      checked: ["Second item", "Ordered paren", "Third item"],
+      unchecked: ["First item", "Plus item", "Ordered dot", "After indented backticks"],
     })
-    expect(getUncheckedChecklistItems(markdown)).toEqual(["First item"])
+    expect(getUncheckedChecklistItems(markdown)).toEqual([
+      "First item",
+      "Plus item",
+      "Ordered dot",
+      "After indented backticks",
+    ])
   })
 
-  test("detects spec drift and dropped checklist items", () => {
+  test("detects spec drift and dropped checklist items including duplicates", () => {
+    const body = "- [ ] Keep A\n- [ ] Keep A\n- [ ] Keep B"
     const snapshot = {
       title: "Ship feature",
-      body: "- [ ] Keep A\n- [ ] Keep B",
+      body,
       author: "owner",
-      hash: computeSpecHash("Ship feature", "- [ ] Keep A\n- [ ] Keep B"),
+      hash: computeSpecHash("Ship feature", body),
       capturedAt: "2026-01-01T00:00:00.000Z",
     }
-    const unchanged = getIssueSpecDrift(snapshot, {
-      title: "Ship feature",
-      body: "- [ ] Keep A\n- [ ] Keep B",
+    expect(getIssueSpecDrift(snapshot, { title: "Ship feature", body })).toEqual({
+      changed: false,
+      liveHash: snapshot.hash,
+      removedChecklistItems: [],
     })
-    expect(unchanged).toEqual({ changed: false, liveHash: snapshot.hash, removedChecklistItems: [] })
-
     const checkedOff = getIssueSpecDrift(snapshot, {
       title: "Ship feature",
-      body: "- [x] Keep A\n- [x] Keep B",
+      body: "- [x] Keep A\n- [x] Keep A\n- [x] Keep B",
     })
     expect(checkedOff.changed).toBe(true)
     expect(checkedOff.removedChecklistItems).toEqual([])
-
     const dropped = getIssueSpecDrift(snapshot, {
       title: "Ship feature",
       body: "- [x] Keep A",
     })
-    expect(dropped.removedChecklistItems).toEqual(["Keep B"])
-
+    expect(dropped.removedChecklistItems).toEqual(["Keep A", "Keep B"])
     const section = formatIssueSnapshotSection(snapshot, {
       title: "Ship feature",
       body: "- [x] Keep A",
     })
     expect(section).toContain("Issue snapshot:")
     expect(section).toContain("WARNING")
-    expect(section).toContain("Keep B")
+    expect(section).toContain("Keep A; Keep B")
   })
 })

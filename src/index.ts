@@ -121,8 +121,11 @@ async function getParentSessionID(
     return typeof session.parentID === "string" && session.parentID.length > 0
       ? session.parentID
       : undefined
-  } catch {
-    return undefined
+  } catch (error) {
+    throw new Error(
+      `failed to look up parent session for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
   }
 }
 

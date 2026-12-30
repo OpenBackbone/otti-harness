@@ -48,6 +48,7 @@ interface FakeForgeState {
   issueLabels: string[]
   issueBody: string
   issueAuthor: string
+  failIssueView?: boolean
   prNumber: number
   prState: "OPEN" | "CLOSED" | "MERGED"
   prLabels: string[]
@@ -138,6 +139,7 @@ function handleGit(
 
 function handleGithub(args: readonly string[], state: FakeForgeState): CommandResult {
   if (args[0] === "issue" && args[1] === "view") {
+    if (state.failIssueView) return fail("network down")
     return ok(
       JSON.stringify({
         state: state.issueState,
@@ -777,6 +779,9 @@ describe("task service session isolation", () => {
       expect((await harness.service.loadState("other-session"))?.branch).toBe("99-second-task")
 
       harness.state.issueBody = "Ship widget\n\n- [ ] Dropped"
+      const statusBefore = await harness.service.status({ sessionID: "child-reviewer" })
+      expect(statusBefore).toContain("Spec drift: WARNING")
+      expect(statusBefore).toContain("Removed checklist items: Build widget")
       const summary = await harness.service.review(
         { verdict: VERDICT_APPROVE, findings: "Checked" },
         { sessionID: "child-reviewer", agent: TEST_REVIEWER_AGENT },
@@ -785,6 +790,23 @@ describe("task service session isolation", () => {
       expect(summary).toContain("Removed checklist items: Build widget")
       expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_APPROVED)
       expect((await harness.service.loadState("other-session"))?.stage).toBe(STAGE_STARTED)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("does not post review or persist approval when live issue read fails", async () => {
+    const harness = await createReviewingHarness()
+    try {
+      harness.state.failIssueView = true
+      await expect(
+        harness.service.review(
+          { verdict: VERDICT_APPROVE, findings: "Checked" },
+          { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+        ),
+      ).rejects.toThrow(/network down/)
+      expect(harness.state.prComments).toEqual([])
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_REVIEWING)
     } finally {
       harness.cleanup()
     }

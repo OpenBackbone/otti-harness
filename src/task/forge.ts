@@ -263,11 +263,14 @@ class CliForge implements Forge {
       output,
       `${this.purposePrefix} issue view`,
     )
+    if (typeof issue.body !== "string") {
+      throw new HarnessError(`${this.purposePrefix} issue view returned missing or invalid body`)
+    }
     return {
       state: String(issue.state ?? "").toLowerCase(),
       title: String(issue.title ?? ""),
       labels: normalizeLabels(issue.labels),
-      body: typeof issue.body === "string" ? issue.body : "",
+      body: issue.body,
       author: normalizeIssueAuthor(issue.author),
     }
   }
