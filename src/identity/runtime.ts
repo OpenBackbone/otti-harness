@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process"
 import { existsSync, readdirSync, statSync } from "node:fs"
-import { delimiter, join, resolve } from "node:path"
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
@@ -9,6 +9,7 @@ import {
   GIT_DIRECTORY_NAME,
   HIDDEN_FILE_PREFIX,
   INGRESS_ROUTES_PATH_ENV,
+  HOME_DIRECTORY_PREFIX,
   MERGE_POLICY_ENV,
   PLUGIN_ROOT_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
@@ -52,6 +53,20 @@ export function buildWrapperPath(path: string, bin: string, wrapperNames: string
 export function isMainCheckout(workspace: string): boolean {
   const gitPath = join(workspace, GIT_DIRECTORY_NAME)
   return existsSync(gitPath) && statSync(gitPath).isDirectory()
+}
+
+/** Finds the workspace root holding the identity registry at or above a session directory. */
+export function getIdentityWorkspaceRoot(location: string, registryPath: string): string {
+  // Home-expanded and absolute registry paths do not identify a workspace root.
+  if (isAbsolute(registryPath) || registryPath.startsWith(HOME_DIRECTORY_PREFIX)) return resolve(location)
+  const relativePath = registryPath
+  let directory = resolve(location)
+  while (true) {
+    if (existsSync(join(directory, relativePath))) return directory
+    const parent = dirname(directory)
+    if (parent === directory) return resolve(location)
+    directory = parent
+  }
 }
 
 /** Extracts the merge-guard policy fields from validated task options. */

@@ -43,6 +43,7 @@ import {
   applyIdentityShellEnvironment,
   createIdentityCommandEnvironment,
   getIdentityEnvironmentValues,
+  getIdentityWorkspaceRoot,
   getWrapperNames,
   isMainCheckout,
   WorkspaceSync,
@@ -370,7 +371,7 @@ async function registerIdentity(
   pluginRoot: string,
 ): Promise<Record<string, string> | undefined> {
   if (!options.identity.enabled) return undefined
-  const workspace = ctx.location.directory
+  const workspace = getIdentityWorkspaceRoot(ctx.location.directory, options.identity.registryPath)
   const registryPath = resolve(workspace, expandHomeDirectory(options.identity.registryPath))
   const bin = getWrapperDirectory(registryPath)
   if (!existsSync(bin) || !existsSync(registryPath)) return undefined
