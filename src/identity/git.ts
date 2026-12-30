@@ -94,6 +94,7 @@ export function runCommand(
   cwd: string,
   args: string[],
   env?: NodeJS.ProcessEnv,
+  options?: { trim?: boolean },
 ): Promise<GitOutcome> {
   return new Promise((complete) => {
     execFile(
@@ -105,7 +106,8 @@ export function runCommand(
         env: { ...(env ?? process.env), [GIT_TERMINAL_PROMPT_ENV]: GIT_TERMINAL_PROMPT_DISABLED },
       },
       (error, stdout, stderr) => {
-        const output = (error ? `${stdout}\n${stderr}` : stdout).trim();
+        const raw = error ? `${stdout}\n${stderr}` : stdout;
+        const output = options?.trim === false && !error ? raw : raw.trim();
         const timedOut = Boolean(error?.killed);
         complete({
           ok: !error,

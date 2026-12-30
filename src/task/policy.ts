@@ -351,13 +351,49 @@ function decodeQuotedPath(quoted: string): string {
   }
 }
 
+function stripTargetPrefix(raw: string): string {
+  const decoded = decodeGitPath(raw)
+  return decoded.startsWith(TARGET_REPOSITORY_PREFIX)
+    ? decoded.slice(TARGET_REPOSITORY_PREFIX.length)
+    : decoded
+}
+
 function parseDiffTargetPath(line: string): string | undefined {
   let target = line.slice(TARGET_FILE_PREFIX.length)
   if (target === TARGET_NULL_PATH) return undefined
   if (target.endsWith(TAB_SEPARATOR)) target = target.slice(0, -1)
-  target = decodeGitPath(target)
-  if (target.startsWith(TARGET_REPOSITORY_PREFIX)) return target.slice(TARGET_REPOSITORY_PREFIX.length)
-  return target
+  return stripTargetPrefix(target)
+}
+
+function parseDiffHeaderDestination(headerLine: string): string | undefined {
+  const rest = headerLine.slice(DIFF_HEADER_PREFIX.length)
+  if (rest.endsWith(QUOTED_PATH_PREFIX)) {
+    let index = rest.length - 2
+    while (index >= 0) {
+      if (rest[index] === QUOTED_PATH_PREFIX) {
+        let backslashes = 0
+        for (let pos = index - 1; pos >= 0 && rest[pos] === PATH_ESCAPE_PREFIX; pos--) backslashes++
+        if (backslashes % 2 === 0) return normalizePath(stripTargetPrefix(rest.slice(index)))
+      }
+      index--
+    }
+    return undefined
+  }
+  const parts = rest.split(" ")
+  if (parts.length === 2 && parts[1].startsWith(TARGET_REPOSITORY_PREFIX)) {
+    return normalizePath(stripTargetPrefix(parts[1]))
+  }
+  const separator = ` ${TARGET_REPOSITORY_PREFIX}`
+  if (rest.startsWith("a/")) {
+    const body = rest.slice(2)
+    for (let pos = body.indexOf(separator); pos !== -1; pos = body.indexOf(separator, pos + 1)) {
+      if (body.slice(0, pos) === body.slice(pos + separator.length)) {
+        return normalizePath(body.slice(0, pos))
+      }
+    }
+  }
+  const lastIndex = rest.lastIndexOf(separator)
+  return lastIndex === -1 ? undefined : normalizePath(stripTargetPrefix(rest.slice(lastIndex + 1)))
 }
 
 function parseHunkStart(line: string): number {
@@ -366,43 +402,147 @@ function parseHunkStart(line: string): number {
   return Number.parseInt(match[1], 10)
 }
 
-/** Extracts the added lines of a unified diff, validating its structure. */
-export function getAddedDiffLines(diffText: string): AddedLine[] {
+const BINARY_DIFF_FILES_PATTERN = /^Binary files .+ and ("b\/.+"|b\/.+) differ$/
+const GIT_BINARY_PATCH_LINE = "GIT binary patch"
+const RENAME_TO_PREFIX = "rename to "
+
+function stripTrailingCarriageReturn(line: string): string {
+  return line.endsWith("\r") ? line.slice(0, -1) : line
+}
+
+function scanUnifiedDiff(diffText: string): {
+  added: AddedLine[]
+  binaryPaths: Set<string>
+  truncated: boolean
+} {
   const added: AddedLine[] = []
+  const binaryPaths = new Set<string>()
+  const lines = diffText.split(DIFF_LINE_SEPARATOR)
+  let inSection = false
+  let headerDestination: string | undefined
+  let renameDestination: string | undefined
+  let binarySectionConflict = false
   let currentPath: string | undefined
   let inHunk = false
   let newLine = 0
-  for (const rawLine of diffText.split(DIFF_LINE_SEPARATOR)) {
-    if (rawLine.startsWith(DIFF_HEADER_PREFIX)) {
+  let truncated = false
+  for (let index = 0; index < lines.length; index++) {
+    const rawLine = lines[index]
+    const headerLine = stripTrailingCarriageReturn(rawLine)
+    const isUnterminated = index === lines.length - 1
+    if (headerLine.startsWith(DIFF_HEADER_PREFIX)) {
+      inSection = true
+      headerDestination = parseDiffHeaderDestination(headerLine)
+      renameDestination = undefined
+      binarySectionConflict = false
       currentPath = undefined
       inHunk = false
       continue
     }
     if (!inHunk) {
-      if (rawLine.startsWith(TARGET_FILE_PREFIX)) {
-        currentPath = parseDiffTargetPath(rawLine)
+      if (inSection && headerLine.startsWith(TARGET_FILE_PREFIX)) {
+        currentPath = parseDiffTargetPath(headerLine)
+        if (currentPath !== undefined) {
+          const target = normalizePath(currentPath)
+          if (
+            (headerDestination !== undefined && target !== headerDestination) ||
+            (renameDestination !== undefined && target !== renameDestination)
+          ) {
+            binarySectionConflict = true
+          }
+        }
         continue
       }
-      if (rawLine.startsWith(HUNK_HEADER_PREFIX)) {
-        newLine = parseHunkStart(rawLine)
+      if (inSection && headerLine.startsWith(RENAME_TO_PREFIX)) {
+        currentPath = decodeGitPath(headerLine.slice(RENAME_TO_PREFIX.length))
+        renameDestination = normalizePath(currentPath)
+        if (headerDestination !== undefined && renameDestination !== headerDestination) {
+          binarySectionConflict = true
+        }
+        continue
+      }
+      const binaryMatch = BINARY_DIFF_FILES_PATTERN.exec(headerLine)
+      if (binaryMatch && inSection && !binarySectionConflict && headerDestination !== undefined) {
+        const destination = normalizePath(stripTargetPrefix(binaryMatch[1]))
+        if (destination === headerDestination) binaryPaths.add(headerDestination)
+        continue
+      }
+      if (
+        headerLine === GIT_BINARY_PATCH_LINE &&
+        inSection &&
+        !binarySectionConflict &&
+        headerDestination !== undefined
+      ) {
+        binaryPaths.add(headerDestination)
+        continue
+      }
+      if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
+        if (isUnterminated) {
+          truncated = true
+          continue
+        }
+        newLine = parseHunkStart(headerLine)
         inHunk = true
       }
       continue
     }
-    if (rawLine.startsWith(HUNK_HEADER_PREFIX)) {
-      newLine = parseHunkStart(rawLine)
+    if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
+      if (isUnterminated) {
+        truncated = true
+        continue
+      }
+      newLine = parseHunkStart(headerLine)
       continue
+    }
+    if (
+      isUnterminated &&
+      (rawLine.startsWith(ADDED_LINE_PREFIX) ||
+        rawLine.startsWith(DELETED_LINE_PREFIX) ||
+        rawLine.startsWith(CONTEXT_LINE_PREFIX))
+    ) {
+      truncated = true
     }
     if (rawLine.startsWith(ADDED_LINE_PREFIX)) {
       if (currentPath !== undefined) added.push({ path: currentPath, line: newLine, text: rawLine.slice(1) })
       newLine++
       continue
     }
-    if (rawLine.startsWith(DELETED_LINE_PREFIX)) continue
-    if (rawLine.startsWith(NO_NEWLINE_PREFIX)) continue
+    if (rawLine.startsWith(DELETED_LINE_PREFIX) || rawLine.startsWith(NO_NEWLINE_PREFIX)) continue
     if (rawLine.startsWith(CONTEXT_LINE_PREFIX)) newLine++
   }
-  return added
+  return { added, binaryPaths, truncated }
+}
+
+/** Extracts the added lines of a unified diff, validating its structure. */
+export function getAddedDiffLines(diffText: string): AddedLine[] {
+  return scanUnifiedDiff(diffText).added
+}
+
+/** Reports missing or truncated diff coverage for non-generated source files with reported additions. */
+export function checkSourceDiffCoverage(
+  diffText: string,
+  files: readonly { filename: string; status: string; additions: number }[],
+  generatedPaths: readonly string[],
+): string | undefined {
+  const { added, binaryPaths, truncated } = scanUnifiedDiff(diffText)
+  if (truncated) return "incomplete PR diff: truncated hunk at EOF"
+  const counts = new Map<string, number>()
+  for (const entry of added) {
+    const key = normalizePath(entry.path)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  for (const file of files) {
+    if (file.status === "deleted" || file.additions === 0) continue
+    if (matchesAnyGlob(generatedPaths, file.filename, true)) continue
+    const key = normalizePath(file.filename)
+    if (!SOURCE_SUFFIXES.has(extname(key).toLowerCase())) continue
+    if (binaryPaths.has(key) && (counts.get(key) ?? 0) === 0) continue
+    const actual = counts.get(key) ?? 0
+    if (actual !== file.additions) {
+      return `incomplete PR diff for ${file.filename}: expected ${file.additions} added lines, got ${actual}`
+    }
+  }
+  return undefined
 }
 
 const TRAILING_LINE_BREAK_PATTERN = /(?:\r\n|[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029])$/
