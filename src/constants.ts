@@ -10,6 +10,9 @@ export const TOOL_NAMESPACE_DESCRIPTION = "otti-harness deterministic task workf
 export const TOOL_NAMES = {
   taskStart: "task_start",
   taskPlan: "task_plan",
+  taskTodo: "task_todo",
+  taskNote: "task_note",
+  taskCheckpoint: "task_checkpoint",
   taskOpenPr: "task_open_pr",
   taskReview: "task_review",
   taskMerge: "task_merge",
@@ -20,18 +23,24 @@ export const TOOL_NAMES = {
 /** Tool descriptions shown to the model; each names its place in the workflow. */
 export const TOOL_DESCRIPTIONS = {
   taskStart:
-    "Start a task: verify the issue, create one worktree per repo on the task branch, and record the task. Call before any edit in a new task.",
+    "Start or attach a task: verify or create the issue, snapshot its spec, and hydrate any persisted issue state.",
   taskPlan:
-    "Record the implementation plan as an Auto-Plan comment on the task issue and unlock edits in the task worktrees.",
+    "Record the implementation plan as an Auto-Plan comment, register todos, create task worktrees, and unlock edits (build mode only).",
+  taskTodo:
+    "Add a follow-up/review todo or update a todo's status with completion evidence; todos cannot be silently deleted.",
+  taskNote:
+    "Save a concise research finding, decision, or caveat into durable task state and persist it to the task issue.",
+  taskCheckpoint:
+    "Persist an optional note into durable task state and trigger deterministic context truncation.",
   taskOpenPr:
-    "Push the task branch, check the diff policy, open the pull request, and move the task to reviewing.",
+    "Push the task branch, check the diff policy, open the pull request linked to todos, and move the task to reviewing.",
   taskReview:
     "Record a reviewer verdict for the current pull request head. The reviewer must come from a different model family than the implementer.",
   taskMerge:
-    "Run the merge preflight (approval at the current head, CI green, policy, labels) and merge the approved pull request.",
+    "Run the merge preflight (approval at the current head, CI green, policy, labels) and merge the approved pull request unless /manual mode is active.",
   taskFinish:
-    "Remove clean task worktrees and local branches, then mark the task finished.",
-  taskStatus: "Show the active task stage, worktrees, pull requests, and next step.",
+    "Verify all todos are done and worktrees are clean, remove task worktrees and merged local branches, post the final report, and close the issue.",
+  taskStatus: "Show the active task stage, mode, todos, worktrees, pull requests, notes, and next step.",
 } as const
 
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
@@ -41,9 +50,14 @@ export function fullToolName(name: string): string {
 
 /** Storage keys; each task record is one JSON value. */
 export const STORAGE_KEY_TASK = `${PLUGIN_ID}.task`
+export const STORAGE_KEY_MANUAL_MODE = `${PLUGIN_ID}.manual`
 
-/** Key of the per-session instruction entry that summarizes the active task. */
+/** Keys of per-session instruction entries managed by the plugin. */
 export const INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.task`
+export const CODING_RULES_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.coding-rules`
+
+/** Placeholder error message for stubbed signatures prior to build PRs. */
+export const NOT_IMPLEMENTED_MESSAGE = "not implemented"
 
 /** Built-in tool names the workflow gates or watches. */
 export const EDIT_TOOL_NAMES = ["write", "edit", "patch"] as const
@@ -74,6 +88,56 @@ export const EDITABLE_STAGES: ReadonlySet<string> = new Set([
 export const VERDICT_APPROVE = "approve"
 export const VERDICT_CHANGES = "changes"
 export const VERDICTS = [VERDICT_APPROVE, VERDICT_CHANGES] as const
+
+/** First-class task todo statuses, sources, and ID prefix. */
+export const TODO_STATUS_PENDING = "pending"
+export const TODO_STATUS_IN_PROGRESS = "in_progress"
+export const TODO_STATUS_REVIEWING = "reviewing"
+export const TODO_STATUS_BLOCKED = "blocked"
+export const TODO_STATUS_DONE = "done"
+export const TODO_STATUSES = [
+  TODO_STATUS_PENDING,
+  TODO_STATUS_IN_PROGRESS,
+  TODO_STATUS_REVIEWING,
+  TODO_STATUS_BLOCKED,
+  TODO_STATUS_DONE,
+] as const
+export const TODO_SOURCE_ISSUE = "issue"
+export const TODO_SOURCE_PLAN = "plan"
+export const TODO_SOURCE_FOLLOWUP = "followup"
+export const TODO_SOURCE_REVIEW = "review"
+export const TODO_SOURCES = [
+  TODO_SOURCE_ISSUE,
+  TODO_SOURCE_PLAN,
+  TODO_SOURCE_FOLLOWUP,
+  TODO_SOURCE_REVIEW,
+] as const
+export const TODO_ID_PREFIX = "T"
+export const TODO_ACTION_ADD = "add"
+export const TODO_ACTION_UPDATE = "update"
+export const TODO_ACTIONS = [TODO_ACTION_ADD, TODO_ACTION_UPDATE] as const
+
+/** Subagent roles recognized when injecting harness briefs. */
+export const SUBAGENT_ROLE_REVIEWER = "reviewer"
+export const SUBAGENT_ROLE_WORKER = "worker"
+export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
+export const SUBAGENT_ROLES = [
+  SUBAGENT_ROLE_REVIEWER,
+  SUBAGENT_ROLE_WORKER,
+  SUBAGENT_ROLE_ERRAND_RUNNER,
+] as const
+
+/** Slash command toggling owner oversight (manual merge) mode. */
+export const MANUAL_COMMAND_NAME = "manual"
+export const MANUAL_COMMAND_DESCRIPTION =
+  "Toggle manual PR oversight mode (on/off/status); blocks autonomous merges while active"
+export const MANUAL_COMMAND_ARG_ON = "on"
+export const MANUAL_COMMAND_ARG_OFF = "off"
+export const MANUAL_COMMAND_ARG_STATUS = "status"
+
+/** Marker and schema version for the harness-managed issue state comment. */
+export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
+export const TASK_STATE_SCHEMA_VERSION = 1
 
 /** Forge names and forge detection inputs. */
 export const FORGE_AUTO = "auto"
@@ -122,10 +186,16 @@ export const FORGE_PR = "pr"
 export const FORGE_CREATE = "create"
 export const FORGE_VIEW = "view"
 export const FORGE_COMMENT = "comment"
+export const FORGE_LIST = "list"
+export const FORGE_EDIT = "edit"
+export const FORGE_CLOSE = "close"
 export const FORGE_CHECKS = "checks"
 export const FORGE_MERGE = "merge"
 export const ARG_TITLE = "--title"
 export const ARG_BODY = "--body"
+export const ARG_LABEL = "--label"
+export const ARG_COMMENT = "--comment"
+export const ARG_EDIT_LAST = "--edit-last"
 export const ARG_BASE = "--base"
 export const ARG_HEAD = "--head"
 export const ARG_MATCH_HEAD_COMMIT = "--match-head-commit"
@@ -135,6 +205,8 @@ export const FLAG_YES = "--yes"
 
 /** JSON fields requested from forge CLIs. */
 export const ISSUE_JSON_FIELDS = "state,title,labels,body,author"
+export const GITHUB_ISSUE_COMMENTS_JSON_FIELDS = "comments"
+export const GITEA_ISSUE_COMMENTS_JSON_FIELDS = "id,author,body"
 export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body,baseRefName"
 export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body,base"
 export const CHECKS_JSON_FIELDS = "name,state"
@@ -154,6 +226,8 @@ export const TOOL_EXECUTE_AFTER_HOOK = "execute.after"
 export const PERMISSION_EVALUATE_HOOK = "evaluate"
 export const SESSION_CONTEXT_HOOK = "context"
 export const SESSION_PROMPT_HOOK = "prompt"
+export const SESSION_COMPACTION_HOOK = "compaction"
+export const SESSION_IDLE_HOOK = "experimental.idle"
 export const PERMISSION_EFFECT_DENY = "deny"
 
 /** Task workflow defaults. */
@@ -163,6 +237,11 @@ export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
 export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
+export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
+export const DEFAULT_DETERMINISTIC_TRUNCATION = true
+export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true
+export const DEFAULT_IDLE_GUARD = true
+export const DEFAULT_MAX_IDLE_NUDGES = 1
 const SENSITIVE_PATH_NAMES = [
   "auth",
   "authn",

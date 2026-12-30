@@ -1,10 +1,20 @@
 import {
   EDITABLE_STAGES,
+  NOT_IMPLEMENTED_MESSAGE,
   STAGE_APPROVED,
   STAGE_FINISHED,
   STAGE_PLANNED,
   STAGE_REVIEWING,
   STAGE_STARTED,
+  TODO_SOURCE_FOLLOWUP,
+  TODO_SOURCE_ISSUE,
+  TODO_SOURCE_PLAN,
+  TODO_SOURCE_REVIEW,
+  TODO_STATUS_BLOCKED,
+  TODO_STATUS_DONE,
+  TODO_STATUS_IN_PROGRESS,
+  TODO_STATUS_PENDING,
+  TODO_STATUS_REVIEWING,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
   fullToolName,
@@ -20,6 +30,54 @@ export type Stage =
   | typeof STAGE_FINISHED
 
 export type Verdict = typeof VERDICT_APPROVE | typeof VERDICT_CHANGES
+
+/** Lifecycle status of a first-class task todo item. */
+export type TodoStatus =
+  | typeof TODO_STATUS_PENDING
+  | typeof TODO_STATUS_IN_PROGRESS
+  | typeof TODO_STATUS_REVIEWING
+  | typeof TODO_STATUS_BLOCKED
+  | typeof TODO_STATUS_DONE
+
+/** Origin of a task todo item for scope and anti-deferral tracking. */
+export type TodoSource =
+  | typeof TODO_SOURCE_ISSUE
+  | typeof TODO_SOURCE_PLAN
+  | typeof TODO_SOURCE_FOLLOWUP
+  | typeof TODO_SOURCE_REVIEW
+
+/** One first-class tracked deliverable or follow-up item on a task. */
+export interface TaskTodo {
+  id: string
+  title: string
+  status: TodoStatus
+  source: TodoSource
+  prKey?: string
+  evidence?: string
+  blockedBy?: string
+}
+
+/** One durable agent note saved into task state ahead of context truncation. */
+export interface TaskNote {
+  at: string
+  text: string
+}
+
+/** Input for adding a new todo item to task state. */
+export interface AddTodoInput {
+  title: string
+  source?: TodoSource
+  status?: TodoStatus
+  blockedBy?: string
+}
+
+/** Input for advancing an existing todo item's status. */
+export interface UpdateTodoInput {
+  id: string
+  status: TodoStatus
+  evidence?: string
+  blockedBy?: string
+}
 
 /** One repository checkout branched for the task. */
 export interface WorktreeState {
@@ -57,6 +115,7 @@ export interface PullRequestState {
   title: string
   headSHA: string
   state: "open" | "merged"
+  todoIds?: string[]
   review?: ReviewState
 }
 
@@ -84,6 +143,9 @@ export interface TaskState {
   pullRequests: PullRequestState[]
   activePullRequestKey?: string
   implementerFamily?: string
+  todos?: TaskTodo[]
+  notes?: TaskNote[]
+  manualMode?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -288,6 +350,47 @@ export function getApprovalBlocker(
     return `approval is for ${active.review.sha}, current head is ${headSHA}; review the current head`
   }
   return undefined
+}
+
+/** Appends a new first-class todo item to the task state. */
+export function applyTodoAdd(_state: TaskState, _input: AddTodoInput, _now: string): TaskState {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Updates an existing todo item's status while enforcing completion evidence. */
+export function applyTodoUpdate(_state: TaskState, _input: UpdateTodoInput, _now: string): TaskState {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Appends a durable agent note to task state for persistence across truncations. */
+export function applyNote(_state: TaskState, _text: string, _now: string): TaskState {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Sets whether the task requires manual owner oversight instead of autonomous merge. */
+export function applyManualMode(_state: TaskState, _enabled: boolean, _now: string): TaskState {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Records an initial or updated plan, merges worktrees, and appends new todos without dropping existing ones. */
+export function applyReplan(
+  _state: TaskState,
+  _plan: string,
+  _worktrees: WorktreeState[],
+  _todos: readonly AddTodoInput[],
+  _now: string,
+): TaskState {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Returns all task todos that are not yet marked done. */
+export function getOpenTodos(_state: TaskState): TaskTodo[] {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+}
+
+/** Reports whether any task todo is blocked waiting on human action. */
+export function hasBlockedTodos(_state: TaskState): boolean {
+  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
 }
 
 /** Returns the single next action for the task's current stage. */

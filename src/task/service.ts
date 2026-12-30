@@ -8,6 +8,7 @@ import {
   FORGE_LOCAL,
   GITHUB_HOSTNAME,
   LOG_PREFIX,
+  NOT_IMPLEMENTED_MESSAGE,
   SHA_PATTERN,
   STAGE_APPROVED,
   STAGE_FINISHED,
@@ -120,10 +121,19 @@ interface IssueTarget {
 
 export interface TaskCallContext {
   sessionID?: string
+  agent?: string
+}
+
+/** Issue creation payload when graduating a discussion into an executable issue. */
+export interface StartCreateIssueInput {
+  title: string
+  body: string
+  labels?: string[]
 }
 
 export interface StartInput {
   issue?: string
+  create?: StartCreateIssueInput
   branch?: string
   repos?: string[]
 }
@@ -135,17 +145,47 @@ export interface StartContext {
 
 export interface PlanInput {
   plan: string
+  repos?: string[]
+  todos?: string[]
+}
+
+/** Input for adding or updating a first-class task todo item. */
+export interface TodoInput {
+  action: string
+  id?: string
+  title?: string
+  source?: string
+  status?: string
+  evidence?: string
+  blockedBy?: string
+}
+
+/** Input for saving a durable note into task state. */
+export interface NoteInput {
+  note: string
+}
+
+/** Input for saving an optional note and triggering deterministic truncation. */
+export interface CheckpointInput {
+  note?: string
 }
 
 export interface OpenPullRequestInput {
   title: string
   body: string
   repo?: string
+  todoIds?: string[]
 }
 
 export interface ReviewInput {
   verdict: string
   findings?: string
+  followups?: string[]
+}
+
+/** Input for finishing a task and closing its issue. */
+export interface FinishInput {
+  report?: string
 }
 
 export interface ReviewContext {
@@ -595,7 +635,7 @@ export class TaskService {
     return formatTaskSummary(updated)
   }
 
-  async finish(context?: TaskCallContext): Promise<string> {
+  async finish(context?: TaskCallContext, _input?: FinishInput): Promise<string> {
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
     assertCanFinish(state)
@@ -648,6 +688,31 @@ export class TaskService {
     if (!state.issueSnapshot || state.stage === STAGE_FINISHED) return formatTaskSummary(state)
     const liveIssue = await this.loadLiveIssue(state)
     return this.formatTaskWithSnapshot(state, liveIssue)
+  }
+
+  /** Adds a new todo or advances an existing todo's status. */
+  async todo(_input: TodoInput, _context?: TaskCallContext): Promise<string> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  /** Appends a durable agent note to task state and syncs the issue state comment. */
+  async note(_input: NoteInput, _context?: TaskCallContext): Promise<string> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  /** Persists an optional note and triggers deterministic context truncation. */
+  async checkpoint(_input: CheckpointInput, _context?: TaskCallContext): Promise<string> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  /** Sets manual oversight mode on the active session and task state. */
+  async setManualMode(_enabled: boolean, _sessionID: string): Promise<string> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  }
+
+  /** Reports whether manual oversight mode is active for the given session. */
+  async isManualMode(_sessionID: string): Promise<boolean> {
+    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
   }
 
   private formatTaskWithSnapshot(state: TaskState, liveIssue?: ForgeIssue): string {

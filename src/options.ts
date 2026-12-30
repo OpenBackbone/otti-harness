@@ -5,7 +5,10 @@ import {
   DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
   DEFAULT_BASE_BRANCH,
   DEFAULT_BINARIES,
+  DEFAULT_CLOSE_ISSUE_ON_FINISH,
   DEFAULT_COMPACTION_INPUT_LIMIT,
+  DEFAULT_DETERMINISTIC_TRUNCATION,
+  DEFAULT_DISCUSSION_AGENTS,
   DEFAULT_FORGE,
   DEFAULT_GENERATED_PATHS,
   DEFAULT_IDENTITY_ENABLED,
@@ -14,6 +17,7 @@ import {
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_SYNC,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
+  DEFAULT_IDLE_GUARD,
   DEFAULT_LOOP_GUARD_CORRECT_AT,
   DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
   DEFAULT_LOOP_GUARD_MESSAGES,
@@ -60,6 +64,10 @@ export interface TaskOptions {
   requireCleanFinish: boolean
   deleteLocalBranchOnFinish: boolean
   autoCompact: boolean
+  discussionAgents: string[]
+  deterministicTruncation: boolean
+  closeIssueOnFinish: boolean
+  idleGuard: boolean
 }
 
 export interface ReviewersOptions {
@@ -285,6 +293,22 @@ function parseTaskOptions(raw: unknown): TaskOptions {
       true,
     ),
     autoCompact: readBoolean(options.autoCompact, "task.autoCompact", false),
+    discussionAgents: readStringArray(
+      options.discussionAgents,
+      "task.discussionAgents",
+      DEFAULT_DISCUSSION_AGENTS,
+    ),
+    deterministicTruncation: readBoolean(
+      options.deterministicTruncation,
+      "task.deterministicTruncation",
+      DEFAULT_DETERMINISTIC_TRUNCATION,
+    ),
+    closeIssueOnFinish: readBoolean(
+      options.closeIssueOnFinish,
+      "task.closeIssueOnFinish",
+      DEFAULT_CLOSE_ISSUE_ON_FINISH,
+    ),
+    idleGuard: readBoolean(options.idleGuard, "task.idleGuard", DEFAULT_IDLE_GUARD),
   }
 }
 
