@@ -22,18 +22,23 @@ import {
 import {
   checkPullRequestBody,
   checkSkipMarkers,
+  computeSpecHash,
   deriveBranchName,
   detectForge,
   evaluateMergePolicy,
+  formatIssueSnapshotSection,
   formatPlanComment,
   formatPullRequestBody,
   formatReviewComment,
+  getChecklistItems,
   getEditDenial,
+  getIssueSpecDrift,
   getModelFamily,
   getNumstatTargetPath,
   getProtectedPathsForRepo,
   getRemoteHost,
   getRepositoryShortName,
+  getUncheckedChecklistItems,
   hasBlockingLabel,
   isEditTool,
   isTestPath,
@@ -433,5 +438,111 @@ describe("edit gating", () => {
     expect(isEditTool("edit")).toBe(true)
     expect(isEditTool("patch")).toBe(true)
     expect(isEditTool("read")).toBe(false)
+  })
+})
+
+describe("issue spec snapshot and checklist helpers", () => {
+  test("extracts checklist items outside fenced code blocks", () => {
+    const markdown = [
+      "- [ ] First item",
+      "* [x] Second item",
+      "+ [ ] Plus item",
+      "1. [ ] Ordered dot",
+      "2) [x] Ordered paren",
+      "    ```",
+      "- [ ] After indented backticks",
+      "```md",
+      "- [ ] Ignored fenced item",
+      "```",
+      "~~~",
+      "~~~example",
+      "- [ ] Still ignored in tilde",
+      "~~~",
+      "~~~~",
+      "- [ ] Ignored tilde item",
+      "~~~",
+      "- [ ] Still ignored",
+      "~~~~",
+      "- [X] Third item",
+    ].join("\n")
+    expect(getChecklistItems(markdown)).toEqual({
+      checked: ["Second item", "Ordered paren", "Third item"],
+      unchecked: ["First item", "Plus item", "Ordered dot", "After indented backticks"],
+    })
+    expect(getUncheckedChecklistItems(markdown)).toEqual([
+      "First item",
+      "Plus item",
+      "Ordered dot",
+      "After indented backticks",
+    ])
+  })
+
+  test("handles fences nested inside Markdown lists", () => {
+    expect(getChecklistItems("- ```text\n  example\n  ```\n- [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- parent\n\n    ~~~\n    - [ ] example\n    ~~~\n- [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- parent\n  - ```text\n    - [ ] example\n    ```\n  - [ ] nested")).toEqual({
+      checked: [],
+      unchecked: ["nested"],
+    })
+    expect(getChecklistItems("- ```text\n- [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("Intro\n\n    ```\n- [ ] after top-level code")).toEqual({
+      checked: [],
+      unchecked: ["after top-level code"],
+    })
+    expect(getChecklistItems("-\t```text\n    example\n  - [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- - [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+    expect(getChecklistItems("- - ```text\n    - [ ] example\n    ```\n  - [ ] ship")).toEqual({
+      checked: [],
+      unchecked: ["ship"],
+    })
+  })
+
+  test("detects spec drift and dropped checklist items including duplicates", () => {
+    const body = "- [ ] Keep A\n- [ ] Keep A\n- [ ] Keep B"
+    const snapshot = {
+      title: "Ship feature",
+      body,
+      author: "owner",
+      hash: computeSpecHash("Ship feature", body),
+      capturedAt: "2026-01-01T00:00:00.000Z",
+    }
+    expect(getIssueSpecDrift(snapshot, { title: "Ship feature", body })).toEqual({
+      changed: false,
+      liveHash: snapshot.hash,
+      removedChecklistItems: [],
+    })
+    const checkedOff = getIssueSpecDrift(snapshot, {
+      title: "Ship feature",
+      body: "- [x] Keep A\n- [x] Keep A\n- [x] Keep B",
+    })
+    expect(checkedOff.changed).toBe(true)
+    expect(checkedOff.removedChecklistItems).toEqual([])
+    const dropped = getIssueSpecDrift(snapshot, {
+      title: "Ship feature",
+      body: "- [x] Keep A",
+    })
+    expect(dropped.removedChecklistItems).toEqual(["Keep A", "Keep B"])
+    const section = formatIssueSnapshotSection(snapshot, {
+      title: "Ship feature",
+      body: "- [x] Keep A",
+    })
+    expect(section).toContain("Issue snapshot:")
+    expect(section).toContain("WARNING")
+    expect(section).toContain("Keep A; Keep B")
   })
 })

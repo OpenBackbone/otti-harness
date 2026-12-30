@@ -16,7 +16,6 @@ import {
   AUTO_MERGE_SCRIPT_PATH_ENV,
   STAGE_APPROVED,
   STAGE_PLANNED,
-  STORAGE_KEY_TASK,
   TOOL_NAMES,
   TOOL_NAMESPACE,
   VERDICT_APPROVE,
@@ -25,6 +24,7 @@ import {
 import { createBunCommandRunner } from "../src/command"
 import plugin from "../src/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
+import { getSessionTaskStorageKey } from "../src/task/store"
 import type { TaskState } from "../src/task/workflow"
 import {
   TEST_BRANCH,
@@ -61,7 +61,7 @@ function createFakeContext(input: FakeContextOptions = {}) {
   const instructionPuts: Array<Record<string, unknown>> = []
   const instructionRemoves: Array<Record<string, unknown>> = []
   const compactionCalls: string[] = []
-  if (input.initialState) storage.set(STORAGE_KEY_TASK, input.initialState)
+  if (input.initialState) storage.set(getSessionTaskStorageKey(TEST_SESSION_ID), input.initialState)
 
   const registerHook = (name: string, callback: Hook) => {
     const previous = hooks[name]
@@ -277,6 +277,7 @@ describe("plugin setup", () => {
     expect(otherEvent.input).toEqual({ command: "sleep 60" })
 
     const editEvent: Record<string, unknown> = {
+      sessionID: TEST_SESSION_ID,
       action: "edit",
       resources: ["/outside/file.ts"],
       effect: "allow",
@@ -326,6 +327,7 @@ describe("plugin setup", () => {
       value: expect.stringContaining(TEST_TASK_REF),
     })
     const editEvent: Record<string, unknown> = {
+      sessionID: TEST_SESSION_ID,
       action: "edit",
       resources: [`${TEST_WORKTREE_PATH}/src/app.ts`],
       effect: "allow",
@@ -337,11 +339,26 @@ describe("plugin setup", () => {
       status: "completed",
       sessionID: TEST_SESSION_ID,
     })
-    const state = fake.storage.get(STORAGE_KEY_TASK) as TaskState
+    const state = fake.storage.get(getSessionTaskStorageKey(TEST_SESSION_ID)) as TaskState
     expect(state.stage).toBe("reviewing")
     expect(state.pullRequests[0]?.review).toBeUndefined()
     await fake.hooks.prompt!({ sessionID: TEST_SESSION_ID })
     expect(fake.instructionPuts.at(-1)?.value).toContain("stage reviewing")
+  })
+
+  test("propagates parent session lookup failures during edit invalidation", async () => {
+    const fake = createFakeContext({ initialState: createApprovedState() })
+    fake.context.session.get = async () => {
+      throw new Error("session backend unavailable")
+    }
+    await setupPlugin(fake)
+    await expect(
+      fake.hooks["execute.after"]!({
+        tool: "write",
+        status: "completed",
+        sessionID: "child-session",
+      }),
+    ).rejects.toThrow(/failed to look up parent session for child-session.*session backend unavailable/)
   })
 
   test("removes the instruction entry when the task finishes", async () => {

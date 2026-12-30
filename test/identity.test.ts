@@ -188,11 +188,16 @@ async function withTemporaryDirectory(
   }
 }
 
-/** Creates a directory holding an executable stand-in for git. */
-function createToolDirectory(parent: string, directoryName: string, script = FAKE_TOOL_SCRIPT): string {
+/** Creates a directory holding an executable stand-in for a tool. */
+function createToolDirectory(
+  parent: string,
+  directoryName: string,
+  script = FAKE_TOOL_SCRIPT,
+  toolName = GIT_TOOL,
+): string {
   const directory = join(parent, directoryName);
   mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, GIT_TOOL), script, { mode: 0o755 });
+  writeFileSync(join(directory, toolName), script, { mode: 0o755 });
   return directory;
 }
 
@@ -1901,9 +1906,24 @@ describe("providers", () => {
       uses: ["read", "commit", "push"],
       agent: true,
     };
-    const giteaEnv = giteaGitEnv(fixture, gitea);
-    expect(giteaEnv.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent");
-    expect(giteaEnv.config.some(([key]) => key.startsWith("url.ssh://git@gitea-bot/"))).toBe(true);
+    await withTemporaryDirectory((root, environment) => {
+      const gtDirectory = createToolDirectory(root, "real-gt", FAKE_TOOL_SCRIPT, GT_TOOL);
+      environment.set(PATH_ENV, gtDirectory);
+      environment.set(BIN_DIR_ENV, undefined);
+      environment.set(BIN_DIR_LIST_ENV, undefined);
+
+      const giteaEnv = giteaGitEnv(fixture, gitea);
+      expect(giteaEnv.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent");
+      expect(giteaEnv.config.some(([key]) => key.startsWith("url.ssh://git@gitea-bot/"))).toBe(true);
+      expect(
+        giteaEnv.config.some(
+          ([key, value]) =>
+            key.startsWith("credential.https://") &&
+            key.endsWith(".helper") &&
+            value.includes(join(gtDirectory, GT_TOOL)),
+        ),
+      ).toBe(true);
+    });
 
     const github: Identity = {
       id: "github-test",

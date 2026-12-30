@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { extname, isAbsolute, resolve, sep } from "node:path"
 import {
   ADDED_LINE_PREFIX,
@@ -13,9 +14,24 @@ import {
   DIFF_HEADER_PREFIX,
   DIFF_LINE_SEPARATOR,
   EDIT_TOOL_NAMES,
+  FENCE_CLOSE_PATTERN,
+  FENCE_OPEN_PATTERN,
+  FINGERPRINT_ALGORITHM,
+  FINGERPRINT_ENCODING,
   HUNK_HEADER_PATTERN,
   HUNK_HEADER_PREFIX,
   INVALID_QUOTED_PATH_MESSAGE,
+  ISSUE_SNAPSHOT_AUTHOR_LABEL,
+  ISSUE_SNAPSHOT_BODY_LABEL,
+  ISSUE_SNAPSHOT_DRIFT_LABEL,
+  ISSUE_SNAPSHOT_HASH_LABEL,
+  ISSUE_SNAPSHOT_HEADER,
+  ISSUE_SNAPSHOT_REMOVED_LABEL,
+  ISSUE_SNAPSHOT_TITLE_LABEL,
+  ISSUE_SNAPSHOT_UNKNOWN_AUTHOR,
+  LIST_CODE_PADDING_THRESHOLD,
+  LIST_MARKER_PATTERN,
+  MARKDOWN_TAB_WIDTH,
   MAXIMUM_BYTE_VALUE,
   MAXIMUM_OCTAL_DIGITS,
   NOTE_SEPARATOR,
@@ -25,6 +41,7 @@ import {
   PATH_ESCAPES,
   PATH_ESCAPE_PREFIX,
   QUOTED_PATH_PREFIX,
+  TASK_CHECKBOX_PATTERN,
   REVIEW_VERDICT_APPROVE_LINE,
   REVIEW_VERDICT_CHANGES_LINE,
   REVIEW_VERDICT_PREFIX,
@@ -52,7 +69,7 @@ import {
   TOOL_NAMES,
 } from "../constants"
 import { HarnessError } from "../errors"
-import type { TaskState } from "./workflow"
+import type { IssueSnapshot, TaskState } from "./workflow"
 
 /** A parsed `git diff --numstat` row. */
 export interface NumstatEntry {
@@ -545,4 +562,177 @@ export function getEditDenial(input: {
 /** Reports whether a tool name is one of the file-editing tools. */
 export function isEditTool(tool: string): boolean {
   return (EDIT_TOOL_NAMES as readonly string[]).includes(tool)
+}
+
+/** Returns the content hash of an issue's title and body. */
+export function computeSpecHash(title: string, body: string): string {
+  return createHash(FINGERPRINT_ALGORITHM)
+    .update(`${title}${NOTE_SEPARATOR}${body}`)
+    .digest(FINGERPRINT_ENCODING)
+}
+
+function matchOpeningFence(line: string): string | undefined {
+  const match = FENCE_OPEN_PATTERN.exec(line)
+  if (!match) return undefined
+  const [, marker, info] = match
+  if (marker[0] === "`" && info.includes("`")) return undefined
+  return marker
+}
+
+function isClosingFence(line: string, activeFence: string): boolean {
+  const match = FENCE_CLOSE_PATTERN.exec(line)
+  if (!match) return false
+  const marker = match[1]
+  return marker[0] === activeFence[0] && marker.length >= activeFence.length
+}
+
+function expandLeadingTabs(line: string, startColumn = 0): string {
+  const leading = /^[ \t]*/.exec(line)?.[0] ?? ""
+  if (!leading.includes("\t")) return line
+  let column = startColumn
+  let expanded = ""
+  for (const ch of leading) {
+    const width = ch === "\t" ? MARKDOWN_TAB_WIDTH - (column % MARKDOWN_TAB_WIDTH) : 1
+    expanded += " ".repeat(width)
+    column += width
+  }
+  return expanded + line.slice(leading.length)
+}
+
+function countLeadingSpaces(line: string): number {
+  let index = 0
+  while (index < line.length && line[index] === " ") index++
+  return index
+}
+
+function parseListItem(
+  content: string,
+  containerIndent: number,
+): { itemIndent: number; rest: string } | undefined {
+  const match = LIST_MARKER_PATTERN.exec(content)
+  if (!match) return undefined
+  const markerIndent = match[1].length
+  const fullPrefix = match[0]
+  const rawPadding = match[2]
+  const markerWidth = fullPrefix.length - markerIndent - rawPadding.length
+  const markerEndColumn = containerIndent + markerIndent + markerWidth
+  const expandedPadding = expandLeadingTabs(rawPadding, markerEndColumn)
+  const rawPaddingWidth = expandedPadding.length
+  const restAfterMarker = content.slice(markerIndent + markerWidth + rawPadding.length)
+  const isEmptyOrCodePadding =
+    rawPaddingWidth === 0 || rawPaddingWidth >= LIST_CODE_PADDING_THRESHOLD
+  const paddingWidth = isEmptyOrCodePadding ? 1 : rawPaddingWidth
+  const rest = isEmptyOrCodePadding
+    ? expandedPadding.slice(paddingWidth) + restAfterMarker
+    : restAfterMarker
+  return { itemIndent: markerEndColumn + paddingWidth, rest }
+}
+
+/** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
+export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
+  const checked: string[] = []
+  const unchecked: string[] = []
+  const listIndents: number[] = []
+  let activeFence: { marker: string; listIndent: number } | undefined
+  for (const rawLine of markdown.split(/\r?\n/)) {
+    const line = expandLeadingTabs(rawLine)
+    if (line.trim().length === 0) continue
+    const leadingSpaces = countLeadingSpaces(line)
+    if (activeFence !== undefined) {
+      if (leadingSpaces >= activeFence.listIndent) {
+        if (isClosingFence(line.slice(activeFence.listIndent), activeFence.marker)) {
+          activeFence = undefined
+        }
+        continue
+      }
+      activeFence = undefined
+    }
+    while (listIndents.length > 0 && leadingSpaces < listIndents[listIndents.length - 1]!) {
+      listIndents.pop()
+    }
+    let containerIndent = listIndents[listIndents.length - 1] ?? 0
+    let content = line.slice(containerIndent)
+    while (true) {
+      const item = parseListItem(content, containerIndent)
+      if (!item) {
+        const opening = matchOpeningFence(content)
+        if (opening) activeFence = { marker: opening, listIndent: containerIndent }
+        break
+      }
+      listIndents.push(item.itemIndent)
+      const opening = matchOpeningFence(item.rest)
+      if (opening) {
+        activeFence = { marker: opening, listIndent: item.itemIndent }
+        break
+      }
+      const task = TASK_CHECKBOX_PATTERN.exec(item.rest)
+      if (task) {
+        const label = task[2].trim()
+        if (task[1] === " ") unchecked.push(label)
+        else checked.push(label)
+        break
+      }
+      containerIndent = item.itemIndent
+      content = item.rest
+    }
+  }
+  return { checked, unchecked }
+}
+
+/** Returns unchecked Markdown task-list items outside fenced code blocks. */
+export function getUncheckedChecklistItems(markdown: string): string[] {
+  return getChecklistItems(markdown).unchecked
+}
+
+function normalizeChecklistLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+/** Compares a live task issue against its captured snapshot and lists dropped checklist items. */
+export function getIssueSpecDrift(
+  snapshot: IssueSnapshot,
+  live: { title: string; body: string },
+): { changed: boolean; liveHash: string; removedChecklistItems: string[] } {
+  const liveHash = computeSpecHash(live.title, live.body)
+  const snapshotItems = getChecklistItems(snapshot.body)
+  const liveItems = getChecklistItems(live.body)
+  const liveCounts = new Map<string, number>()
+  for (const item of [...liveItems.checked, ...liveItems.unchecked]) {
+    const key = normalizeChecklistLabel(item)
+    liveCounts.set(key, (liveCounts.get(key) ?? 0) + 1)
+  }
+  const removedChecklistItems: string[] = []
+  for (const item of [...snapshotItems.checked, ...snapshotItems.unchecked]) {
+    const key = normalizeChecklistLabel(item)
+    const remaining = liveCounts.get(key) ?? 0
+    if (remaining > 0) liveCounts.set(key, remaining - 1)
+    else removedChecklistItems.push(item)
+  }
+  return { changed: liveHash !== snapshot.hash, liveHash, removedChecklistItems }
+}
+
+/** Formats the snapshotted issue specification so reviewers read the original scope directly. */
+export function formatIssueSnapshotSection(
+  snapshot: IssueSnapshot,
+  live?: { title: string; body: string },
+): string {
+  const lines = [
+    ISSUE_SNAPSHOT_HEADER,
+    `${ISSUE_SNAPSHOT_AUTHOR_LABEL} ${snapshot.author || ISSUE_SNAPSHOT_UNKNOWN_AUTHOR}`,
+    `${ISSUE_SNAPSHOT_TITLE_LABEL} ${snapshot.title}`,
+    `${ISSUE_SNAPSHOT_HASH_LABEL} ${snapshot.hash}`,
+  ]
+  if (live) {
+    const drift = getIssueSpecDrift(snapshot, live)
+    if (drift.changed) {
+      lines.push(
+        `${ISSUE_SNAPSHOT_DRIFT_LABEL} live issue hash ${drift.liveHash} differs from snapshot ${snapshot.hash}`,
+      )
+    }
+    if (drift.removedChecklistItems.length > 0) {
+      lines.push(`${ISSUE_SNAPSHOT_REMOVED_LABEL} ${drift.removedChecklistItems.join("; ")}`)
+    }
+  }
+  lines.push(ISSUE_SNAPSHOT_BODY_LABEL, snapshot.body)
+  return lines.join("\n")
 }

@@ -23,6 +23,7 @@ import {
   parseTaskRef,
   type Forge,
   type ForgeCallOptions,
+  type ForgeIssue,
   type ForgePullRequest,
 } from "./forge"
 import {
@@ -46,20 +47,24 @@ import {
 import {
   checkPullRequestBody,
   checkSkipMarkers,
+  computeSpecHash,
   deriveBranchName,
   detectForge,
   evaluateMergePolicy,
+  formatIssueSnapshotSection,
   formatPlanComment,
   formatPullRequestBody,
   formatReviewComment,
+  getIssueSpecDrift,
   getProtectedPathsForRepo,
+  getUncheckedChecklistItems,
   hasBlockingLabel,
   isValidBranchName,
   parseNameStatus,
   parseNumstat,
   parseRemoteRepo,
 } from "./policy"
-import type { TaskStore } from "./store"
+import type { ResolvedTask, TaskStore } from "./store"
 import {
   applyEdit,
   applyFinished,
@@ -75,6 +80,7 @@ import {
   getApprovalBlocker,
   getNextStep,
   getReviewablePullRequest,
+  type IssueSnapshot,
   type PullRequestState,
   type ReviewState,
   type TaskState,
@@ -89,6 +95,7 @@ export interface TaskServiceDeps {
   store: TaskStore
   workspaceRoot: string
   getSessionFamily?: (sessionID: string) => string | undefined | Promise<string | undefined>
+  getParentSessionID?: (sessionID: string) => Promise<string | undefined>
   compactSession?: (sessionID: string) => Promise<void>
   now?: () => string
 }
@@ -108,6 +115,11 @@ interface IssueTarget {
   issueCwd: string
   issueNumber?: number
   issueTitle: string
+  issueSnapshot?: IssueSnapshot
+}
+
+export interface TaskCallContext {
+  sessionID?: string
 }
 
 export interface StartInput {
@@ -187,6 +199,7 @@ async function resolveIssueTarget(
   workspaceRoot: string,
   specs: readonly RepoSpec[],
   inputIssue: string | undefined,
+  now: string,
 ): Promise<IssueTarget> {
   const issueInput = inputIssue?.trim()
   const parsed = issueInput ? parseTaskRef(issueInput) : undefined
@@ -227,7 +240,14 @@ async function resolveIssueTarget(
   if (issue.state !== "open") {
     throw new HarnessError(`task issue ${taskRef} is ${issue.state || "unknown"}; expected an open issue`)
   }
-  return { taskRef, issueForge, issueCwd, issueNumber: parsed.number, issueTitle: issue.title }
+  const issueSnapshot: IssueSnapshot = {
+    title: issue.title,
+    body: issue.body,
+    author: issue.author,
+    hash: computeSpecHash(issue.title, issue.body),
+    capturedAt: now,
+  }
+  return { taskRef, issueForge, issueCwd, issueNumber: parsed.number, issueTitle: issue.title, issueSnapshot }
 }
 
 function resolveBranch(inputBranch: string | undefined, issue: IssueTarget): string {
@@ -307,6 +327,7 @@ export class TaskService {
   private readonly store: TaskStore
   private readonly workspaceRoot: string
   private readonly getSessionFamily?: (sessionID: string) => string | undefined | Promise<string | undefined>
+  private readonly getParentSessionID?: (sessionID: string) => Promise<string | undefined>
   private readonly compactSession?: (sessionID: string) => Promise<void>
   private readonly now: () => string
 
@@ -316,24 +337,25 @@ export class TaskService {
     this.store = deps.store
     this.workspaceRoot = deps.workspaceRoot
     this.getSessionFamily = deps.getSessionFamily
+    this.getParentSessionID = deps.getParentSessionID
     this.compactSession = deps.compactSession
     this.now = deps.now ?? (() => new Date().toISOString())
   }
 
-  async loadState(): Promise<TaskState | undefined> {
-    return this.store.load()
+  async loadState(sessionID?: string): Promise<TaskState | undefined> {
+    return (await this.loadResolved(sessionID))?.state
   }
 
   /** Voids an approval after an edit tool touches the task worktree. */
-  async invalidateApprovalOnEdit(): Promise<void> {
-    const state = await this.store.load()
-    if (!state || state.stage !== STAGE_APPROVED) return
-    const updated = applyEdit(state, this.now())
-    if (updated !== state) await this.store.save(updated)
+  async invalidateApprovalOnEdit(sessionID?: string): Promise<void> {
+    const resolved = await this.loadResolved(sessionID)
+    if (!resolved || resolved.state.stage !== STAGE_APPROVED) return
+    const updated = applyEdit(resolved.state, this.now())
+    if (updated !== resolved.state) await this.store.save(updated, resolved.sessionID)
   }
 
   async start(input: StartInput, context: StartContext): Promise<string> {
-    const existing = await this.store.load()
+    const existing = await this.store.load(context.sessionID)
     if (existing && existing.stage !== STAGE_FINISHED) {
       throw new HarnessError(
         `task ${existing.taskRef} is still active in stage ${existing.stage}; call ${fullToolName(TOOL_NAMES.taskFinish)} before starting another`,
@@ -342,12 +364,14 @@ export class TaskService {
     const repoPaths = input.repos ?? ["."]
     if (repoPaths.length === 0) throw new HarnessError("task needs at least one repository")
     const specs = await resolveRepoSpecs(this.options, this.runner, this.workspaceRoot, repoPaths)
+    const now = this.now()
     const issue = await resolveIssueTarget(
       this.options,
       this.runner,
       this.workspaceRoot,
       specs,
       input.issue,
+      now,
     )
     const branch = resolveBranch(input.branch, issue)
     const created = await this.createWorktrees(specs, branch)
@@ -364,15 +388,17 @@ export class TaskService {
       branch,
       worktrees,
       requirePlan: this.options.task.requirePlan,
+      issueSnapshot: issue.issueSnapshot,
       implementerFamily: await this.resolveFamily(context.agent, context.sessionID),
-      now: this.now(),
+      now,
     })
-    await this.store.save(state)
+    await this.store.save(state, context.sessionID)
     return formatTaskSummary(state)
   }
 
-  async plan(input: PlanInput): Promise<string> {
-    const state = await this.requireState()
+  async plan(input: PlanInput, context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    const state = resolved.state
     const updated = applyPlan(state, input.plan.trim(), this.now())
     const comment = formatPlanComment(input.plan)
     if (state.issueForge !== FORGE_LOCAL) {
@@ -382,12 +408,13 @@ export class TaskService {
         binaries: this.options.binaries,
       })
     }
-    await this.store.save(updated)
+    await this.store.save(updated, resolved.sessionID)
     return formatTaskSummary(updated)
   }
 
-  async openPullRequest(input: OpenPullRequestInput): Promise<string> {
-    const state = await this.requireState()
+  async openPullRequest(input: OpenPullRequestInput, context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    const state = resolved.state
     assertCanOpenPullRequest(state)
     const title = input.title.trim()
     if (title.length === 0) throw new HarnessError("pull request title must not be empty")
@@ -446,12 +473,13 @@ export class TaskService {
       state: "open",
     }
     const updated = applyOpenedPullRequest(state, pullRequest, this.now())
-    await this.store.save(updated)
+    await this.store.save(updated, resolved.sessionID)
     return formatTaskSummary(updated)
   }
 
   async review(input: ReviewInput, context: ReviewContext): Promise<string> {
-    const state = await this.requireState()
+    const resolved = await this.requireResolved(context.sessionID)
+    const state = resolved.state
     const pr = getReviewablePullRequest(state)
     if (input.verdict !== VERDICT_APPROVE && input.verdict !== VERDICT_CHANGES) {
       throw new HarnessError(`unknown review verdict: ${input.verdict}; expected ${VERDICT_APPROVE} or ${VERDICT_CHANGES}`)
@@ -471,6 +499,7 @@ export class TaskService {
         `reviewer family '${family}' matches implementer family '${implementerFamily}'; use a reviewer from another model family`,
       )
     }
+    const liveIssue = state.issueSnapshot ? await this.loadLiveIssue(state) : undefined
     const synced = applyPullRequestHead(state, pr.key, headSHA, this.now())
     const comment = formatReviewComment({
       sha: headSHA,
@@ -491,12 +520,13 @@ export class TaskService {
       findings: findings.length > 0 ? findings : undefined,
     }
     const updated = applyReview(synced, review, this.now())
-    await this.store.save(updated)
-    return formatTaskSummary(updated)
+    await this.store.save(updated, resolved.sessionID)
+    return this.formatTaskWithSnapshot(updated, liveIssue)
   }
 
-  async merge(context?: { sessionID: string }): Promise<string> {
-    let state = await this.requireState()
+  async merge(context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    let state = resolved.state
     const pr = getActivePullRequest(state)
     if (!pr || pr.state !== "open") throw new HarnessError("no open pull request to merge")
     const worktree = requireWorktreeForPullRequest(state, pr)
@@ -511,7 +541,7 @@ export class TaskService {
     const synced = applyPullRequestHead(state, pr.key, headSHA, now)
     if (synced !== state) {
       state = synced
-      await this.store.save(state)
+      await this.store.save(state, resolved.sessionID)
     }
     const blocker = getApprovalBlocker(state, headSHA, this.options.task.requireReview)
     if (blocker) throw new HarnessError(`merge refused: ${blocker}`)
@@ -553,16 +583,18 @@ export class TaskService {
       }
     }
     const updated = applyMerged(state, pr.key, now)
-    await this.store.save(updated)
-    if (this.options.task.autoCompact && context && this.compactSession) {
+    await this.store.save(updated, resolved.sessionID)
+    if (this.options.task.autoCompact && context?.sessionID && this.compactSession) {
       await this.compactSession(context.sessionID)
     }
     return formatTaskSummary(updated)
   }
 
-  async finish(): Promise<string> {
-    const state = await this.requireState()
+  async finish(context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    const state = resolved.state
     assertCanFinish(state)
+    await this.checkIssueForFinish(state)
     const binaries = this.options.binaries
     const leftovers: string[] = []
     const preservedBranches: string[] = []
@@ -596,7 +628,7 @@ export class TaskService {
       }
     }
     const updated = applyFinished(state, this.now())
-    await this.store.save(updated)
+    await this.store.save(updated, resolved.sessionID)
     const lines = [formatTaskSummary(updated)]
     if (leftovers.length > 0) lines.push(`Left behind dirty worktrees: ${leftovers.join(", ")}`)
     if (preservedBranches.length > 0) {
@@ -605,10 +637,18 @@ export class TaskService {
     return lines.join("\n")
   }
 
-  async status(): Promise<string> {
-    const state = await this.store.load()
+  async status(context?: TaskCallContext): Promise<string> {
+    const state = await this.loadState(context?.sessionID)
     if (!state) return `No active task. Start one with ${fullToolName(TOOL_NAMES.taskStart)}.`
-    return formatTaskSummary(state)
+    if (!state.issueSnapshot || state.stage === STAGE_FINISHED) return formatTaskSummary(state)
+    const liveIssue = await this.loadLiveIssue(state)
+    return this.formatTaskWithSnapshot(state, liveIssue)
+  }
+
+  private formatTaskWithSnapshot(state: TaskState, liveIssue?: ForgeIssue): string {
+    const summary = formatTaskSummary(state)
+    if (!state.issueSnapshot) return summary
+    return `${summary}\n\n${formatIssueSnapshotSection(state.issueSnapshot, liveIssue)}`
   }
 
   private async loadOpenPullRequest(
@@ -699,12 +739,48 @@ export class TaskService {
     return normalized && normalized.length > 0 ? normalized : undefined
   }
 
-  private async requireState(): Promise<TaskState> {
+  private async loadResolved(sessionID?: string): Promise<ResolvedTask | undefined> {
+    if (sessionID !== undefined) {
+      return this.store.resolve(sessionID, this.getParentSessionID)
+    }
     const state = await this.store.load()
-    if (!state) {
+    return state ? { state } : undefined
+  }
+
+  private async requireResolved(sessionID?: string): Promise<ResolvedTask> {
+    const resolved = await this.loadResolved(sessionID)
+    if (!resolved) {
       throw new HarnessError(`no active task: call ${fullToolName(TOOL_NAMES.taskStart)} first`)
     }
-    return state
+    return resolved
+  }
+
+  private async loadLiveIssue(state: TaskState): Promise<ForgeIssue | undefined> {
+    if (state.issueForge === FORGE_LOCAL) return undefined
+    const forge = createForge(state.issueForge, this.runner)
+    return forge.viewIssue(state.taskRef, {
+      cwd: state.issueCwd,
+      binaries: this.options.binaries,
+    })
+  }
+
+  private async checkIssueForFinish(state: TaskState): Promise<void> {
+    if (state.issueForge === FORGE_LOCAL) return
+    const liveIssue = await this.loadLiveIssue(state)
+    if (!liveIssue) return
+    const unchecked = getUncheckedChecklistItems(liveIssue.body)
+    if (unchecked.length > 0) {
+      throw new HarnessError(
+        `cannot finish: task issue ${state.taskRef} has unchecked checklist items: ${unchecked.join("; ")}`,
+      )
+    }
+    if (!state.issueSnapshot) return
+    const drift = getIssueSpecDrift(state.issueSnapshot, liveIssue)
+    if (drift.removedChecklistItems.length > 0) {
+      throw new HarnessError(
+        `cannot finish: task issue ${state.taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
+      )
+    }
   }
 
   private async createWorktrees(
@@ -748,12 +824,8 @@ export class TaskService {
   }
 
   private async checkIssueForMerge(state: TaskState): Promise<void> {
-    if (state.issueForge === FORGE_LOCAL) return
-    const forge = createForge(state.issueForge, this.runner)
-    const issue = await forge.viewIssue(state.taskRef, {
-      cwd: state.issueCwd,
-      binaries: this.options.binaries,
-    })
+    const issue = await this.loadLiveIssue(state)
+    if (!issue) return
     if (issue.state !== "open") {
       throw new HarnessError(
         `merge refused: task issue ${state.taskRef} is ${issue.state || "unknown"}; expected open`,

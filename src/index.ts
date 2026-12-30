@@ -112,13 +112,31 @@ function registerLoopGuard(ctx: PluginContext, options: LoopGuardOptions): Promi
   })
 }
 
+async function getParentSessionID(
+  ctx: PluginContext,
+  sessionID: string,
+): Promise<string | undefined> {
+  try {
+    const session = await ctx.session.get({ sessionID: sessionID as never })
+    return typeof session.parentID === "string" && session.parentID.length > 0
+      ? session.parentID
+      : undefined
+  } catch (error) {
+    throw new Error(
+      `failed to look up parent session for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
+  }
+}
+
 async function syncSessionInstruction(
   ctx: PluginContext,
   store: TaskStore,
   sessionID: string,
 ): Promise<void> {
-  const state = await store.load()
-  if (!state) return
+  const resolved = await store.resolve(sessionID, (id) => getParentSessionID(ctx, id))
+  if (!resolved) return
+  const state = resolved.state
   const session = { sessionID: sessionID as never, key: INSTRUCTION_ENTRY_KEY }
   if (state.stage === STAGE_FINISHED) {
     await ctx.session.instructions.entry.remove(session)
@@ -150,6 +168,7 @@ async function registerTaskWorkflow(
     store,
     workspaceRoot: ctx.location.directory,
     getSessionFamily: (sessionID) => getSessionFamily(ctx, options, sessionID),
+    getParentSessionID: (sessionID) => getParentSessionID(ctx, sessionID),
     compactSession: async (sessionID) => {
       await ctx.session.compact({ sessionID: sessionID as never })
     },
@@ -163,8 +182,9 @@ async function registerTaskWorkflow(
 
   await ctx.permission.hook(PERMISSION_EVALUATE_HOOK, async (event) => {
     if (event.action === PERMISSION_ACTION_EDIT) {
+      const resolved = await store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
       const denial = getEditDenial({
-        state: await store.load(),
+        state: resolved?.state,
         resources: event.resources,
         locationDirectory: ctx.location.directory,
       })
@@ -181,7 +201,7 @@ async function registerTaskWorkflow(
 
   await ctx.tool.hook(TOOL_EXECUTE_AFTER_HOOK, async (event) => {
     if (event.status !== "completed" || !isEditTool(event.tool)) return
-    await service.invalidateApprovalOnEdit()
+    await service.invalidateApprovalOnEdit(event.sessionID)
   })
 
   await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
