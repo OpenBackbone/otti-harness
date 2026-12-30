@@ -204,6 +204,15 @@ async function setupPlugin(fake: ReturnType<typeof createFakeContext>): Promise<
   await plugin.setup(fake.context as never)
 }
 
+/** Creates and sets up a plugin context with a planned local-forge task. */
+async function setupPlannedLocalTaskContext(): Promise<ReturnType<typeof createFakeContext>> {
+  const fake = createFakeContext({
+    initialState: buildTaskState({ issueForge: FORGE_LOCAL, plan: "Plan" }),
+  })
+  await setupPlugin(fake)
+  return fake
+}
+
 function createPlannedState(): TaskState {
   return buildTaskState({ plan: "Plan" })
 }
@@ -368,10 +377,7 @@ describe("plugin setup", () => {
   })
 
   test("serves deterministic truncation from the compaction hook for active tasks", async () => {
-    const fake = createFakeContext({
-      initialState: buildTaskState({ issueForge: FORGE_LOCAL, plan: "Plan" }),
-    })
-    await setupPlugin(fake)
+    const fake = await setupPlannedLocalTaskContext()
     const event: Record<string, unknown> = { sessionID: TEST_SESSION_ID }
     await fake.hooks.compaction!(event)
     const result = event.result as { summary: string }
@@ -387,10 +393,7 @@ describe("plugin setup", () => {
   })
 
   test("toggles manual mode through the /manual command and reports its status", async () => {
-    const fake = createFakeContext({
-      initialState: buildTaskState({ issueForge: FORGE_LOCAL, plan: "Plan" }),
-    })
-    await setupPlugin(fake)
+    const fake = await setupPlannedLocalTaskContext()
     const manual = fake.commands.get(MANUAL_COMMAND_NAME)!
     await manual.execute({ sessionID: TEST_SESSION_ID, prompt: { text: "on" } })
     expect(fake.syntheticCalls.at(-1)?.text).toContain("Manual oversight mode is now on")
@@ -404,10 +407,7 @@ describe("plugin setup", () => {
   })
 
   test("nudges an idle active task at most once until the next prompt or tool call", async () => {
-    const fake = createFakeContext({
-      initialState: buildTaskState({ issueForge: FORGE_LOCAL, plan: "Plan" }),
-    })
-    await setupPlugin(fake)
+    const fake = await setupPlannedLocalTaskContext()
     await fake.hooks["experimental.idle"]!({
       sessionID: TEST_SESSION_ID,
       background: [{ kind: "shell" }],
