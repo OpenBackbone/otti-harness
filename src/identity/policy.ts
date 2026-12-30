@@ -649,7 +649,7 @@ function planGiteaCommand(label: string, command: string, subcommand: string, ar
     if (subcommand === "create") return { access: "write", use: "pr", selection: true };
     if (subcommand === "comment") return { access: "write", use: "comment", selection: true };
     if (subcommand === "merge") return { access: "write", use: "merge", selection: true };
-    if (["view", "list", "diff", "status"].includes(subcommand)) return { access: "read", use: "read", selection: true };
+    if (["view", "list", "diff", "checks", "status"].includes(subcommand)) return { access: "read", use: "read", selection: true };
     if (["edit", "close", "reopen"].includes(subcommand)) return { access: "write", use: "pr", selection: true };
   }
   if (command === "issue") {

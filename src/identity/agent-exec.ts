@@ -21,6 +21,7 @@ import { planGh, planGit, planGt, type GitPlan, type ToolPlan } from "./policy";
 import { giteaGitEnv, giteaToolEnv } from "./providers/gitea";
 import { githubGitEnv, mintToken } from "./providers/github-app";
 import { getMergeExecArgs, isPrMergeCommand, runMergeGuard } from "./merge-guard";
+import { isIssueEditCommand, runIssueEditGuard } from "./issue-guard";
 import { isPrCreateCommand, runPrGuard, warnIfIdentityCannotMerge } from "./pr-guard";
 import { runPushGuard } from "./push-guard";
 import { getTargetLabel, resolve } from "./resolve";
@@ -131,6 +132,7 @@ async function main(): Promise<void> {
     await guardPrCreate(args, identity, resolved.repo, resolved.remote);
     const token = await mintToken(identity);
     const env = applyEnv({ GH_TOKEN: token.token, GH_HOST: GITHUB_HOSTNAME }, [], GH_TOOL);
+    await guardIssueEdit(GH_TOOL, args, identity, resolved.repo, env);
     exec(tool, args, env);
   }
 
@@ -141,10 +143,33 @@ async function main(): Promise<void> {
     checkGtArgs(config, identity, args);
     const provider = giteaToolEnv(config, identity);
     const env = applyEnv(provider.env, provider.config, GT_TOOL);
+    await guardIssueEdit(GT_TOOL, args, identity, resolved.repo, env);
     await guardPrCreate(args, identity, resolved.repo, resolved.remote);
     const checkedHeadSha = await guardMerge(args, resolved.repo, resolved.remote, env);
     exec(tool, getMergeExecArgs(args, checkedHeadSha), env);
   }
+}
+
+/** Runs the issue-edit guard when the forge command edits an issue. */
+async function guardIssueEdit(
+  toolName: string,
+  args: string[],
+  identity: Identity,
+  repo: RepoInfo,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  if (!isIssueEditCommand(args)) return;
+  await runIssueEditGuard(
+    {
+      tool: toolName,
+      realTool: findTool(toolName, process.env[BIN_DIR_ENV]),
+      args,
+      identity,
+      repo,
+      env,
+    },
+    runCommand,
+  );
 }
 
 /** Runs the pr-create guard when the forge command creates a pull request. */
