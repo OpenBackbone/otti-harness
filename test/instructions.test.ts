@@ -8,6 +8,7 @@ import {
   FORGE_GITHUB,
   STAGE_APPROVED,
   STAGE_PLANNED,
+  STAGE_REVIEWING,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
@@ -114,6 +115,16 @@ describe("formatRootInstruction", () => {
     expect(text).toContain(fullToolName(TOOL_NAMES.taskStart))
     expect(text).toContain(fullToolName(TOOL_NAMES.taskPlan))
     expect(text).toContain("Never silently drop")
+
+    const discussion = formatRootInstruction({
+      agent: "plan",
+      isDiscussionMode: true,
+      manualMode: false,
+    })
+    expect(discussion).toContain("Discussion mode: read-only")
+    expect(discussion).not.toContain(fullToolName(TOOL_NAMES.taskMerge))
+    expect(discussion).not.toContain(fullToolName(TOOL_NAMES.taskPlan))
+    expect(discussion).not.toContain("Merge approved PRs autonomously")
   })
 
   test("marks discussion mode read-only and build mode executable", () => {
@@ -181,6 +192,31 @@ describe("formatRootInstruction", () => {
     })
     expect(none).toContain("No cross-family reviewer is available")
     expect(none).not.toContain("Manual mode is off: merge approved PRs autonomously")
+  })
+
+  test("suppresses the Next step when no cross-family reviewer is available", () => {
+    const sameFamilyOnly = [{ id: TEST_IMPLEMENTER_AGENT, family: TEST_FAMILY_A }]
+    const approved = formatRootInstruction({
+      state: buildTaskState({ stage: STAGE_APPROVED }),
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+      reviewers: sameFamilyOnly,
+    })
+    expect(approved).toContain("No cross-family reviewer is available")
+    expect(approved).not.toContain("Next:")
+    expect(approved).not.toContain(`merge with ${fullToolName(TOOL_NAMES.taskMerge)}`)
+
+    const reviewing = formatRootInstruction({
+      state: buildTaskState({ stage: STAGE_REVIEWING }),
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: false,
+      reviewers: sameFamilyOnly,
+    })
+    expect(reviewing).toContain("No cross-family reviewer is available")
+    expect(reviewing).not.toContain("Next:")
+    expect(reviewing).not.toContain(`call ${fullToolName(TOOL_NAMES.taskReview)}`)
   })
 
   test("blocks autonomous merge guidance while manual mode is on", () => {

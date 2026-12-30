@@ -97,6 +97,14 @@ function formatReviewerLines(
 export function formatRootInstruction(context: InstructionContext): string {
   const lines: string[] = []
   if (!context.state) {
+    if (context.isDiscussionMode) {
+      lines.push(
+        "Discussion mode: read-only. Research and discuss with the owner; do not edit, commit, push, open PRs, review, merge, or finish.",
+        `Open or locate the task issue with ${fullToolName(TOOL_NAMES.taskStart)} when needed; worktrees, planning, and execution wait for build mode.`,
+        "Propose scope, prior art, reuse, and a stub-first PR breakdown here for the owner to approve.",
+      )
+      return lines.join(LINE_SEPARATOR)
+    }
     lines.push(
       "No active task. For work that changes a repo or server, open or locate the task issue first, then call " +
         `${fullToolName(TOOL_NAMES.taskStart)} (with "create" when no issue exists yet, or "issues" to link several).`,
@@ -118,7 +126,12 @@ export function formatRootInstruction(context: InstructionContext): string {
       ? "Discussion mode: read-only. Research and discuss with the owner; do not edit, commit, push, open PRs, review, merge, or finish. Propose the plan here; build mode records and executes it."
       : "Build mode: execute the task. Work only inside the task worktrees.",
   )
-  if (!context.isDiscussionMode) {
+  const reviewerLines =
+    !context.isDiscussionMode && context.reviewers !== undefined
+      ? formatReviewerLines(state, context.reviewers)
+      : undefined
+  // Without a cross-family reviewer the next step must not instruct review or merge.
+  if (!context.isDiscussionMode && reviewerLines?.unavailable !== true) {
     const effectiveState = manualMode === state.manualMode ? state : { ...state, manualMode }
     lines.push(`Next: ${getNextStep(effectiveState)}`)
   }
@@ -126,8 +139,7 @@ export function formatRootInstruction(context: InstructionContext): string {
   if (state.plan) lines.push(`Recorded plan: ${state.plan}`)
   // Discussion mode carries state for context only; execution guidance is build-mode-only.
   if (context.isDiscussionMode) return lines.join(LINE_SEPARATOR)
-  if (context.reviewers !== undefined) {
-    const reviewerLines = formatReviewerLines(state, context.reviewers)
+  if (reviewerLines !== undefined) {
     lines.push(...reviewerLines.lines)
     if (reviewerLines.unavailable) return lines.join(LINE_SEPARATOR)
   }
