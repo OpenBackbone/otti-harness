@@ -113,9 +113,15 @@ function parseTodos(value: unknown): TaskTodo[] | undefined {
   if (!Array.isArray(value)) {
     throw new HarnessError("stored task state is invalid: todos must be a list")
   }
+  const seenIds = new Set<string>()
   return value.map((item, index) => {
     const field = `todos[${index}]`
     if (!isRecord(item)) throw new HarnessError(`stored task state is invalid: ${field}`)
+    const id = requireString(item.id, `${field}.id`)
+    if (seenIds.has(id)) {
+      throw new HarnessError(`stored task state is invalid: duplicate todo id ${id}`)
+    }
+    seenIds.add(id)
     const status = requireString(item.status, `${field}.status`)
     if (!(TODO_STATUSES as readonly string[]).includes(status)) {
       throw new HarnessError(`stored task state is invalid: ${field}.status`)
@@ -133,7 +139,7 @@ function parseTodos(value: unknown): TaskTodo[] | undefined {
       kind = rawKind as TodoKind
     }
     const todo: TaskTodo = {
-      id: requireString(item.id, `${field}.id`),
+      id,
       title: requireString(item.title, `${field}.title`),
       status: status as TodoStatus,
       source: source as TodoSource,

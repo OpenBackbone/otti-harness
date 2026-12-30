@@ -49,10 +49,14 @@ import {
   TEST_NOW,
   TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
+  TEST_SECOND_PR_KEY,
+  TEST_SECOND_PR_NUMBER,
   TEST_SHA_A,
   TEST_SHA_B,
   TEST_SOURCE_REPO,
   TEST_TASK_REF,
+  TEST_TODO_ID_1,
+  TEST_TODO_ID_2,
   TEST_WORKTREE_PATH,
 } from "./constants"
 
@@ -315,17 +319,49 @@ describe("todos, stub gate, notes, replan, and manual mode", () => {
     expect(getNextStep(state)).toContain("stub pull request")
 
     expect(() =>
-      applyTodoUpdate(state, { id: "T2", status: TODO_STATUS_IN_PROGRESS }, TEST_LATER),
+      applyTodoAdd(
+        state,
+        { title: "Sneaky impl", source: TODO_SOURCE_PLAN, kind: TODO_KIND_IMPL, status: TODO_STATUS_IN_PROGRESS },
+        TEST_LATER,
+      ),
     ).toThrow(/stub todos remain unmerged: T1/)
     expect(() =>
-      applyTodoUpdate(state, { id: "T1", status: TODO_STATUS_DONE, evidence: "manual" }, TEST_LATER),
+      applyReplan(
+        applyPlan(createState(), "Plan", TEST_NOW),
+        "Replan A",
+        [],
+        [
+          { title: "Stub first", kind: TODO_KIND_STUB },
+          { title: "Impl second", kind: TODO_KIND_IMPL, status: TODO_STATUS_IN_PROGRESS },
+        ],
+        TEST_LATER,
+      ),
+    ).toThrow(/stub todos remain unmerged: T1/)
+    expect(() =>
+      applyReplan(
+        applyPlan(createState(), "Plan", TEST_NOW),
+        "Replan B",
+        [],
+        [
+          { title: "Impl first", kind: TODO_KIND_IMPL, status: TODO_STATUS_IN_PROGRESS },
+          { title: "Stub second", kind: TODO_KIND_STUB },
+        ],
+        TEST_LATER,
+      ),
+    ).toThrow(/stub todos remain unmerged: T2/)
+
+    expect(() =>
+      applyTodoUpdate(state, { id: TEST_TODO_ID_2, status: TODO_STATUS_IN_PROGRESS }, TEST_LATER),
+    ).toThrow(/stub todos remain unmerged: T1/)
+    expect(() =>
+      applyTodoUpdate(state, { id: TEST_TODO_ID_1, status: TODO_STATUS_DONE, evidence: "manual" }, TEST_LATER),
     ).toThrow(/merging its pull request/)
     expect(() => applyOpenedPullRequest(state, pullRequest, TEST_LATER)).toThrow(/stub PR must merge first/)
     expect(() =>
-      applyOpenedPullRequest(state, { ...pullRequest, todoIds: ["T1", "T2"] }, TEST_LATER),
+      applyOpenedPullRequest(state, { ...pullRequest, todoIds: [TEST_TODO_ID_1, TEST_TODO_ID_2] }, TEST_LATER),
     ).toThrow(/implementation pull request while stub todos remain unmerged/)
 
-    const stubReviewing = applyOpenedPullRequest(state, { ...pullRequest, todoIds: ["T1"] }, TEST_LATER)
+    const stubReviewing = applyOpenedPullRequest(state, { ...pullRequest, todoIds: [TEST_TODO_ID_1] }, TEST_LATER)
     expect(stubReviewing.todos?.[0]?.status).toBe(TODO_STATUS_REVIEWING)
     expect(stubReviewing.todos?.[0]?.prKey).toBe(pullRequest.key)
 
@@ -335,14 +371,22 @@ describe("todos, stub gate, notes, replan, and manual mode", () => {
     expect(stubMerged.todos?.[0]?.status).toBe(TODO_STATUS_DONE)
     expect(stubMerged.todos?.[0]?.evidence).toContain(pullRequest.url)
 
-    const implStarted = applyTodoUpdate(stubMerged, { id: "T2", status: TODO_STATUS_IN_PROGRESS }, TEST_LATER)
+    const implStarted = applyTodoUpdate(
+      stubMerged,
+      { id: TEST_TODO_ID_2, status: TODO_STATUS_IN_PROGRESS },
+      TEST_LATER,
+    )
     expect(implStarted.todos?.[1]?.status).toBe(TODO_STATUS_IN_PROGRESS)
     expect(() =>
-      applyOpenedPullRequest(implStarted, { ...pullRequest, key: "acme/widget#8", number: 8, todoIds: ["T1"] }, TEST_LATER),
+      applyOpenedPullRequest(
+        implStarted,
+        { ...pullRequest, key: TEST_SECOND_PR_KEY, number: TEST_SECOND_PR_NUMBER, todoIds: [TEST_TODO_ID_1] },
+        TEST_LATER,
+      ),
     ).toThrow(/already done/)
     const implReviewing = applyOpenedPullRequest(
       implStarted,
-      { ...pullRequest, key: "acme/widget#8", number: 8, todoIds: ["T2"] },
+      { ...pullRequest, key: TEST_SECOND_PR_KEY, number: TEST_SECOND_PR_NUMBER, todoIds: [TEST_TODO_ID_2] },
       TEST_LATER,
     )
     expect(implReviewing.todos?.[1]?.status).toBe(TODO_STATUS_REVIEWING)

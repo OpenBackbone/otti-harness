@@ -33,6 +33,7 @@ import {
   TEST_SHA_A,
   TEST_SOURCE_REPO,
   TEST_TASK_REF,
+  TEST_TODO_ID_1,
   TEST_WORKTREE_PATH,
 } from "./constants"
 import { computeSpecHash } from "../src/task/policy"
@@ -215,10 +216,10 @@ describe("task store", () => {
           issueCwd: TEST_SOURCE_REPO,
         },
       ],
-      pullRequests: [{ ...TEST_PULL_REQUEST, todoIds: ["T1"] }],
+      pullRequests: [{ ...TEST_PULL_REQUEST, todoIds: [TEST_TODO_ID_1] }],
       todos: [
         {
-          id: "T1",
+          id: TEST_TODO_ID_1,
           title: "Stub PR",
           status: TODO_STATUS_BLOCKED,
           source: TODO_SOURCE_PLAN,
@@ -241,9 +242,22 @@ describe("task store", () => {
       { ...createState(), relatedIssues: "not-a-list" },
       { ...createState(), relatedIssues: [{ taskRef: "" }] },
       { ...createState(), todos: "not-a-list" },
-      { ...createState(), todos: [{ id: "T1", title: "x", status: "bogus", source: TODO_SOURCE_PLAN }] },
-      { ...createState(), todos: [{ id: "T1", title: "x", status: TODO_STATUS_PENDING, source: "bogus" }] },
-      { ...createState(), todos: [{ id: "T1", title: "x", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN, kind: "bogus" }] },
+      { ...createState(), todos: [{ id: TEST_TODO_ID_1, title: "x", status: "bogus", source: TODO_SOURCE_PLAN }] },
+      {
+        ...createState(),
+        todos: [{ id: TEST_TODO_ID_1, title: "x", status: TODO_STATUS_PENDING, source: "bogus" }],
+      },
+      {
+        ...createState(),
+        todos: [{ id: TEST_TODO_ID_1, title: "x", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN, kind: "bogus" }],
+      },
+      {
+        ...createState(),
+        todos: [
+          { id: TEST_TODO_ID_1, title: "first", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN },
+          { id: TEST_TODO_ID_1, title: "duplicate", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN },
+        ],
+      },
       { ...createState(), notes: [{ at: TEST_NOW, text: "" }] },
       { ...createState(), manualMode: "yes" },
       { ...createState(), pullRequests: [{ ...TEST_PULL_REQUEST, todoIds: [""] }] },

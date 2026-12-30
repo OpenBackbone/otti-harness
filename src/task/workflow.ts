@@ -242,6 +242,23 @@ function buildNewTodo(existing: readonly TaskTodo[], input: AddTodoInput): TaskT
   return todo
 }
 
+function getPendingStubTodos(todos: readonly TaskTodo[]): TaskTodo[] {
+  return todos.filter((todo) => todo.kind === TODO_KIND_STUB && todo.status !== TODO_STATUS_DONE)
+}
+
+function assertNoBlockedImplTodo(todo: TaskTodo, pendingStubs: readonly TaskTodo[]): void {
+  if (pendingStubs.length === 0 || todo.kind === TODO_KIND_STUB) return
+  if (
+    todo.status === TODO_STATUS_IN_PROGRESS ||
+    todo.status === TODO_STATUS_REVIEWING ||
+    todo.status === TODO_STATUS_DONE
+  ) {
+    throw new HarnessError(
+      `cannot advance implementation todo ${todo.id} while stub todos remain unmerged: ${formatTodoList(pendingStubs)}`,
+    )
+  }
+}
+
 function mergeWorktrees(
   existing: readonly WorktreeState[],
   incoming: readonly WorktreeState[],
@@ -514,9 +531,11 @@ export function applyTodoAdd(state: TaskState, input: AddTodoInput, now: string)
   assertNotFinished(state, "add a todo")
   const existing = state.todos ?? []
   const todo = buildNewTodo(existing, input)
+  const nextTodos = [...existing, todo]
+  assertNoBlockedImplTodo(todo, getPendingStubTodos(nextTodos))
   return {
     ...state,
-    todos: [...existing, todo],
+    todos: nextTodos,
     updatedAt: now,
   }
 }
@@ -531,19 +550,7 @@ export function applyTodoUpdate(state: TaskState, input: UpdateTodoInput, now: s
   const target = existing.find((todo) => todo.id === input.id)
   if (!target) throw new HarnessError(`unknown todo ID: ${input.id}`)
 
-  const isAdvancingImpl =
-    target.kind !== TODO_KIND_STUB &&
-    (input.status === TODO_STATUS_IN_PROGRESS ||
-      input.status === TODO_STATUS_REVIEWING ||
-      input.status === TODO_STATUS_DONE)
-  if (isAdvancingImpl && hasPendingStubTodos(state)) {
-    const pendingStubs = existing.filter(
-      (todo) => todo.kind === TODO_KIND_STUB && todo.status !== TODO_STATUS_DONE,
-    )
-    throw new HarnessError(
-      `cannot advance implementation todo ${target.id} while stub todos remain unmerged: ${formatTodoList(pendingStubs)}`,
-    )
-  }
+  assertNoBlockedImplTodo({ ...target, status: input.status }, getPendingStubTodos(existing))
   if (target.kind === TODO_KIND_STUB && input.status === TODO_STATUS_DONE) {
     const hasMergedStubPr =
       target.prKey !== undefined &&
@@ -633,6 +640,12 @@ export function applyReplan(
     const built = buildNewTodo(nextTodos, { source: TODO_SOURCE_PLAN, ...item })
     indexByTitle.set(normalizeTodoTitle(built.title), nextTodos.length)
     nextTodos.push(built)
+  }
+  const pendingStubs = getPendingStubTodos(nextTodos)
+  for (const todo of nextTodos) {
+    if (todo.status === TODO_STATUS_IN_PROGRESS || todo.status === TODO_STATUS_REVIEWING) {
+      assertNoBlockedImplTodo(todo, pendingStubs)
+    }
   }
   return {
     ...state,
