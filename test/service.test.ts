@@ -259,27 +259,15 @@ function handleGithub(args: readonly string[], state: FakeForgeState, cli = "gh"
   }
   if (args[0] === "issue" && args[1] === "view") {
     if (state.failIssueView) return fail("network down")
-    const target = args[2] ?? ""
-    const matchedKey = findExtraIssueKey(state.extraIssues, target, cli)
+    const matchedKey = findExtraIssueKey(state.extraIssues, args[2] ?? "", cli)
     const record = matchedKey ? state.extraIssues[matchedKey] : undefined
-    if (record) {
-      return ok(
-        JSON.stringify({
-          state: record.state,
-          title: record.title,
-          labels: record.labels,
-          body: record.body,
-          author: { login: record.author },
-        }),
-      )
-    }
     return ok(
       JSON.stringify({
-        state: state.issueState,
-        title: state.issueTitle,
-        labels: state.issueLabels,
-        body: state.issueBody,
-        author: { login: state.issueAuthor },
+        state: record?.state ?? state.issueState,
+        title: record?.title ?? state.issueTitle,
+        labels: record?.labels ?? state.issueLabels,
+        body: record?.body ?? state.issueBody,
+        author: { login: record?.author ?? state.issueAuthor },
       }),
     )
   }
@@ -1350,7 +1338,9 @@ describe("task service session isolation", () => {
         { sessionID: "hydrated-multi" },
       )
       expect(harness.state.prBody).toContain(`Auto-Task: ${TEST_REPO_LABEL}#42`)
-      expect(harness.state.prBody).toContain(`${ISSUE_REF_PREFIX}: ${secondaryRef}, ${tertiaryRef}`)
+      expect(harness.state.prBody).toContain(
+        `${ISSUE_REF_PREFIX}: ${secondaryRef}, ${giteaSameRefUrl}, ${tertiaryRef}`,
+      )
 
       await harness.service.review(
         { verdict: VERDICT_APPROVE, findings: "Looks good" },

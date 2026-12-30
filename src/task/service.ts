@@ -144,10 +144,10 @@ interface IssueTarget {
   taskRef: string
   issueForge: string
   issueCwd: string
+  issueUrl?: string
   issueNumber?: number
   issueTitle: string
   issueSnapshot?: IssueSnapshot
-  createdUrl?: string
 }
 
 export interface TaskCallContext {
@@ -306,14 +306,17 @@ async function resolveIssueTarget(
   if (issue.state !== "open") {
     throw new HarnessError(`task issue ${taskRef} is ${issue.state || "unknown"}; expected an open issue`)
   }
-  const issueSnapshot: IssueSnapshot = {
-    title: issue.title,
-    body: issue.body,
-    author: issue.author,
-    hash: computeSpecHash(issue.title, issue.body),
-    capturedAt: now,
+  const issueUrl =
+    parsed.url ?? (issueForge === FORGE_GITHUB ? `https://${GITHUB_HOSTNAME}/${parsed.repo}/issues/${parsed.number}` : undefined)
+  return {
+    taskRef,
+    issueForge,
+    issueCwd,
+    ...(issueUrl ? { issueUrl } : {}),
+    issueNumber: parsed.number,
+    issueTitle: issue.title,
+    issueSnapshot: buildIssueSnapshot(issue.title, issue.body, issue.author, now),
   }
-  return { taskRef, issueForge, issueCwd, issueNumber: parsed.number, issueTitle: issue.title, issueSnapshot }
 }
 
 function resolveBranch(inputBranch: string | undefined, issue: IssueTarget): string {
@@ -666,7 +669,7 @@ export class TaskService {
       try {
         return resolveBranch(input.branch, issue)
       } catch (error) {
-        throw created ? formatCreateRecoveryError(issue.taskRef, issue.createdUrl, error) : error
+        throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
       }
     })()
     const deferWorktrees = this.options.task.requirePlan || discussion
@@ -674,7 +677,7 @@ export class TaskService {
     try {
       createdWorktrees = deferWorktrees ? [] : await this.createWorktrees(specs, branch)
     } catch (error) {
-      throw created ? formatCreateRecoveryError(issue.taskRef, issue.createdUrl, error) : error
+      throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
     }
     const worktrees = toWorktreeStates(createdWorktrees)
     const plannedRepos =
@@ -710,7 +713,7 @@ export class TaskService {
       if (!remoteSynced && createdWorktrees.length > 0) {
         await this.rollbackWorktrees(createdWorktrees, branch)
       }
-      throw created ? formatCreateRecoveryError(issue.taskRef, issue.createdUrl, error) : error
+      throw created ? formatCreateRecoveryError(issue.taskRef, issue.issueUrl, error) : error
     }
   }
 
@@ -822,11 +825,14 @@ export class TaskService {
       },
       now,
     )
-    const body = formatPullRequestBody(
-      input.body,
-      state.taskRef,
-      state.relatedIssues?.map((issue) => issue.taskRef),
+    const relatedRefs = state.relatedIssues?.map((issue) =>
+      issue.issueForge !== state.issueForge ||
+      issue.issueForge !== worktree.forge ||
+      issue.taskRef === state.taskRef
+        ? (issue.issueUrl ?? `${issue.issueForge}:${issue.taskRef}`)
+        : issue.taskRef,
     )
+    const body = formatPullRequestBody(input.body, state.taskRef, relatedRefs)
     const forge = createForge(worktree.forge, this.runner)
     const callOptions: ForgeCallOptions = { cwd: worktree.path, binaries }
     let number = state.pullRequests.length + 1
@@ -1216,39 +1222,19 @@ export class TaskService {
     now: string,
   ): Promise<{ primary: IssueTarget; related: RelatedIssueState[]; created: boolean }> {
     if (input.create !== undefined) {
-      const primary = await this.createPrimaryIssue(input.create, specs[0], input.branch, now)
-      return { primary, related: [], created: true }
+      return { primary: await this.createPrimaryIssue(input.create, specs[0], input.branch, now), related: [], created: true }
     }
-    const rawInputs: string[] = []
+    const rawInputs: Array<string | undefined> = []
     if (input.issue !== undefined) rawInputs.push(input.issue)
-    if (input.issues !== undefined) {
-      for (const ref of input.issues) {
-        if (ref.trim().length === 0) throw new HarnessError("issue reference must not be empty")
-        rawInputs.push(ref)
-      }
+    for (const ref of input.issues ?? []) {
+      if (ref.trim().length === 0) throw new HarnessError("issue reference must not be empty")
+      rawInputs.push(ref)
     }
-    if (rawInputs.length === 0) {
-      const primary = await resolveIssueTarget(
-        this.options,
-        this.runner,
-        this.workspaceRoot,
-        specs,
-        undefined,
-        now,
-      )
-      return { primary, related: [], created: false }
-    }
+    if (rawInputs.length === 0) rawInputs.push(undefined)
     const targets: IssueTarget[] = []
     const seen = new Set<string>()
     for (const raw of rawInputs) {
-      const target = await resolveIssueTarget(
-        this.options,
-        this.runner,
-        this.workspaceRoot,
-        specs,
-        raw,
-        now,
-      )
+      const target = await resolveIssueTarget(this.options, this.runner, this.workspaceRoot, specs, raw, now)
       const key = issueIdentityKey(target.issueForge, target.taskRef)
       if (seen.has(key)) continue
       seen.add(key)
@@ -1259,6 +1245,7 @@ export class TaskService {
       taskRef: target.taskRef,
       issueForge: target.issueForge,
       issueCwd: target.issueCwd,
+      ...(target.issueUrl ? { issueUrl: target.issueUrl } : {}),
       ...(target.issueSnapshot ? { issueSnapshot: target.issueSnapshot } : {}),
     }))
     return { primary, related, created: false }
@@ -1306,7 +1293,7 @@ export class TaskService {
       issueCwd: primarySpec.sourceRepo,
       issueNumber: created.number,
       issueTitle: viewed.title,
-      createdUrl: created.url,
+      issueUrl: created.url,
       issueSnapshot: buildIssueSnapshot(viewed.title, viewed.body, viewed.author, now),
     }
   }
