@@ -33,47 +33,43 @@ import {
   TEST_WORKTREE_PATH,
 } from "./constants"
 
+const SAMPLE_WORKTREE = {
+  repo: TEST_REPO_LABEL,
+  path: TEST_WORKTREE_PATH,
+  sourceRepo: TEST_SOURCE_REPO,
+  forge: FORGE_GITHUB,
+}
+
+const SAMPLE_TODOS: TaskState["todos"] = [
+  {
+    id: TEST_TODO_ID_1,
+    title: "Merge stubs",
+    status: TODO_STATUS_DONE,
+    source: TODO_SOURCE_PLAN,
+    kind: TODO_KIND_STUB,
+    prKey: TEST_PULL_REQUEST.key,
+    evidence: "Merged PR #7",
+  },
+  {
+    id: TEST_TODO_ID_2,
+    title: "Deploy config",
+    status: TODO_STATUS_BLOCKED,
+    source: TODO_SOURCE_ISSUE,
+    kind: TODO_KIND_IMPL,
+    blockedBy: "Owner approval",
+  },
+]
+
 function createSampleState(): TaskState {
   const base = createTaskState({
     taskRef: TEST_TASK_REF,
     issueForge: FORGE_GITHUB,
     issueCwd: TEST_SOURCE_REPO,
     branch: TEST_BRANCH,
-    worktrees: [
-      {
-        repo: TEST_REPO_LABEL,
-        path: TEST_WORKTREE_PATH,
-        sourceRepo: TEST_SOURCE_REPO,
-        forge: FORGE_GITHUB,
-      },
-    ],
+    worktrees: [SAMPLE_WORKTREE],
     requirePlan: false,
-    relatedIssues: [
-      {
-        taskRef: TEST_OTHER_TASK_REF,
-        issueForge: FORGE_GITHUB,
-        issueCwd: TEST_SOURCE_REPO,
-      },
-    ],
-    todos: [
-      {
-        id: TEST_TODO_ID_1,
-        title: "Merge stubs",
-        status: TODO_STATUS_DONE,
-        source: TODO_SOURCE_PLAN,
-        kind: TODO_KIND_STUB,
-        prKey: TEST_PULL_REQUEST.key,
-        evidence: "Merged PR #7",
-      },
-      {
-        id: TEST_TODO_ID_2,
-        title: "Deploy config",
-        status: TODO_STATUS_BLOCKED,
-        source: TODO_SOURCE_ISSUE,
-        kind: TODO_KIND_IMPL,
-        blockedBy: "Owner approval",
-      },
-    ],
+    relatedIssues: [{ taskRef: TEST_OTHER_TASK_REF, issueForge: FORGE_GITHUB, issueCwd: TEST_SOURCE_REPO }],
+    todos: SAMPLE_TODOS,
     notes: [{ at: TEST_NOW, text: "Keep Auto-Plan unedited" }],
     manualMode: true,
     now: TEST_NOW,
