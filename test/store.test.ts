@@ -5,7 +5,12 @@ import {
   STORAGE_KEY_TASK,
   VERDICT_APPROVE,
 } from "../src/constants"
-import { parseTaskState, TaskStore, type KeyValueStorage } from "../src/task/store"
+import {
+  getSessionTaskStorageKey,
+  parseTaskState,
+  TaskStore,
+  type KeyValueStorage,
+} from "../src/task/store"
 import type { TaskState } from "../src/task/workflow"
 import {
   TEST_BRANCH,
@@ -91,6 +96,55 @@ describe("task store", () => {
     await store.load()
     await store.save(createState())
     expect(keys).toEqual([STORAGE_KEY_TASK, STORAGE_KEY_TASK])
+  })
+
+  test("isolates tasks per session and resolves ancestor tasks with cycle safety", async () => {
+    const data = new Map<string, unknown>()
+    const storage: KeyValueStorage = {
+      async get(key) {
+        return data.get(key)
+      },
+      async set(key, value) {
+        data.set(key, value)
+      },
+    }
+    const store = new TaskStore(storage)
+    const stateA = createState()
+    const stateB = { ...createState(), taskRef: "acme/widget#99" }
+    await store.save(stateA, "session-a")
+    await store.save(stateB, "session-b")
+    expect(data.has(getSessionTaskStorageKey("session-a"))).toBe(true)
+    expect(data.has(getSessionTaskStorageKey("session-b"))).toBe(true)
+    expect((await store.load("session-a"))?.taskRef).toBe(TEST_TASK_REF)
+    expect((await store.load("session-b"))?.taskRef).toBe("acme/widget#99")
+
+    const parents: Record<string, string | undefined> = {
+      "child-of-a": "session-a",
+      "grandchild-of-a": "child-of-a",
+      "cycle-1": "cycle-2",
+      "cycle-2": "cycle-1",
+    }
+    const resolveParent = async (id: string) => parents[id]
+    expect(await store.resolve("grandchild-of-a", resolveParent)).toEqual({
+      sessionID: "session-a",
+      state: stateA,
+    })
+    expect(await store.resolve("cycle-1", resolveParent)).toBeUndefined()
+  })
+
+  test("round-trips issue snapshots and rejects malformed ones", () => {
+    const snapshot = {
+      title: "Add widget",
+      body: "- [ ] first",
+      author: "owner",
+      hash: "abc123",
+      capturedAt: TEST_NOW,
+    }
+    const withSnapshot = { ...createState(), issueSnapshot: snapshot }
+    expect(parseTaskState(withSnapshot).issueSnapshot).toEqual(snapshot)
+    expect(() => parseTaskState({ ...createState(), issueSnapshot: { title: 1 } })).toThrow(
+      /stored task state is invalid/,
+    )
   })
 
   test("rejects malformed stored states", () => {

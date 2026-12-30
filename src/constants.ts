@@ -134,7 +134,7 @@ export const FLAG_JSON = "--json"
 export const FLAG_YES = "--yes"
 
 /** JSON fields requested from forge CLIs. */
-export const ISSUE_JSON_FIELDS = "state,title,labels"
+export const ISSUE_JSON_FIELDS = "state,title,labels,body,author"
 export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body,baseRefName"
 export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body,base"
 export const CHECKS_JSON_FIELDS = "name,state"

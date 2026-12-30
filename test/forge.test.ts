@@ -9,6 +9,7 @@ import {
 import {
   createForge,
   evaluateChecks,
+  normalizeIssueAuthor,
   parseTaskRef,
   type ForgeCallOptions,
 } from "../src/task/forge"
@@ -86,11 +87,25 @@ describe("check evaluation", () => {
 describe("GitHub forge adapter", () => {
   test("views and comments on an issue", async () => {
     const { runner, commands } = makeRunner(() =>
-      ok(JSON.stringify({ state: "OPEN", title: "Add widget", labels: ["bug", { name: "change" }] })),
+      ok(
+        JSON.stringify({
+          state: "OPEN",
+          title: "Add widget",
+          labels: ["bug", { name: "change" }],
+          body: "Original spec",
+          author: { is_bot: false, login: "owner" },
+        }),
+      ),
     )
     const forge = createForge("github", runner)
     const issue = await forge.viewIssue(TEST_TASK_REF, callOptions)
-    expect(issue).toEqual({ state: "open", title: "Add widget", labels: ["bug", "change"] })
+    expect(issue).toEqual({
+      state: "open",
+      title: "Add widget",
+      labels: ["bug", "change"],
+      body: "Original spec",
+      author: "owner",
+    })
     await forge.commentIssue(TEST_TASK_REF, "Auto-Plan\n\nBody", callOptions)
     expect(commands[0]).toEqual({
       command: "gh",
@@ -202,7 +217,13 @@ describe("GitHub forge adapter", () => {
 
 describe("Gitea forge adapter", () => {
   test("uses the gt CLI and Gitea JSON fields", async () => {
-    const issueJson = JSON.stringify({ state: "open", title: "Add widget", labels: [] })
+    const issueJson = JSON.stringify({
+      state: "open",
+      title: "Add widget",
+      labels: [],
+      body: "Gitea spec",
+      author: "bot-user",
+    })
     const pullJson = JSON.stringify({
       number: 9,
       url: "https://git.example.test/acme/widget/pulls/9",
@@ -225,6 +246,8 @@ describe("Gitea forge adapter", () => {
       state: "open",
       title: "Add widget",
       labels: [],
+      body: "Gitea spec",
+      author: "bot-user",
     })
     await forge.commentIssue(TEST_TASK_REF, "Plan", callOptions)
     const pull = await forge.createPullRequest(createPullRequestInput, callOptions)
@@ -285,7 +308,12 @@ describe("local forge adapter", () => {
       state: "open",
       title: "",
       labels: [],
+      body: "",
+      author: "",
     })
+    expect(normalizeIssueAuthor("alice")).toBe("alice")
+    expect(normalizeIssueAuthor({ login: "app/bot" })).toBe("app/bot")
+    expect(normalizeIssueAuthor(null)).toBe("")
     await forge.commentIssue(TEST_TASK_REF, "ignored", callOptions)
     expect(await forge.getChecks(1, callOptions)).toEqual({
       green: true,

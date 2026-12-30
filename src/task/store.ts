@@ -75,6 +75,21 @@ function parsePullRequests(value: unknown): TaskState["pullRequests"] {
   })
 }
 
+function parseIssueSnapshot(value: unknown): TaskState["issueSnapshot"] {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) throw new HarnessError("stored task state is invalid: issueSnapshot")
+  if (typeof value.title !== "string" || typeof value.body !== "string" || typeof value.author !== "string") {
+    throw new HarnessError("stored task state is invalid: issueSnapshot fields must be strings")
+  }
+  return {
+    title: value.title,
+    body: value.body,
+    author: value.author,
+    hash: requireString(value.hash, "issueSnapshot.hash"),
+    capturedAt: requireString(value.capturedAt, "issueSnapshot.capturedAt"),
+  }
+}
+
 /** Validates raw storage data as a TaskState. */
 export function parseTaskState(value: unknown): TaskState {
   if (!isRecord(value)) throw new HarnessError("stored task state is invalid: expected an object")
@@ -93,6 +108,7 @@ export function parseTaskState(value: unknown): TaskState {
     stage: stage as TaskState["stage"],
     worktrees: parseWorktrees(value.worktrees),
     plan: typeof value.plan === "string" ? value.plan : undefined,
+    issueSnapshot: parseIssueSnapshot(value.issueSnapshot),
     pullRequests: parsePullRequests(value.pullRequests),
     activePullRequestKey:
       typeof value.activePullRequestKey === "string" ? value.activePullRequestKey : undefined,
@@ -103,20 +119,51 @@ export function parseTaskState(value: unknown): TaskState {
   }
 }
 
-/** Persists the single active task under the plugin's storage key. */
+/** Returns the storage key holding one session's task state. */
+export function getSessionTaskStorageKey(sessionID: string): string {
+  return `${STORAGE_KEY_TASK}:${sessionID}`
+}
+
+/** One resolved task state and the session key that owns it. */
+export interface ResolvedTask {
+  sessionID?: string
+  state: TaskState
+}
+
+/** Persists task state under either a per-session key or a default storage key. */
 export class TaskStore {
   constructor(
     private readonly storage: KeyValueStorage,
     private readonly key = STORAGE_KEY_TASK,
   ) {}
 
-  async load(): Promise<TaskState | undefined> {
-    const value = await this.storage.get(this.key)
+  private getKey(sessionID?: string): string {
+    return sessionID !== undefined ? getSessionTaskStorageKey(sessionID) : this.key
+  }
+
+  async load(sessionID?: string): Promise<TaskState | undefined> {
+    const value = await this.storage.get(this.getKey(sessionID))
     if (value === undefined || value === null) return undefined
     return parseTaskState(value)
   }
 
-  async save(state: TaskState): Promise<void> {
-    await this.storage.set(this.key, state)
+  async save(state: TaskState, sessionID?: string): Promise<void> {
+    await this.storage.set(this.getKey(sessionID), state)
+  }
+
+  /** Finds the task owned by `sessionID` or its nearest ancestor session. */
+  async resolve(
+    sessionID: string,
+    getParentSessionID?: (id: string) => Promise<string | undefined>,
+  ): Promise<ResolvedTask | undefined> {
+    const visited = new Set<string>()
+    let current: string | undefined = sessionID
+    while (current !== undefined && !visited.has(current)) {
+      visited.add(current)
+      const state = await this.load(current)
+      if (state) return { sessionID: current, state }
+      current = getParentSessionID ? await getParentSessionID(current) : undefined
+    }
+    return undefined
   }
 }

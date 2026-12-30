@@ -46,6 +46,8 @@ interface FakeForgeState {
   issueState: string
   issueTitle: string
   issueLabels: string[]
+  issueBody: string
+  issueAuthor: string
   prNumber: number
   prState: "OPEN" | "CLOSED" | "MERGED"
   prLabels: string[]
@@ -65,14 +67,14 @@ interface FakeForgeState {
 }
 
 class MemoryStorage implements KeyValueStorage {
-  private value: unknown
+  private readonly values = new Map<string, unknown>()
 
-  async get(): Promise<unknown> {
-    return this.value
+  async get(key: string): Promise<unknown> {
+    return this.values.get(key)
   }
 
-  async set(_key: string, value: unknown): Promise<void> {
-    this.value = value
+  async set(key: string, value: unknown): Promise<void> {
+    this.values.set(key, value)
   }
 }
 
@@ -141,6 +143,8 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
         state: state.issueState,
         title: state.issueTitle,
         labels: state.issueLabels,
+        body: state.issueBody,
+        author: { login: state.issueAuthor },
       }),
     )
   }
@@ -188,6 +192,7 @@ interface HarnessInput {
   reviewers?: Record<string, unknown>
   remoteUrl?: string
   getSessionFamily?: (sessionID: string) => string | undefined
+  getParentSessionID?: (sessionID: string) => Promise<string | undefined>
 }
 
 function createHarness(input: HarnessInput = {}) {
@@ -200,6 +205,8 @@ function createHarness(input: HarnessInput = {}) {
     issueState: "OPEN",
     issueTitle: "Add widget",
     issueLabels: [],
+    issueBody: "Ship widget\n\n- [ ] Build widget",
+    issueAuthor: "owner",
     prNumber: 7,
     prState: "OPEN",
     prLabels: [],
@@ -238,6 +245,7 @@ function createHarness(input: HarnessInput = {}) {
     store,
     workspaceRoot: root,
     getSessionFamily: input.getSessionFamily,
+    getParentSessionID: input.getParentSessionID,
     compactSession: async (sessionID) => {
       compactionCalls.push(sessionID)
     },
@@ -270,18 +278,29 @@ async function startLocalTask(harness: ReturnType<typeof createHarness>): Promis
   )
 }
 
+async function openAndReview(
+  harness: ReturnType<typeof createHarness>,
+  plan: string,
+  sessionID = TEST_SESSION_ID,
+): Promise<void> {
+  await harness.service.plan({ plan }, { sessionID })
+  await harness.service.openPullRequest(
+    { title: "Add widget", body: "Implements widget" },
+    { sessionID },
+  )
+}
+
 async function createPlannedHarness(): Promise<ReturnType<typeof createHarness>> {
   const harness = createHarness()
   await startTask(harness)
-  await harness.service.plan({ plan: "Plan" })
+  await harness.service.plan({ plan: "Plan" }, { sessionID: TEST_SESSION_ID })
   return harness
 }
 
 async function createReviewingHarness(input: HarnessInput = {}) {
   const harness = createHarness(input)
   await startTask(harness)
-  await harness.service.plan({ plan: "Do the work" })
-  await harness.service.openPullRequest({ title: "Add widget", body: "Implements widget" })
+  await openAndReview(harness, "Do the work")
   return harness
 }
 
@@ -292,6 +311,13 @@ async function createApprovedHarness(input: HarnessInput = {}) {
     { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
   )
   return harness
+}
+
+async function mergeAndMarkChecklistDone(
+  harness: ReturnType<typeof createHarness>,
+): Promise<void> {
+  await harness.service.merge({ sessionID: TEST_SESSION_ID })
+  harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
 }
 async function expectFamilyRejection(service: TaskService): Promise<void> {
   await expect(
@@ -307,13 +333,15 @@ describe("task service happy path", () => {
     const harness = createHarness()
     try {
       const h = harness
-      expect(await h.service.status()).toContain("No active task")
+      expect(await h.service.status({ sessionID: TEST_SESSION_ID })).toContain("No active task")
       await startTask(h)
-      const started = await h.service.loadState()
+      const started = await h.service.loadState(TEST_SESSION_ID)
       expect(started?.stage).toBe(STAGE_STARTED)
+      expect(started?.issueSnapshot?.body).toBe("Ship widget\n\n- [ ] Build widget")
+      expect(started?.issueSnapshot?.author).toBe("owner")
       await expect(startTask(h)).rejects.toThrow(/still active/)
-      await h.service.plan({ plan: "Do the work" })
-      const planned = await h.service.loadState()
+      await h.service.plan({ plan: "Do the work" }, { sessionID: TEST_SESSION_ID })
+      const planned = await h.service.loadState(TEST_SESSION_ID)
       expect(planned?.stage).toBe(STAGE_PLANNED)
       expect(planned?.plan).toBe("Do the work")
       expect(h.state.issueComments[0]).toBe("Auto-Plan\n\nDo the work")
@@ -321,8 +349,11 @@ describe("task service happy path", () => {
         join(h.root, ".worktrees", TEST_BRANCH, "widget"),
       )
       expect(existsSync(planned!.worktrees[0]!.path)).toBe(true)
-      await h.service.openPullRequest({ title: "Add widget", body: "Implements widget" })
-      const reviewing = await h.service.loadState()
+      await h.service.openPullRequest(
+        { title: "Add widget", body: "Implements widget" },
+        { sessionID: TEST_SESSION_ID },
+      )
+      const reviewing = await h.service.loadState(TEST_SESSION_ID)
       expect(reviewing?.stage).toBe(STAGE_REVIEWING)
       expect(reviewing?.pullRequests[0]).toMatchObject({
         number: 7,
@@ -331,13 +362,15 @@ describe("task service happy path", () => {
         state: "open",
       })
       expect(h.state.prBody).toContain("Auto-Task: acme/widget#42")
-      await h.service.review(
+      const reviewSummary = await h.service.review(
         { verdict: VERDICT_APPROVE, findings: "Looks good" },
         { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
       )
+      expect(reviewSummary).toContain("Issue snapshot:")
+      expect(reviewSummary).toContain("- [ ] Build widget")
       expect(h.state.prComments[0]).toStartWith(`Auto-Review: ${TEST_SHA_A}`)
       expect(h.state.prComments[0]).toEndWith("VERDICT: APPROVE")
-      expect((await h.service.loadState())?.stage).toBe(STAGE_APPROVED)
+      expect((await h.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_APPROVED)
       expect(h.state.commands.some((c) => c.command === "git" && c.args[0] === "push")).toBe(true)
       expect(
         h.state.commands.some(
@@ -349,15 +382,17 @@ describe("task service happy path", () => {
       const merged = await h.service.merge({ sessionID: TEST_SESSION_ID })
       expect(merged).toContain("Stage: planned")
       expect(h.compactionCalls).toEqual([])
-      expect((await h.service.loadState())?.pullRequests[0]?.state).toBe("merged")
+      expect((await h.service.loadState(TEST_SESSION_ID))?.pullRequests[0]?.state).toBe("merged")
       expect(h.state.prState).toBe("MERGED")
-      const finish = await h.service.finish()
+      h.state.issueBody = "Ship widget\n\n- [x] Build widget"
+      const finish = await h.service.finish({ sessionID: TEST_SESSION_ID })
       expect(finish).toContain("Stage: finished")
-      expect((await h.service.loadState())?.stage).toBe(STAGE_FINISHED)
+      expect((await h.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
       expect(h.state.localBranchExists).toBe(false)
       expect(existsSync(join(h.root, ".worktrees", TEST_BRANCH, "widget"))).toBe(false)
-      expect(await h.service.status()).toContain(fullToolName(TOOL_NAMES.taskStart))
-      expect((await h.service.loadState())?.stage).toBe(STAGE_FINISHED)
+      expect(await h.service.status({ sessionID: TEST_SESSION_ID })).toContain(
+        fullToolName(TOOL_NAMES.taskStart),
+      )
     } finally {
       harness.cleanup()
     }
@@ -377,10 +412,9 @@ describe("task service happy path", () => {
     const harness = createHarness({ task: { forge: FORGE_LOCAL } })
     try {
       await startLocalTask(harness)
-      expect((await harness.service.loadState())?.stage).toBe(STAGE_STARTED)
-      await harness.service.plan({ plan: "Local plan" })
-      await harness.service.openPullRequest({ title: "Local change", body: "Body" })
-      const reviewing = await harness.service.loadState()
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_STARTED)
+      await openAndReview(harness, "Local plan")
+      const reviewing = await harness.service.loadState(TEST_SESSION_ID)
       expect(reviewing?.stage).toBe(STAGE_REVIEWING)
       expect(reviewing?.pullRequests[0]).toMatchObject({ number: 1, forge: FORGE_LOCAL })
       await harness.service.review(
@@ -407,9 +441,9 @@ describe("task service happy path", () => {
             command.args.join(" ") === `merge --ff-only ${TEST_SHA_A}`,
         ),
       ).toBe(true)
-      expect((await harness.service.loadState())?.stage).toBe(STAGE_PLANNED)
-      await harness.service.finish()
-      expect((await harness.service.loadState())?.stage).toBe(STAGE_FINISHED)
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_PLANNED)
+      await harness.service.finish({ sessionID: TEST_SESSION_ID })
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
       expect(harness.state.localBranchExists).toBe(false)
       expect(harness.state.commands.some((command) => command.command === "gh")).toBe(false)
     } finally {
@@ -432,8 +466,7 @@ describe("task service happy path", () => {
       )
       expect(worktreeAdd?.args[worktreeAdd.args.length - 1]).toBe("main")
       expect(harness.state.commands.some((command) => command.args[0] === "fetch")).toBe(false)
-      await harness.service.plan({ plan: "Local plan" })
-      await harness.service.openPullRequest({ title: "Local change", body: "Body" })
+      await openAndReview(harness, "Local plan")
       await harness.service.review(
         { verdict: VERDICT_APPROVE },
         { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
@@ -477,12 +510,12 @@ describe("task service validation", () => {
     try {
       harness.state.dirty = true
       await expect(
-        harness.service.openPullRequest({ title: "Title", body: "Body" }),
+        harness.service.openPullRequest({ title: "Title", body: "Body" }, { sessionID: TEST_SESSION_ID }),
       ).rejects.toThrow(/uncommitted changes/)
       harness.state.dirty = false
       harness.state.diff = { nameStatus: "", numstat: "", unified: "" }
       await expect(
-        harness.service.openPullRequest({ title: "Title", body: "Body" }),
+        harness.service.openPullRequest({ title: "Title", body: "Body" }, { sessionID: TEST_SESSION_ID }),
       ).rejects.toThrow(/no changes between base and HEAD/)
     } finally {
       harness.cleanup()
@@ -527,7 +560,9 @@ describe("task service merge preflight", () => {
   test("refuses merge before approval", async () => {
     const harness = await createReviewingHarness()
     try {
-      await expect(harness.service.merge()).rejects.toThrow(/approved review is required/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /approved review is required/,
+      )
       expect(harness.state.prState).toBe("OPEN")
     } finally {
       harness.cleanup()
@@ -538,16 +573,20 @@ describe("task service merge preflight", () => {
     const harness = await createApprovedHarness()
     try {
       harness.state.checks = [{ name: "ci", state: "FAILURE" }]
-      await expect(harness.service.merge()).rejects.toThrow(/CI not green/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(/CI not green/)
       harness.state.checks = [{ name: "ci", state: "SUCCESS" }]
 
       harness.state.prLabels = ["needs-human"]
-      await expect(harness.service.merge()).rejects.toThrow(/pull request has label needs-human/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /pull request has label needs-human/,
+      )
       harness.state.prLabels = []
 
       const body = harness.state.prBody
       harness.state.prBody = "Body without marker"
-      await expect(harness.service.merge()).rejects.toThrow(/needs exactly one line/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /needs exactly one line/,
+      )
       harness.state.prBody = body
 
       harness.state.diff = {
@@ -555,7 +594,9 @@ describe("task service merge preflight", () => {
         numstat: "1\t0\tAGENTS.md\n",
         unified: "",
       }
-      await expect(harness.service.merge()).rejects.toThrow(/protected path: AGENTS.md/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /protected path: AGENTS.md/,
+      )
       harness.state.diff = {
         nameStatus: "M\tsrc/app.ts\n",
         numstat: "3\t1\tsrc/app.ts\n",
@@ -563,7 +604,9 @@ describe("task service merge preflight", () => {
       }
 
       harness.state.headSHA = TEST_SHA_B
-      await expect(harness.service.merge()).rejects.toThrow(/local HEAD .* differs/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /local HEAD .* differs/,
+      )
       harness.state.headSHA = TEST_SHA_A
       expect(harness.state.prState).toBe("OPEN")
     } finally {
@@ -575,8 +618,10 @@ describe("task service merge preflight", () => {
     const harness = await createApprovedHarness()
     try {
       harness.state.prHeadSHA = TEST_SHA_B
-      await expect(harness.service.merge()).rejects.toThrow(/approved review is required/)
-      const state = await harness.service.loadState()
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /approved review is required/,
+      )
+      const state = await harness.service.loadState(TEST_SESSION_ID)
       expect(state?.stage).toBe(STAGE_REVIEWING)
       expect(state?.pullRequests[0]?.review).toBeUndefined()
       expect(state?.pullRequests[0]?.headSHA).toBe(TEST_SHA_B)
@@ -603,7 +648,9 @@ describe("task service merge preflight", () => {
     const harness = await createApprovedHarness()
     try {
       harness.state.prBaseBranch = ""
-      await expect(harness.service.merge()).rejects.toThrow(/invalid base branch: missing/)
+      await expect(harness.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /invalid base branch: missing/,
+      )
       expect(harness.state.prState).toBe("OPEN")
     } finally {
       harness.cleanup()
@@ -614,29 +661,42 @@ describe("task service merge preflight", () => {
     const closed = await createApprovedHarness()
     try {
       closed.state.issueState = "CLOSED"
-      await expect(closed.service.merge()).rejects.toThrow(/task issue .* is closed/)
+      await expect(closed.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /task issue .* is closed/,
+      )
     } finally {
       closed.cleanup()
     }
     const labeled = await createApprovedHarness()
     try {
       labeled.state.issueLabels = ["needs-human"]
-      await expect(labeled.service.merge()).rejects.toThrow(/task issue has label needs-human/)
+      await expect(labeled.service.merge({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /task issue has label needs-human/,
+      )
     } finally {
       labeled.cleanup()
     }
   })
 })
 
+async function finishWithChecklistDone(harness: ReturnType<typeof createHarness>): Promise<string> {
+  harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
+  return harness.service.finish({ sessionID: TEST_SESSION_ID })
+}
+
+async function expectPreservedBranchFinish(harness: ReturnType<typeof createHarness>): Promise<void> {
+  harness.state.localBranchExists = true
+  const summary = await finishWithChecklistDone(harness)
+  expect(summary).toContain("Preserved local branches with unmerged commits")
+  expect(harness.state.localBranchExists).toBe(true)
+}
+
 describe("task service finish", () => {
   test("preserves a branch when finish runs without a pull request", async () => {
     const harness = await createPlannedHarness()
     try {
-      harness.state.localBranchExists = true
-      const summary = await harness.service.finish()
-      expect(summary).toContain("Preserved local branches with unmerged commits")
-      expect(harness.state.localBranchExists).toBe(true)
-      expect((await harness.service.loadState())?.stage).toBe(STAGE_FINISHED)
+      await expectPreservedBranchFinish(harness)
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
     } finally {
       harness.cleanup()
     }
@@ -646,11 +706,8 @@ describe("task service finish", () => {
     const harness = await createApprovedHarness()
     try {
       await harness.service.merge({ sessionID: TEST_SESSION_ID })
-      harness.state.localBranchExists = true
       harness.state.headSHA = TEST_SHA_B
-      const summary = await harness.service.finish()
-      expect(summary).toContain("Preserved local branches with unmerged commits")
-      expect(harness.state.localBranchExists).toBe(true)
+      await expectPreservedBranchFinish(harness)
       expect(
         harness.state.commands.some(
           (command) => command.command === "git" && command.args[0] === "branch" && command.args[1] === "-D",
@@ -664,23 +721,72 @@ describe("task service finish", () => {
   test("refuses dirty worktrees unless cleanup is relaxed", async () => {
     const strict = await createApprovedHarness()
     try {
-      await strict.service.merge()
+      await mergeAndMarkChecklistDone(strict)
       strict.state.dirty = true
-      await expect(strict.service.finish()).rejects.toThrow(/uncommitted changes/)
+      await expect(strict.service.finish({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /uncommitted changes/,
+      )
       strict.state.dirty = false
-      expect((await strict.service.status()).length).toBeGreaterThan(0)
+      expect((await strict.service.status({ sessionID: TEST_SESSION_ID })).length).toBeGreaterThan(0)
     } finally {
       strict.cleanup()
     }
     const relaxed = await createApprovedHarness({ task: { requireCleanFinish: false } })
     try {
-      await relaxed.service.merge()
+      await mergeAndMarkChecklistDone(relaxed)
       relaxed.state.dirty = true
-      const summary = await relaxed.service.finish()
+      const summary = await relaxed.service.finish({ sessionID: TEST_SESSION_ID })
       expect(summary).toContain("Left behind dirty worktrees")
-      expect((await relaxed.service.loadState())?.stage).toBe(STAGE_FINISHED)
+      expect((await relaxed.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
     } finally {
       relaxed.cleanup()
+    }
+  })
+
+  test("refuses finish while checklist items remain unchecked or are dropped from snapshot", async () => {
+    const harness = await createApprovedHarness()
+    try {
+      await harness.service.merge({ sessionID: TEST_SESSION_ID })
+      await expect(harness.service.finish({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /unchecked checklist items: Build widget/,
+      )
+      harness.state.issueBody = "Ship widget\n\n(moved out of scope)"
+      await expect(harness.service.finish({ sessionID: TEST_SESSION_ID })).rejects.toThrow(
+        /dropped checklist items from the initial snapshot: Build widget/,
+      )
+    } finally {
+      harness.cleanup()
+    }
+  })
+})
+
+describe("task service session isolation", () => {
+  test("keeps concurrent sessions separate and lets child sessions review parent tasks", async () => {
+    const harness = createHarness({
+      getParentSessionID: async (id) => (id === "child-reviewer" ? TEST_SESSION_ID : undefined),
+    })
+    try {
+      await startTask(harness)
+      await openAndReview(harness, "Plan A")
+
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL, branch: "99-second-task", repos: [harness.sourceRepo] },
+        { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
+      )
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.branch).toBe(TEST_BRANCH)
+      expect((await harness.service.loadState("other-session"))?.branch).toBe("99-second-task")
+
+      harness.state.issueBody = "Ship widget\n\n- [ ] Dropped"
+      const summary = await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "Checked" },
+        { sessionID: "child-reviewer", agent: TEST_REVIEWER_AGENT },
+      )
+      expect(summary).toContain("Spec drift: WARNING")
+      expect(summary).toContain("Removed checklist items: Build widget")
+      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_APPROVED)
+      expect((await harness.service.loadState("other-session"))?.stage).toBe(STAGE_STARTED)
+    } finally {
+      harness.cleanup()
     }
   })
 })

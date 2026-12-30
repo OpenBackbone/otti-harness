@@ -194,13 +194,13 @@ export function registerTaskTools(
     TOOL_NAMES.taskPlan,
     TOOL_DESCRIPTIONS.taskPlan,
     PLAN_INPUT_SCHEMA,
-    async (input) => service.plan({ plan: getRequiredString(input, "plan") }),
+    async (input, context) => service.plan({ plan: getRequiredString(input, "plan") }, context),
   )
   addTool(
     TOOL_NAMES.taskOpenPr,
     TOOL_DESCRIPTIONS.taskOpenPr,
     OPEN_PR_INPUT_SCHEMA,
-    async (input) => service.openPullRequest(readOpenPullRequestInput(input)),
+    async (input, context) => service.openPullRequest(readOpenPullRequestInput(input), context),
   )
   addTool(
     TOOL_NAMES.taskReview,
@@ -211,6 +211,10 @@ export function registerTaskTools(
   addTool(TOOL_NAMES.taskMerge, TOOL_DESCRIPTIONS.taskMerge, EMPTY_INPUT_SCHEMA, async (_input, context) =>
     service.merge(context),
   )
-  addTool(TOOL_NAMES.taskFinish, TOOL_DESCRIPTIONS.taskFinish, EMPTY_INPUT_SCHEMA, async () => service.finish())
-  addTool(TOOL_NAMES.taskStatus, TOOL_DESCRIPTIONS.taskStatus, EMPTY_INPUT_SCHEMA, async () => service.status())
+  addTool(TOOL_NAMES.taskFinish, TOOL_DESCRIPTIONS.taskFinish, EMPTY_INPUT_SCHEMA, async (_input, context) =>
+    service.finish(context),
+  )
+  addTool(TOOL_NAMES.taskStatus, TOOL_DESCRIPTIONS.taskStatus, EMPTY_INPUT_SCHEMA, async (_input, context) =>
+    service.status(context),
+  )
 }

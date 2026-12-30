@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { extname, isAbsolute, resolve, sep } from "node:path"
 import {
   ADDED_LINE_PREFIX,
@@ -13,6 +14,8 @@ import {
   DIFF_HEADER_PREFIX,
   DIFF_LINE_SEPARATOR,
   EDIT_TOOL_NAMES,
+  FINGERPRINT_ALGORITHM,
+  FINGERPRINT_ENCODING,
   HUNK_HEADER_PATTERN,
   HUNK_HEADER_PREFIX,
   INVALID_QUOTED_PATH_MESSAGE,
@@ -52,7 +55,7 @@ import {
   TOOL_NAMES,
 } from "../constants"
 import { HarnessError } from "../errors"
-import type { TaskState } from "./workflow"
+import type { IssueSnapshot, TaskState } from "./workflow"
 
 /** A parsed `git diff --numstat` row. */
 export interface NumstatEntry {
@@ -545,4 +548,86 @@ export function getEditDenial(input: {
 /** Reports whether a tool name is one of the file-editing tools. */
 export function isEditTool(tool: string): boolean {
   return (EDIT_TOOL_NAMES as readonly string[]).includes(tool)
+}
+
+const FENCE_LINE_PATTERN = /^\s*(`{3,}|~{3,})/
+const CHECKLIST_ITEM_PATTERN = /^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$/
+
+/** Returns the content hash of an issue's title and body. */
+export function computeSpecHash(title: string, body: string): string {
+  return createHash(FINGERPRINT_ALGORITHM)
+    .update(`${title}${NOTE_SEPARATOR}${body}`)
+    .digest(FINGERPRINT_ENCODING)
+}
+
+/** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
+export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
+  const checked: string[] = []
+  const unchecked: string[] = []
+  let activeFence: string | undefined
+  for (const line of markdown.split(/\r?\n/)) {
+    const fence = FENCE_LINE_PATTERN.exec(line)?.[1]
+    if (fence) {
+      if (activeFence === undefined) activeFence = fence
+      else if (fence[0] === activeFence[0] && fence.length >= activeFence.length) activeFence = undefined
+      continue
+    }
+    if (activeFence !== undefined) continue
+    const match = CHECKLIST_ITEM_PATTERN.exec(line)
+    if (!match) continue
+    const label = match[2].trim()
+    if (match[1] === " ") unchecked.push(label)
+    else checked.push(label)
+  }
+  return { checked, unchecked }
+}
+
+/** Returns unchecked Markdown task-list items outside fenced code blocks. */
+export function getUncheckedChecklistItems(markdown: string): string[] {
+  return getChecklistItems(markdown).unchecked
+}
+
+function normalizeChecklistLabel(label: string): string {
+  return label.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+/** Compares a live task issue against its captured snapshot and lists dropped checklist items. */
+export function getIssueSpecDrift(
+  snapshot: IssueSnapshot,
+  live: { title: string; body: string },
+): { changed: boolean; liveHash: string; removedChecklistItems: string[] } {
+  const liveHash = computeSpecHash(live.title, live.body)
+  const snapshotItems = getChecklistItems(snapshot.body)
+  const liveItems = getChecklistItems(live.body)
+  const present = new Set(
+    [...liveItems.checked, ...liveItems.unchecked].map(normalizeChecklistLabel),
+  )
+  const removedChecklistItems = [...snapshotItems.checked, ...snapshotItems.unchecked].filter(
+    (item) => !present.has(normalizeChecklistLabel(item)),
+  )
+  return { changed: liveHash !== snapshot.hash, liveHash, removedChecklistItems }
+}
+
+/** Formats the snapshotted issue specification so reviewers read the original scope directly. */
+export function formatIssueSnapshotSection(
+  snapshot: IssueSnapshot,
+  live?: { title: string; body: string },
+): string {
+  const lines = [
+    "Issue snapshot:",
+    `Author: ${snapshot.author || "unknown"}`,
+    `Title: ${snapshot.title}`,
+    `Hash: ${snapshot.hash}`,
+  ]
+  if (live) {
+    const drift = getIssueSpecDrift(snapshot, live)
+    if (drift.changed) {
+      lines.push(`Spec drift: WARNING live issue hash ${drift.liveHash} differs from snapshot ${snapshot.hash}`)
+    }
+    if (drift.removedChecklistItems.length > 0) {
+      lines.push(`Removed checklist items: ${drift.removedChecklistItems.join("; ")}`)
+    }
+  }
+  lines.push("Body:", snapshot.body)
+  return lines.join("\n")
 }

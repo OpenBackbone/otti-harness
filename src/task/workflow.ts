@@ -60,7 +60,16 @@ export interface PullRequestState {
   review?: ReviewState
 }
 
-/** Durable state of the task active in this workspace. */
+/** Snapshot of the task issue captured when the task starts. */
+export interface IssueSnapshot {
+  title: string
+  body: string
+  author: string
+  hash: string
+  capturedAt: string
+}
+
+/** Durable state of the task active in this session. */
 export interface TaskState {
   taskRef: string
   /** Forge that owns the task issue: github, gitea, or local. */
@@ -71,6 +80,7 @@ export interface TaskState {
   stage: Stage
   worktrees: WorktreeState[]
   plan?: string
+  issueSnapshot?: IssueSnapshot
   pullRequests: PullRequestState[]
   activePullRequestKey?: string
   implementerFamily?: string
@@ -85,6 +95,7 @@ export interface CreateTaskInput {
   branch: string
   worktrees: WorktreeState[]
   requirePlan: boolean
+  issueSnapshot?: IssueSnapshot
   implementerFamily?: string
   now: string
 }
@@ -98,6 +109,7 @@ export function createTaskState(input: CreateTaskInput): TaskState {
     branch: input.branch,
     stage: input.requirePlan ? STAGE_STARTED : STAGE_PLANNED,
     worktrees: input.worktrees,
+    issueSnapshot: input.issueSnapshot,
     pullRequests: [],
     implementerFamily: input.implementerFamily,
     createdAt: input.now,

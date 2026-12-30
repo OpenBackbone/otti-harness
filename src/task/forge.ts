@@ -50,6 +50,8 @@ export interface ForgeIssue {
   state: string
   title: string
   labels: string[]
+  body: string
+  author: string
 }
 
 export interface ForgePullRequest {
@@ -141,6 +143,15 @@ function normalizeLabels(raw: unknown): string[] {
     .filter((label): label is string => label !== undefined)
 }
 
+/** Normalizes an issue author reported as a login string (`gt`) or `{ login }` object (`gh`). */
+export function normalizeIssueAuthor(raw: unknown): string {
+  if (typeof raw === "string") return raw.trim()
+  if (raw && typeof raw === "object" && typeof (raw as { login?: unknown }).login === "string") {
+    return (raw as { login: string }).login.trim()
+  }
+  return ""
+}
+
 function normalizeState(raw: unknown, merged?: unknown): "open" | "merged" | "closed" {
   const state = String(raw ?? "").toLowerCase()
   if (merged === true || state === "merged") return "merged"
@@ -165,7 +176,7 @@ class LocalForge implements Forge {
   readonly name = FORGE_LOCAL
 
   async viewIssue(): Promise<ForgeIssue> {
-    return { state: "open", title: "", labels: [] }
+    return { state: "open", title: "", labels: [], body: "", author: "" }
   }
 
   async commentIssue(): Promise<void> {}
@@ -242,7 +253,13 @@ class CliForge implements Forge {
       [FORGE_ISSUE, FORGE_VIEW, this.issueArgument(ref), FLAG_JSON, ISSUE_JSON_FIELDS],
       "issue view",
     )
-    const issue = parseJsonOutput<{ state?: unknown; title?: unknown; labels?: unknown }>(
+    const issue = parseJsonOutput<{
+      state?: unknown
+      title?: unknown
+      labels?: unknown
+      body?: unknown
+      author?: unknown
+    }>(
       output,
       `${this.purposePrefix} issue view`,
     )
@@ -250,6 +267,8 @@ class CliForge implements Forge {
       state: String(issue.state ?? "").toLowerCase(),
       title: String(issue.title ?? ""),
       labels: normalizeLabels(issue.labels),
+      body: typeof issue.body === "string" ? issue.body : "",
+      author: normalizeIssueAuthor(issue.author),
     }
   }
 

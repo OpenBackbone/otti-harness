@@ -22,18 +22,23 @@ import {
 import {
   checkPullRequestBody,
   checkSkipMarkers,
+  computeSpecHash,
   deriveBranchName,
   detectForge,
   evaluateMergePolicy,
+  formatIssueSnapshotSection,
   formatPlanComment,
   formatPullRequestBody,
   formatReviewComment,
+  getChecklistItems,
   getEditDenial,
+  getIssueSpecDrift,
   getModelFamily,
   getNumstatTargetPath,
   getProtectedPathsForRepo,
   getRemoteHost,
   getRepositoryShortName,
+  getUncheckedChecklistItems,
   hasBlockingLabel,
   isEditTool,
   isTestPath,
@@ -433,5 +438,64 @@ describe("edit gating", () => {
     expect(isEditTool("edit")).toBe(true)
     expect(isEditTool("patch")).toBe(true)
     expect(isEditTool("read")).toBe(false)
+  })
+})
+
+describe("issue spec snapshot and checklist helpers", () => {
+  test("extracts checklist items outside fenced code blocks", () => {
+    const markdown = [
+      "- [ ] First item",
+      "* [x] Second item",
+      "```md",
+      "- [ ] Ignored fenced item",
+      "```",
+      "~~~~",
+      "- [ ] Ignored tilde item",
+      "~~~",
+      "- [ ] Still ignored",
+      "~~~~",
+      "- [X] Third item",
+    ].join("\n")
+    expect(getChecklistItems(markdown)).toEqual({
+      checked: ["Second item", "Third item"],
+      unchecked: ["First item"],
+    })
+    expect(getUncheckedChecklistItems(markdown)).toEqual(["First item"])
+  })
+
+  test("detects spec drift and dropped checklist items", () => {
+    const snapshot = {
+      title: "Ship feature",
+      body: "- [ ] Keep A\n- [ ] Keep B",
+      author: "owner",
+      hash: computeSpecHash("Ship feature", "- [ ] Keep A\n- [ ] Keep B"),
+      capturedAt: "2026-01-01T00:00:00.000Z",
+    }
+    const unchanged = getIssueSpecDrift(snapshot, {
+      title: "Ship feature",
+      body: "- [ ] Keep A\n- [ ] Keep B",
+    })
+    expect(unchanged).toEqual({ changed: false, liveHash: snapshot.hash, removedChecklistItems: [] })
+
+    const checkedOff = getIssueSpecDrift(snapshot, {
+      title: "Ship feature",
+      body: "- [x] Keep A\n- [x] Keep B",
+    })
+    expect(checkedOff.changed).toBe(true)
+    expect(checkedOff.removedChecklistItems).toEqual([])
+
+    const dropped = getIssueSpecDrift(snapshot, {
+      title: "Ship feature",
+      body: "- [x] Keep A",
+    })
+    expect(dropped.removedChecklistItems).toEqual(["Keep B"])
+
+    const section = formatIssueSnapshotSection(snapshot, {
+      title: "Ship feature",
+      body: "- [x] Keep A",
+    })
+    expect(section).toContain("Issue snapshot:")
+    expect(section).toContain("WARNING")
+    expect(section).toContain("Keep B")
   })
 })
