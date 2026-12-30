@@ -10,9 +10,11 @@ import {
   expandHome,
   getAutoMergeScriptPath,
   getIngressRoutesPath,
+  getMergePolicy,
   getPrPolicyCheckerPath,
   getWorkspaceLayoutPath,
   loadConfig,
+  parseMergePolicy,
   validateConfig,
 } from "../src/identity/config";
 import {
@@ -50,6 +52,7 @@ import {
   MERGE_CAPABILITY,
   MATCH_HEAD_COMMIT_OPTION,
   MERGE_GUARD_FAILED_PREFIX,
+  MERGE_POLICY_ENV,
   MISSING_SKILLS_CONFIG_DETAIL,
   OPENCODE_CONFIG_FILENAME,
   PR_COMMAND,
@@ -2031,6 +2034,28 @@ describe("workspace path overrides", () => {
       expect(getPrPolicyCheckerPath(root)).toBe(join(root, "checks", "custom_pr_policy.py"));
       expect(getAutoMergeScriptPath(root)).toBe(join(root, "scripts", "custom_merge.py"));
     });
+  });
+
+  test("validates serialized merge policy from the environment", () => {
+    const policy = {
+      baseBranch: "main",
+      requirePlan: true,
+      requireReview: true,
+      requireCi: true,
+      requiredChecks: ["ci / checks"],
+      requireBranchProtection: true,
+      priorArtHeading: "## Prior art",
+      protectedPaths: ["AGENTS.md"],
+      repositoryProtectedPaths: { demo: ["config/custom/**"] },
+      generatedPaths: ["bun.lock"],
+      maxChangedLines: 800,
+      protectTests: true,
+      needsHumanLabels: ["needs-human"],
+    };
+    expect(getMergePolicy({ [MERGE_POLICY_ENV]: JSON.stringify(policy) })).toEqual(policy);
+    expect(() => getMergePolicy({})).toThrow("merge guard policy missing");
+    expect(() => getMergePolicy({ [MERGE_POLICY_ENV]: "{" })).toThrow("cannot parse");
+    expect(() => parseMergePolicy({ ...policy, maxChangedLines: -1 })).toThrow("invalid merge policy fields");
   });
 });
 

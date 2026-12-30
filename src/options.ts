@@ -26,7 +26,9 @@ import {
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_MERGE_METHOD,
   DEFAULT_NEEDS_HUMAN_LABELS,
+  DEFAULT_PRIOR_ART_HEADING,
   DEFAULT_PROTECTED_PATHS,
+  DEFAULT_REQUIRE_BRANCH_PROTECTION,
   DEFAULT_WORKTREE_ROOT,
   FIRST_REPEAT_COUNT,
   FORGE_NAMES,
@@ -45,6 +47,9 @@ export interface TaskOptions {
   requirePlan: boolean
   requireReview: boolean
   requireCi: boolean
+  requiredChecks: string[]
+  requireBranchProtection: boolean
+  priorArtHeading: string
   mergeMethod: string
   deleteBranchOnMerge: boolean
   protectedPaths: string[]
@@ -219,6 +224,17 @@ function parseTaskOptions(raw: unknown): TaskOptions {
     requirePlan: readBoolean(options.requirePlan, "task.requirePlan", true),
     requireReview: readBoolean(options.requireReview, "task.requireReview", true),
     requireCi: readBoolean(options.requireCi, "task.requireCi", true),
+    requiredChecks: readStringArray(options.requiredChecks, "task.requiredChecks", []),
+    requireBranchProtection: readBoolean(
+      options.requireBranchProtection,
+      "task.requireBranchProtection",
+      DEFAULT_REQUIRE_BRANCH_PROTECTION,
+    ),
+    priorArtHeading: readString(
+      options.priorArtHeading,
+      "task.priorArtHeading",
+      DEFAULT_PRIOR_ART_HEADING,
+    ),
     mergeMethod,
     deleteBranchOnMerge: readBoolean(options.deleteBranchOnMerge, "task.deleteBranchOnMerge", false),
     protectedPaths: readStringArray(options.protectedPaths, "task.protectedPaths", DEFAULT_PROTECTED_PATHS),

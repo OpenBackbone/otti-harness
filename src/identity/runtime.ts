@@ -10,6 +10,7 @@ import {
   GIT_DIRECTORY_NAME,
   HIDDEN_FILE_PREFIX,
   INGRESS_ROUTES_PATH_ENV,
+  MERGE_POLICY_ENV,
   PLUGIN_ROOT_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
   SYNC_COMMAND,
@@ -19,7 +20,8 @@ import {
   WORKSPACE_LAYOUT_PATH_ENV,
   WORKSPACE_OPTION,
 } from "../constants"
-import type { IdentityOptions } from "../options"
+import type { IdentityOptions, TaskOptions } from "../options"
+import type { MergePolicy } from "./config"
 import { splitBinDirectoryList } from "./git"
 
 /** Returns the names of all identity wrapper commands in the wrapper directory. */
@@ -53,9 +55,29 @@ export function isMainCheckout(workspace: string): boolean {
   return existsSync(gitPath) && statSync(gitPath).isDirectory()
 }
 
+/** Extracts the merge-guard policy fields from validated task options. */
+export function buildMergePolicy(task: TaskOptions): MergePolicy {
+  return {
+    baseBranch: task.baseBranch,
+    requirePlan: task.requirePlan,
+    requireReview: task.requireReview,
+    requireCi: task.requireCi,
+    requiredChecks: task.requiredChecks,
+    requireBranchProtection: task.requireBranchProtection,
+    priorArtHeading: task.priorArtHeading,
+    protectedPaths: task.protectedPaths,
+    repositoryProtectedPaths: task.repositoryProtectedPaths,
+    generatedPaths: task.generatedPaths,
+    maxChangedLines: task.maxChangedLines,
+    protectTests: task.protectTests,
+    needsHumanLabels: task.needsHumanLabels,
+  }
+}
+
 /** Returns the environment values the identity layer needs in shells and sync runs. */
 export function getIdentityEnvironmentValues(
   options: IdentityOptions,
+  task: TaskOptions,
   registryPath: string,
   bin: string,
   workspace: string,
@@ -70,6 +92,7 @@ export function getIdentityEnvironmentValues(
     [INGRESS_ROUTES_PATH_ENV]: options.ingressRoutesPath,
     [PR_POLICY_CHECKER_PATH_ENV]: options.prPolicyCheckerPath,
     [AUTO_MERGE_SCRIPT_PATH_ENV]: options.autoMergeScriptPath,
+    [MERGE_POLICY_ENV]: JSON.stringify(buildMergePolicy(task)),
   }
 }
 

@@ -11,6 +11,7 @@ import {
   HOME_ENV,
   INGRESS_ROUTES_PATH,
   INGRESS_ROUTES_PATH_ENV,
+  MERGE_POLICY_ENV,
   OPENCODE_DIRECTORY_NAME,
   PR_POLICY_CHECKER_PATH,
   PR_POLICY_CHECKER_PATH_ENV,
@@ -21,6 +22,23 @@ import {
   WRAPPER_DIRECTORY_NAME,
 } from "../constants";
 import { LayerError, type Config, type HostConfig, type Identity, USES } from "./types";
+
+/** Task merge policy serialized from plugin options for the merge guard. */
+export interface MergePolicy {
+  baseBranch: string;
+  requirePlan: boolean;
+  requireReview: boolean;
+  requireCi: boolean;
+  requiredChecks: string[];
+  requireBranchProtection: boolean;
+  priorArtHeading: string;
+  protectedPaths: string[];
+  repositoryProtectedPaths: Record<string, string[]>;
+  generatedPaths: string[];
+  maxChangedLines: number;
+  protectTests: boolean;
+  needsHumanLabels: string[];
+}
 
 /** Pattern for a checkout remote label (`host/owner/name`). */
 const CHECKOUT_REMOTE_PATTERN = /^[^/]+\/[^/]+\/[^/]+$/;
@@ -79,6 +97,75 @@ export function getPrPolicyCheckerPath(root = getWorkspaceRoot()): string {
 /** Resolves the task merge preflight path against a workspace root. */
 export function getAutoMergeScriptPath(root = getWorkspaceRoot()): string {
   return resolve(root, getPathSetting(AUTO_MERGE_SCRIPT_PATH_ENV, AUTO_MERGE_SCRIPT_PATH));
+}
+
+/** Validates a parsed merge policy object loaded from the environment. */
+export function parseMergePolicy(raw: unknown): MergePolicy {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new LayerError(`${MERGE_POLICY_ENV} must be a JSON object`);
+  }
+  const value = raw as Record<string, unknown>;
+  const repoPaths = value.repositoryProtectedPaths;
+  if (!repoPaths || typeof repoPaths !== "object" || Array.isArray(repoPaths)) {
+    throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths must be a mapping`);
+  }
+  const repositoryProtectedPaths: Record<string, string[]> = {};
+  for (const [key, entry] of Object.entries(repoPaths)) {
+    if (!isStringList(entry)) {
+      throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths.${key} must be a string list`);
+    }
+    repositoryProtectedPaths[key] = entry;
+  }
+  if (
+    typeof value.baseBranch !== "string" ||
+    value.baseBranch.length === 0 ||
+    typeof value.priorArtHeading !== "string" ||
+    value.priorArtHeading.length === 0 ||
+    typeof value.requirePlan !== "boolean" ||
+    typeof value.requireReview !== "boolean" ||
+    typeof value.requireCi !== "boolean" ||
+    typeof value.requireBranchProtection !== "boolean" ||
+    typeof value.protectTests !== "boolean" ||
+    typeof value.maxChangedLines !== "number" ||
+    !Number.isInteger(value.maxChangedLines) ||
+    value.maxChangedLines < 0 ||
+    !isStringList(value.requiredChecks) ||
+    !isStringList(value.protectedPaths) ||
+    !isStringList(value.generatedPaths) ||
+    !isStringList(value.needsHumanLabels)
+  ) {
+    throw new LayerError(`${MERGE_POLICY_ENV} contains invalid merge policy fields`);
+  }
+  return {
+    baseBranch: value.baseBranch,
+    requirePlan: value.requirePlan,
+    requireReview: value.requireReview,
+    requireCi: value.requireCi,
+    requiredChecks: value.requiredChecks,
+    requireBranchProtection: value.requireBranchProtection,
+    priorArtHeading: value.priorArtHeading,
+    protectedPaths: value.protectedPaths,
+    repositoryProtectedPaths,
+    generatedPaths: value.generatedPaths,
+    maxChangedLines: value.maxChangedLines,
+    protectTests: value.protectTests,
+    needsHumanLabels: value.needsHumanLabels,
+  };
+}
+
+/** Reads and validates the task merge policy from the environment; fails closed when unset. */
+export function getMergePolicy(env: NodeJS.ProcessEnv = process.env): MergePolicy {
+  const raw = env[MERGE_POLICY_ENV];
+  if (!raw) {
+    throw new LayerError(`merge guard policy missing; set ${MERGE_POLICY_ENV}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new LayerError(`cannot parse ${MERGE_POLICY_ENV}: ${(error as Error).message}`);
+  }
+  return parseMergePolicy(parsed);
 }
 
 /** Expands `~` and resolves relative paths against `baseDirectory` (defaulting to the workspace root). */

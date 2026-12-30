@@ -161,6 +161,8 @@ export const DEFAULT_BASE_BRANCH = "main"
 export const DEFAULT_WORKTREE_ROOT = ".worktrees"
 export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
+export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
+export const DEFAULT_API_PAGE_LIMIT = 50
 const SENSITIVE_PATH_NAMES = [
   "auth",
   "authn",
@@ -770,6 +772,8 @@ export const WORKSPACE_LAYOUT_PATH_ENV = "OTTI_IDENTITY_WORKSPACE_LAYOUT";
 export const INGRESS_ROUTES_PATH_ENV = "OTTI_IDENTITY_INGRESS_ROUTES";
 export const PR_POLICY_CHECKER_PATH_ENV = "OTTI_IDENTITY_PR_POLICY_CHECKER";
 export const AUTO_MERGE_SCRIPT_PATH_ENV = "OTTI_IDENTITY_AUTO_MERGE_SCRIPT";
+/** Environment variable carrying serialized task merge policy JSON to agent-exec. */
+export const MERGE_POLICY_ENV = "OTTI_IDENTITY_MERGE_POLICY";
 /** Identity plugin option defaults. */
 export const DEFAULT_IDENTITY_ENABLED = true;
 export const DEFAULT_IDENTITY_REGISTRY_PATH = ".opencode/identities.yaml";
