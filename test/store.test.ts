@@ -2,10 +2,16 @@ import { describe, expect, test } from "bun:test"
 import {
   FORGE_GITHUB,
   STAGE_APPROVED,
+  STAGE_STARTED,
   STORAGE_KEY_TASK,
+  TODO_KIND_STUB,
+  TODO_SOURCE_PLAN,
+  TODO_STATUS_BLOCKED,
+  TODO_STATUS_PENDING,
   VERDICT_APPROVE,
 } from "../src/constants"
 import {
+  getSessionManualModeKey,
   getSessionTaskStorageKey,
   parseTaskState,
   TaskStore,
@@ -27,6 +33,7 @@ import {
   TEST_SHA_A,
   TEST_SOURCE_REPO,
   TEST_TASK_REF,
+  TEST_TODO_ID_1,
   TEST_WORKTREE_PATH,
 } from "./constants"
 import { computeSpecHash } from "../src/task/policy"
@@ -79,6 +86,21 @@ function memoryStorage(initial?: unknown): KeyValueStorage & { value?: unknown }
   return store
 }
 
+function createMapStorage(): { storage: KeyValueStorage; data: Map<string, unknown> } {
+  const data = new Map<string, unknown>()
+  return {
+    data,
+    storage: {
+      async get(key) {
+        return data.get(key)
+      },
+      async set(key, value) {
+        data.set(key, value)
+      },
+    },
+  }
+}
+
 describe("task store", () => {
   test("round-trips a valid task state", async () => {
     const storage = memoryStorage()
@@ -107,15 +129,7 @@ describe("task store", () => {
   })
 
   test("isolates tasks per session and resolves ancestor tasks with cycle safety", async () => {
-    const data = new Map<string, unknown>()
-    const storage: KeyValueStorage = {
-      async get(key) {
-        return data.get(key)
-      },
-      async set(key, value) {
-        data.set(key, value)
-      },
-    }
+    const { storage, data } = createMapStorage()
     const store = new TaskStore(storage)
     const stateA = createState()
     const stateB = { ...createState(), taskRef: TEST_OTHER_TASK_REF }
@@ -184,6 +198,71 @@ describe("task store", () => {
       { ...valid, stage: "finished", activePullRequestKey: "acme/widget#7" },
     ]
     for (const invalid of cases) {
+      expect(() => parseTaskState(invalid)).toThrow(/stored task state is invalid/)
+    }
+  })
+
+  test("round-trips todos, notes, manualMode, and empty worktrees in started stage", async () => {
+    const { storage, data } = createMapStorage()
+    const store = new TaskStore(storage)
+    const extended: TaskState = {
+      ...createState(),
+      stage: STAGE_STARTED,
+      worktrees: [],
+      relatedIssues: [
+        {
+          taskRef: TEST_OTHER_TASK_REF,
+          issueForge: FORGE_GITHUB,
+          issueCwd: TEST_SOURCE_REPO,
+        },
+      ],
+      pullRequests: [{ ...TEST_PULL_REQUEST, todoIds: [TEST_TODO_ID_1] }],
+      todos: [
+        {
+          id: TEST_TODO_ID_1,
+          title: "Stub PR",
+          status: TODO_STATUS_BLOCKED,
+          source: TODO_SOURCE_PLAN,
+          kind: TODO_KIND_STUB,
+          blockedBy: "Owner merge",
+        },
+      ],
+      notes: [{ at: TEST_NOW, text: "Decision captured" }],
+      manualMode: true,
+    }
+    await store.save(extended, TEST_SESSION_ID_A)
+    expect(await store.load(TEST_SESSION_ID_A)).toEqual(extended)
+
+    expect(await store.loadManualMode(TEST_SESSION_ID_A)).toBe(false)
+    await store.saveManualMode(TEST_SESSION_ID_A, true)
+    expect(data.get(getSessionManualModeKey(TEST_SESSION_ID_A))).toBe(true)
+    expect(await store.loadManualMode(TEST_SESSION_ID_A)).toBe(true)
+
+    const invalidCases: unknown[] = [
+      { ...createState(), relatedIssues: "not-a-list" },
+      { ...createState(), relatedIssues: [{ taskRef: "" }] },
+      { ...createState(), todos: "not-a-list" },
+      { ...createState(), todos: [{ id: TEST_TODO_ID_1, title: "x", status: "bogus", source: TODO_SOURCE_PLAN }] },
+      {
+        ...createState(),
+        todos: [{ id: TEST_TODO_ID_1, title: "x", status: TODO_STATUS_PENDING, source: "bogus" }],
+      },
+      {
+        ...createState(),
+        todos: [{ id: TEST_TODO_ID_1, title: "x", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN, kind: "bogus" }],
+      },
+      {
+        ...createState(),
+        todos: [
+          { id: TEST_TODO_ID_1, title: "first", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN },
+          { id: TEST_TODO_ID_1, title: "duplicate", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN },
+        ],
+      },
+      { ...createState(), notes: [{ at: TEST_NOW, text: "" }] },
+      { ...createState(), manualMode: "yes" },
+      { ...createState(), pullRequests: [{ ...TEST_PULL_REQUEST, todoIds: [""] }] },
+    ]
+    for (const invalid of invalidCases) {
       expect(() => parseTaskState(invalid)).toThrow(/stored task state is invalid/)
     }
   })

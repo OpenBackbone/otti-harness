@@ -175,3 +175,8 @@ export const TEST_LEAK_CONTENT = "secret";
 export const TEST_LEAK_DIRECTORY_NAME = "target";
 /** Custom discussion agent list used by options tests. */
 export const TEST_CUSTOM_DISCUSSION_AGENTS = [...DEFAULT_DISCUSSION_AGENTS, "architect"];
+/** Shared todo IDs and secondary PR metadata for workflow and store tests. */
+export const TEST_TODO_ID_1 = "T1";
+export const TEST_TODO_ID_2 = "T2";
+export const TEST_SECOND_PR_NUMBER = 8;
+export const TEST_SECOND_PR_KEY = `${TEST_REPO_LABEL}#${TEST_SECOND_PR_NUMBER}`;

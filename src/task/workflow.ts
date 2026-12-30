@@ -1,26 +1,29 @@
 import {
   EDITABLE_STAGES,
-  NOT_IMPLEMENTED_MESSAGE,
   STAGE_APPROVED,
   STAGE_FINISHED,
   STAGE_PLANNED,
   STAGE_REVIEWING,
   STAGE_STARTED,
+  TODO_ID_PREFIX,
   TODO_KIND_IMPL,
   TODO_KIND_STUB,
+  TODO_KINDS,
   TODO_SOURCE_FOLLOWUP,
   TODO_SOURCE_ISSUE,
   TODO_SOURCE_PLAN,
   TODO_SOURCE_REVIEW,
+  TODO_SOURCES,
   TODO_STATUS_BLOCKED,
   TODO_STATUS_DONE,
   TODO_STATUS_IN_PROGRESS,
   TODO_STATUS_PENDING,
   TODO_STATUS_REVIEWING,
+  TODO_STATUSES,
+  TOOL_NAMES,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
   fullToolName,
-  TOOL_NAMES,
 } from "../constants"
 import { HarnessError } from "../errors"
 
@@ -135,6 +138,14 @@ export interface IssueSnapshot {
   capturedAt: string
 }
 
+/** Additional issue linked to the same task alongside the primary `taskRef`. */
+export interface RelatedIssueState {
+  taskRef: string
+  issueForge: string
+  issueCwd: string
+  issueSnapshot?: IssueSnapshot
+}
+
 /** Durable state of the task active in this session. */
 export interface TaskState {
   taskRef: string
@@ -147,6 +158,7 @@ export interface TaskState {
   worktrees: WorktreeState[]
   plan?: string
   issueSnapshot?: IssueSnapshot
+  relatedIssues?: RelatedIssueState[]
   pullRequests: PullRequestState[]
   activePullRequestKey?: string
   implementerFamily?: string
@@ -165,13 +177,115 @@ export interface CreateTaskInput {
   worktrees: WorktreeState[]
   requirePlan: boolean
   issueSnapshot?: IssueSnapshot
+  relatedIssues?: RelatedIssueState[]
   implementerFamily?: string
+  todos?: TaskTodo[]
+  notes?: TaskNote[]
+  manualMode?: boolean
   now: string
+}
+
+function normalizeTodoTitle(title: string): string {
+  return title.trim().toLowerCase().replace(/\s+/g, " ")
+}
+
+function getNextTodoId(todos: readonly TaskTodo[]): string {
+  let maxNumber = 0
+  for (const todo of todos) {
+    if (!todo.id.startsWith(TODO_ID_PREFIX)) continue
+    const suffix = Number.parseInt(todo.id.slice(TODO_ID_PREFIX.length), 10)
+    if (Number.isInteger(suffix) && suffix > maxNumber) maxNumber = suffix
+  }
+  return `${TODO_ID_PREFIX}${maxNumber + 1}`
+}
+
+function formatTodoList(todos: readonly TaskTodo[]): string {
+  return todos.map((todo) => `${todo.id} (${todo.title})`).join(", ")
+}
+
+function assertNotFinished(state: TaskState, action: string): void {
+  if (state.stage === STAGE_FINISHED) {
+    throw new HarnessError(`cannot ${action} on a finished task`)
+  }
+}
+
+function buildNewTodo(existing: readonly TaskTodo[], input: AddTodoInput): TaskTodo {
+  const title = input.title.trim()
+  if (title.length === 0) throw new HarnessError("todo title must not be empty")
+  const source = input.source ?? TODO_SOURCE_FOLLOWUP
+  if (!(TODO_SOURCES as readonly string[]).includes(source)) {
+    throw new HarnessError(`unknown todo source: ${source}`)
+  }
+  const kind = input.kind ?? TODO_KIND_IMPL
+  if (!(TODO_KINDS as readonly string[]).includes(kind)) {
+    throw new HarnessError(`unknown todo kind: ${kind}`)
+  }
+  const status = input.status ?? TODO_STATUS_PENDING
+  if (!(TODO_STATUSES as readonly string[]).includes(status)) {
+    throw new HarnessError(`unknown todo status: ${status}`)
+  }
+  if (status === TODO_STATUS_DONE || status === TODO_STATUS_REVIEWING) {
+    throw new HarnessError(`new todos cannot start in status ${status}`)
+  }
+  const blockedBy = input.blockedBy?.trim()
+  if (status === TODO_STATUS_BLOCKED && !blockedBy) {
+    throw new HarnessError("blocked todos require a blockedBy reason")
+  }
+  const todo: TaskTodo = {
+    id: getNextTodoId(existing),
+    title,
+    status,
+    source,
+    kind,
+  }
+  if (status === TODO_STATUS_BLOCKED && blockedBy) todo.blockedBy = blockedBy
+  return todo
+}
+
+function getPendingStubTodos(todos: readonly TaskTodo[]): TaskTodo[] {
+  return todos.filter((todo) => todo.kind === TODO_KIND_STUB && todo.status !== TODO_STATUS_DONE)
+}
+
+function assertNoBlockedImplTodo(todo: TaskTodo, pendingStubs: readonly TaskTodo[]): void {
+  if (pendingStubs.length === 0 || todo.kind === TODO_KIND_STUB) return
+  if (
+    todo.status === TODO_STATUS_IN_PROGRESS ||
+    todo.status === TODO_STATUS_REVIEWING ||
+    todo.status === TODO_STATUS_DONE
+  ) {
+    throw new HarnessError(
+      `cannot advance implementation todo ${todo.id} while stub todos remain unmerged: ${formatTodoList(pendingStubs)}`,
+    )
+  }
+}
+
+function assertNoActiveImplWithPendingStubs(todos: readonly TaskTodo[]): void {
+  const pendingStubs = getPendingStubTodos(todos)
+  if (pendingStubs.length === 0) return
+  for (const todo of todos) {
+    if (todo.status === TODO_STATUS_IN_PROGRESS || todo.status === TODO_STATUS_REVIEWING) {
+      assertNoBlockedImplTodo(todo, pendingStubs)
+    }
+  }
+}
+
+function mergeWorktrees(
+  existing: readonly WorktreeState[],
+  incoming: readonly WorktreeState[],
+): WorktreeState[] {
+  const merged = [...existing]
+  const paths = new Set(existing.map((worktree) => worktree.path))
+  for (const worktree of incoming) {
+    if (paths.has(worktree.path)) continue
+    paths.add(worktree.path)
+    merged.push(worktree)
+  }
+  return merged
 }
 
 /** Builds a new task; it needs a plan first unless the workflow disables plans. */
 export function createTaskState(input: CreateTaskInput): TaskState {
-  return {
+  const state: TaskState = {
     taskRef: input.taskRef,
     issueForge: input.issueForge,
     issueCwd: input.issueCwd,
@@ -184,6 +298,13 @@ export function createTaskState(input: CreateTaskInput): TaskState {
     createdAt: input.now,
     updatedAt: input.now,
   }
+  if (input.relatedIssues !== undefined && input.relatedIssues.length > 0) {
+    state.relatedIssues = [...input.relatedIssues]
+  }
+  if (input.todos !== undefined) state.todos = [...input.todos]
+  if (input.notes !== undefined) state.notes = [...input.notes]
+  if (input.manualMode !== undefined) state.manualMode = input.manualMode
+  return state
 }
 
 /** Returns the pull request selected for review and merge, if any. */
@@ -218,18 +339,58 @@ export function assertCanOpenPullRequest(state: TaskState): void {
   }
 }
 
-/** Opens a pull request and moves the task into review. */
+/** Opens a pull request and moves the task into review, enforcing stub-PR ordering when stub todos exist. */
 export function applyOpenedPullRequest(
   state: TaskState,
   pullRequest: PullRequestState,
   now: string,
 ): TaskState {
   assertCanOpenPullRequest(state)
+  const existingTodos = state.todos ?? []
+  const todoIds = pullRequest.todoIds
+  const linkedTodos: TaskTodo[] = []
+  if (todoIds !== undefined) {
+    const byId = new Map(existingTodos.map((todo) => [todo.id, todo]))
+    for (const id of todoIds) {
+      const todo = byId.get(id)
+      if (!todo) throw new HarnessError(`unknown todo ID on pull request: ${id}`)
+      if (todo.status === TODO_STATUS_DONE) {
+        throw new HarnessError(`todo ${id} is already done and cannot be linked to a new pull request`)
+      }
+      linkedTodos.push(todo)
+    }
+  }
+  const pendingStubs = existingTodos.filter(
+    (todo) => todo.kind === TODO_KIND_STUB && todo.status !== TODO_STATUS_DONE,
+  )
+  if (pendingStubs.length > 0) {
+    if (linkedTodos.length === 0) {
+      throw new HarnessError(
+        `stub PR must merge first; link pending stub todo IDs on this pull request: ${formatTodoList(pendingStubs)}`,
+      )
+    }
+    const nonStub = linkedTodos.filter((todo) => todo.kind !== TODO_KIND_STUB)
+    if (nonStub.length > 0) {
+      throw new HarnessError(
+        `cannot open an implementation pull request while stub todos remain unmerged: ${formatTodoList(pendingStubs)}`,
+      )
+    }
+  }
+  const linkedSet = new Set(todoIds ?? [])
+  const nextTodos =
+    state.todos === undefined
+      ? undefined
+      : state.todos.map((todo) =>
+          linkedSet.has(todo.id)
+            ? { ...todo, status: TODO_STATUS_REVIEWING as TodoStatus, prKey: pullRequest.key, blockedBy: undefined }
+            : todo,
+        )
   return {
     ...state,
     stage: STAGE_REVIEWING,
     pullRequests: [...state.pullRequests, pullRequest],
     activePullRequestKey: pullRequest.key,
+    ...(nextTodos !== undefined ? { todos: nextTodos } : {}),
     updatedAt: now,
   }
 }
@@ -282,15 +443,27 @@ export function applyReview(state: TaskState, review: ReviewState, now: string):
   }
 }
 
-/** Marks a pull request merged and returns to planned for the next pull request. */
+/** Marks a pull request merged, completes linked todos, and returns to planned for the next pull request. */
 export function applyMerged(state: TaskState, key: string, now: string): TaskState {
   const pullRequest = state.pullRequests.find((pr) => pr.key === key)
   if (!pullRequest || pullRequest.state !== "open") throw new HarnessError("no open pull request to merge")
+  const linkedIds = new Set(pullRequest.todoIds ?? [])
+  const mergeTarget = pullRequest.url || pullRequest.key
+  const mergeEvidence = `Merged ${mergeTarget} at ${pullRequest.headSHA}`
+  const nextTodos =
+    state.todos === undefined
+      ? undefined
+      : state.todos.map((todo) =>
+          todo.prKey === key || linkedIds.has(todo.id)
+            ? { ...todo, status: TODO_STATUS_DONE as TodoStatus, prKey: key, evidence: mergeEvidence, blockedBy: undefined }
+            : todo,
+        )
   return {
     ...state,
     stage: STAGE_PLANNED,
     pullRequests: state.pullRequests.map((pr) => (pr.key === key ? { ...pr, state: "merged" } : pr)),
     activePullRequestKey: undefined,
+    ...(nextTodos !== undefined ? { todos: nextTodos } : {}),
     updatedAt: now,
   }
 }
@@ -309,7 +482,7 @@ export function applyEdit(state: TaskState, now: string): TaskState {
   }
 }
 
-/** Throws unless the task is planned and has no open pull request. */
+/** Throws unless the task is planned, has no open pull request, and has no open todos. */
 export function assertCanFinish(state: TaskState): void {
   if (state.stage !== STAGE_PLANNED) {
     throw new HarnessError(
@@ -319,9 +492,13 @@ export function assertCanFinish(state: TaskState): void {
   if (state.pullRequests.some((pr) => pr.state === "open")) {
     throw new HarnessError("cannot finish a task with an open pull request")
   }
+  const openTodos = getOpenTodos(state)
+  if (openTodos.length > 0) {
+    throw new HarnessError(`cannot finish a task with open todos: ${formatTodoList(openTodos)}`)
+  }
 }
 
-/** Marks the task finished once no pull request is open. */
+/** Marks the task finished once no pull request or todo remains open. */
 export function applyFinished(state: TaskState, now: string): TaskState {
   assertCanFinish(state)
   return { ...state, stage: STAGE_FINISHED, updatedAt: now }
@@ -360,49 +537,146 @@ export function getApprovalBlocker(
 }
 
 /** Appends a new first-class todo item to the task state. */
-export function applyTodoAdd(_state: TaskState, _input: AddTodoInput, _now: string): TaskState {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function applyTodoAdd(state: TaskState, input: AddTodoInput, now: string): TaskState {
+  assertNotFinished(state, "add a todo")
+  const existing = state.todos ?? []
+  const todo = buildNewTodo(existing, input)
+  const nextTodos = [...existing, todo]
+  assertNoActiveImplWithPendingStubs(nextTodos)
+  return {
+    ...state,
+    todos: nextTodos,
+    updatedAt: now,
+  }
 }
 
-/** Updates an existing todo item's status while enforcing completion evidence. */
-export function applyTodoUpdate(_state: TaskState, _input: UpdateTodoInput, _now: string): TaskState {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+/** Updates an existing todo item's status while enforcing completion evidence and stub-first ordering. */
+export function applyTodoUpdate(state: TaskState, input: UpdateTodoInput, now: string): TaskState {
+  assertNotFinished(state, "update a todo")
+  if (!(TODO_STATUSES as readonly string[]).includes(input.status)) {
+    throw new HarnessError(`unknown todo status: ${input.status}`)
+  }
+  const existing = state.todos ?? []
+  const target = existing.find((todo) => todo.id === input.id)
+  if (!target) throw new HarnessError(`unknown todo ID: ${input.id}`)
+
+  assertNoBlockedImplTodo({ ...target, status: input.status }, getPendingStubTodos(existing))
+  if (target.kind === TODO_KIND_STUB && input.status === TODO_STATUS_DONE) {
+    const hasMergedStubPr =
+      target.prKey !== undefined &&
+      state.pullRequests.some((pr) => pr.key === target.prKey && pr.state === "merged")
+    if (!hasMergedStubPr) {
+      throw new HarnessError(`stub todo ${target.id} can only be completed by merging its pull request`)
+    }
+  }
+
+  const evidence = input.evidence?.trim()
+  if (input.status === TODO_STATUS_DONE && !evidence) {
+    throw new HarnessError(`marking todo ${target.id} done requires verification evidence`)
+  }
+  const blockedBy = input.blockedBy?.trim()
+  if (input.status === TODO_STATUS_BLOCKED && !blockedBy) {
+    throw new HarnessError(`marking todo ${target.id} blocked requires a blockedBy reason`)
+  }
+
+  const updatedTodos = existing.map((todo) => {
+    if (todo.id !== target.id) return todo
+    return {
+      ...todo,
+      status: input.status,
+      evidence: input.status === TODO_STATUS_DONE ? evidence : todo.evidence,
+      blockedBy: input.status === TODO_STATUS_BLOCKED ? blockedBy : undefined,
+    }
+  })
+  return {
+    ...state,
+    todos: updatedTodos,
+    updatedAt: now,
+  }
 }
 
 /** Appends a durable agent note to task state for persistence across truncations. */
-export function applyNote(_state: TaskState, _text: string, _now: string): TaskState {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function applyNote(state: TaskState, text: string, now: string): TaskState {
+  assertNotFinished(state, "add a note")
+  const trimmed = text.trim()
+  if (trimmed.length === 0) throw new HarnessError("note must not be empty")
+  return {
+    ...state,
+    notes: [...(state.notes ?? []), { at: now, text: trimmed }],
+    updatedAt: now,
+  }
 }
 
 /** Sets whether the task requires manual owner oversight instead of autonomous merge. */
-export function applyManualMode(_state: TaskState, _enabled: boolean, _now: string): TaskState {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function applyManualMode(state: TaskState, enabled: boolean, now: string): TaskState {
+  assertNotFinished(state, "change manual mode")
+  return { ...state, manualMode: enabled, updatedAt: now }
 }
 
 /** Records an initial or updated plan, merges worktrees, and appends new todos without dropping existing ones. */
 export function applyReplan(
-  _state: TaskState,
-  _plan: string,
-  _worktrees: WorktreeState[],
-  _todos: readonly AddTodoInput[],
-  _now: string,
+  state: TaskState,
+  plan: string,
+  worktrees: WorktreeState[],
+  todos: readonly AddTodoInput[],
+  now: string,
 ): TaskState {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  if (state.stage !== STAGE_STARTED && state.stage !== STAGE_PLANNED) {
+    throw new HarnessError(
+      `cannot record a plan in stage ${state.stage}; expected ${STAGE_STARTED} or ${STAGE_PLANNED}`,
+    )
+  }
+  const trimmedPlan = plan.trim()
+  if (trimmedPlan.length === 0) throw new HarnessError("plan must not be empty")
+  const mergedWorktrees = mergeWorktrees(state.worktrees, worktrees)
+  if (mergedWorktrees.length === 0) {
+    throw new HarnessError("task plan requires at least one worktree")
+  }
+  const nextTodos = [...(state.todos ?? [])]
+  const indexByTitle = new Map<string, number>()
+  for (let index = 0; index < nextTodos.length; index += 1) {
+    indexByTitle.set(normalizeTodoTitle(nextTodos[index].title), index)
+  }
+  for (const item of todos) {
+    const normalized = normalizeTodoTitle(item.title)
+    const existingIndex = normalized.length > 0 ? indexByTitle.get(normalized) : undefined
+    if (existingIndex !== undefined) {
+      const existing = nextTodos[existingIndex]
+      if (item.kind === TODO_KIND_STUB && existing.status !== TODO_STATUS_DONE && existing.kind !== TODO_KIND_STUB) {
+        nextTodos[existingIndex] = { ...existing, kind: TODO_KIND_STUB }
+      }
+      continue
+    }
+    const built = buildNewTodo(nextTodos, { source: TODO_SOURCE_PLAN, ...item })
+    indexByTitle.set(normalizeTodoTitle(built.title), nextTodos.length)
+    nextTodos.push(built)
+  }
+  assertNoActiveImplWithPendingStubs(nextTodos)
+  return {
+    ...state,
+    stage: STAGE_PLANNED,
+    plan: trimmedPlan,
+    worktrees: mergedWorktrees,
+    ...(state.todos !== undefined || nextTodos.length > 0 ? { todos: nextTodos } : {}),
+    updatedAt: now,
+  }
 }
 
 /** Returns all task todos that are not yet marked done. */
-export function getOpenTodos(_state: TaskState): TaskTodo[] {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function getOpenTodos(state: TaskState): TaskTodo[] {
+  return (state.todos ?? []).filter((todo) => todo.status !== TODO_STATUS_DONE)
 }
 
 /** Reports whether any task todo is blocked waiting on human action. */
-export function hasBlockedTodos(_state: TaskState): boolean {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function hasBlockedTodos(state: TaskState): boolean {
+  return (state.todos ?? []).some((todo) => todo.status === TODO_STATUS_BLOCKED)
 }
 
 /** Reports whether any stub todo remains unmerged, gating implementation PRs behind merged stubs. */
-export function hasPendingStubTodos(_state: TaskState): boolean {
-  throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+export function hasPendingStubTodos(state: TaskState): boolean {
+  return (state.todos ?? []).some(
+    (todo) => todo.kind === TODO_KIND_STUB && todo.status !== TODO_STATUS_DONE,
+  )
 }
 
 /** Returns the single next action for the task's current stage. */
@@ -411,13 +685,18 @@ export function getNextStep(state: TaskState): string {
     case STAGE_STARTED:
       return `call ${fullToolName(TOOL_NAMES.taskPlan)} with the implementation plan`
     case STAGE_PLANNED:
+      if (hasPendingStubTodos(state)) {
+        return `implement and merge the pending stub pull request first with ${fullToolName(TOOL_NAMES.taskOpenPr)}`
+      }
       return state.pullRequests.some((pr) => pr.state === "merged")
         ? `commit the next change, then call ${fullToolName(TOOL_NAMES.taskOpenPr)}, or call ${fullToolName(TOOL_NAMES.taskFinish)}`
         : `implement inside the task worktree, commit, then call ${fullToolName(TOOL_NAMES.taskOpenPr)}`
     case STAGE_REVIEWING:
       return `call ${fullToolName(TOOL_NAMES.taskReview)} from a reviewer from another model family`
     case STAGE_APPROVED:
-      return `merge with ${fullToolName(TOOL_NAMES.taskMerge)}`
+      return state.manualMode
+        ? "manual mode is active (/manual); hand off approved pull request to the owner for review and merge"
+        : `merge with ${fullToolName(TOOL_NAMES.taskMerge)}`
     case STAGE_FINISHED:
       return `start the next task with ${fullToolName(TOOL_NAMES.taskStart)}`
   }
