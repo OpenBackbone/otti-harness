@@ -26,9 +26,7 @@ import {
   loadCodingRulesInstructions,
   resolveSubagentRole,
 } from "../src/task/instructions"
-import type { TaskState } from "../src/task/workflow"
 import {
-  TEST_BRANCH,
   TEST_FAMILY_A,
   TEST_FAMILY_B,
   TEST_IMPLEMENTER_AGENT,
@@ -36,11 +34,11 @@ import {
   TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
   TEST_REVIEWER_AGENT,
-  TEST_SOURCE_REPO,
   TEST_TASK_REF,
   TEST_TEMP_PREFIX,
   TEST_WORKTREE_PATH,
 } from "./constants"
+import { buildTaskState } from "./helpers"
 
 describe("loadCodingRulesInstructions", () => {
   test("loads the bundled coding-rules and Rust prompt assets from the default plugin root", () => {
@@ -71,25 +69,6 @@ describe("loadCodingRulesInstructions", () => {
     }
   })
 })
-
-/** Builds a minimal active task state for instruction formatting tests. */
-function buildState(overrides: Partial<TaskState> = {}): TaskState {
-  return {
-    taskRef: TEST_TASK_REF,
-    issueForge: FORGE_GITHUB,
-    issueCwd: TEST_SOURCE_REPO,
-    branch: TEST_BRANCH,
-    stage: STAGE_PLANNED,
-    worktrees: [
-      { repo: TEST_REPO_LABEL, path: TEST_WORKTREE_PATH, sourceRepo: TEST_SOURCE_REPO, forge: FORGE_GITHUB },
-    ],
-    pullRequests: [],
-    implementerFamily: TEST_FAMILY_A,
-    createdAt: TEST_NOW,
-    updatedAt: TEST_NOW,
-    ...overrides,
-  }
-}
 
 describe("resolveSubagentRole and findCrossFamilyReviewers", () => {
   test("resolves built-in roles and configured reviewer agents only", () => {
@@ -129,7 +108,7 @@ describe("formatRootInstruction", () => {
   })
 
   test("marks discussion mode read-only and build mode executable", () => {
-    const state = buildState()
+    const state = buildTaskState()
     const discussion = formatRootInstruction({
       state,
       agent: "plan",
@@ -149,7 +128,7 @@ describe("formatRootInstruction", () => {
   })
 
   test("surfaces the stub gate, pending todos, and the recorded plan", () => {
-    const state = buildState({
+    const state = buildTaskState({
       plan: "Ship the widget",
       todos: [
         { id: "T1", title: "Add stubs", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN, kind: TODO_KIND_STUB },
@@ -168,7 +147,7 @@ describe("formatRootInstruction", () => {
   })
 
   test("lists cross-family reviewers or warns when none is available", () => {
-    const state = buildState()
+    const state = buildTaskState()
     const available = formatRootInstruction({
       state,
       agent: TEST_IMPLEMENTER_AGENT,
@@ -191,7 +170,7 @@ describe("formatRootInstruction", () => {
   })
 
   test("blocks autonomous merge guidance while manual mode is on", () => {
-    const state = buildState({ stage: STAGE_APPROVED, manualMode: true })
+    const state = buildTaskState({ stage: STAGE_APPROVED, manualMode: true })
     const text = formatRootInstruction({
       state,
       agent: TEST_IMPLEMENTER_AGENT,
@@ -204,7 +183,7 @@ describe("formatRootInstruction", () => {
 })
 
 describe("formatSubagentBrief", () => {
-  const state = buildState()
+  const state = buildTaskState()
 
   test("briefs the reviewer with status-first checks and the review tool", () => {
     const brief = formatSubagentBrief(SUBAGENT_ROLE_REVIEWER, state)
@@ -236,7 +215,7 @@ describe("formatSubagentBrief", () => {
 
 describe("formatTruncationContext", () => {
   test("renders stage, snapshot, todos, notes, PRs, worktrees, and next step deterministically", () => {
-    const state = buildState({
+    const state = buildTaskState({
       plan: "Ship the widget",
       issueSnapshot: {
         title: "Add widget",
@@ -265,7 +244,7 @@ describe("formatTruncationContext", () => {
   })
 
   test("flags live-issue drift against the snapshot and stays silent when unchanged", () => {
-    const state = buildState({
+    const state = buildTaskState({
       issueSnapshot: { title: "Add widget", body: "Spec body", author: "owner", hash: "abc123", capturedAt: TEST_NOW },
     })
     const drifted = formatTruncationContext(state, { title: "Add widget v2", body: "Spec body" })

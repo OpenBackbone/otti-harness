@@ -1,5 +1,16 @@
 import type { CommandResult, CommandRunner } from "../src/command"
+import { FORGE_GITHUB, STAGE_PLANNED } from "../src/constants"
 import type { ToolResultValue } from "../src/guards/loop-guard/request"
+import type { TaskState } from "../src/task/workflow"
+import {
+  TEST_BRANCH,
+  TEST_FAMILY_A,
+  TEST_NOW,
+  TEST_REPO_LABEL,
+  TEST_SOURCE_REPO,
+  TEST_TASK_REF,
+  TEST_WORKTREE_PATH,
+} from "./constants"
 
 export interface RecordedCommand {
   command: string
@@ -72,4 +83,28 @@ export function duplicateReadExchange(): [ToolExchangeMessage, ToolExchangeMessa
     { id: "c2", name: "read", result: { type: "text", value: "same" } },
   ]
   return toolExchange(calls, results)
+}
+
+/** Builds a minimal active task state in the planned stage for instruction and plugin tests. */
+export function buildTaskState(overrides: Partial<TaskState> = {}): TaskState {
+  return {
+    taskRef: TEST_TASK_REF,
+    issueForge: FORGE_GITHUB,
+    issueCwd: TEST_SOURCE_REPO,
+    branch: TEST_BRANCH,
+    stage: STAGE_PLANNED,
+    worktrees: [
+      {
+        repo: TEST_REPO_LABEL,
+        path: TEST_WORKTREE_PATH,
+        sourceRepo: TEST_SOURCE_REPO,
+        forge: FORGE_GITHUB,
+      },
+    ],
+    pullRequests: [],
+    implementerFamily: TEST_FAMILY_A,
+    createdAt: TEST_NOW,
+    updatedAt: TEST_NOW,
+    ...overrides,
+  }
 }

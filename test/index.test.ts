@@ -39,7 +39,7 @@ import {
   TEST_TASK_REF,
   TEST_WORKTREE_PATH,
 } from "./constants"
-import { duplicateReadExchange } from "./helpers"
+import { duplicateReadExchange, buildTaskState } from "./helpers"
 
 type Hook = (event: Record<string, unknown>) => Promise<void> | void
 
@@ -182,25 +182,7 @@ async function setupPlugin(fake: ReturnType<typeof createFakeContext>): Promise<
 }
 
 function createPlannedState(): TaskState {
-  return {
-    taskRef: TEST_TASK_REF,
-    issueForge: "github",
-    issueCwd: TEST_SOURCE_REPO,
-    branch: TEST_BRANCH,
-    stage: STAGE_PLANNED,
-    worktrees: [
-      {
-        repo: TEST_REPO_LABEL,
-        path: TEST_WORKTREE_PATH,
-        sourceRepo: TEST_SOURCE_REPO,
-        forge: "github",
-      },
-    ],
-    plan: "Plan",
-    pullRequests: [],
-    createdAt: TEST_NOW,
-    updatedAt: TEST_NOW,
-  }
+  return buildTaskState({ plan: "Plan" })
 }
 
 function createApprovedState(): TaskState {
