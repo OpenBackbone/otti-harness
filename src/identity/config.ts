@@ -21,6 +21,7 @@ import {
   WORKSPACE_LAYOUT_PATH_ENV,
   WRAPPER_DIRECTORY_NAME,
 } from "../constants";
+import { isNonEmptyStringArray, isPlainRecord, isSafeRecordKey } from "../options";
 import { LayerError, type Config, type HostConfig, type Identity, USES } from "./types";
 
 /** Task merge policy serialized from plugin options for the merge guard. */
@@ -99,57 +100,85 @@ export function getAutoMergeScriptPath(root = getWorkspaceRoot()): string {
   return resolve(root, getPathSetting(AUTO_MERGE_SCRIPT_PATH_ENV, AUTO_MERGE_SCRIPT_PATH));
 }
 
+const REQUIRED_MERGE_POLICY_KEYS = [
+  "baseBranch",
+  "requirePlan",
+  "requireReview",
+  "requireCi",
+  "requiredChecks",
+  "requireBranchProtection",
+  "priorArtHeading",
+  "protectedPaths",
+  "repositoryProtectedPaths",
+  "generatedPaths",
+  "maxChangedLines",
+  "protectTests",
+  "needsHumanLabels",
+] as const;
+
 /** Validates a parsed merge policy object loaded from the environment. */
 export function parseMergePolicy(raw: unknown): MergePolicy {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+  if (!isPlainRecord(raw)) {
     throw new LayerError(`${MERGE_POLICY_ENV} must be a JSON object`);
   }
-  const value = raw as Record<string, unknown>;
-  const repoPaths = value.repositoryProtectedPaths;
-  if (!repoPaths || typeof repoPaths !== "object" || Array.isArray(repoPaths)) {
+  for (const key of REQUIRED_MERGE_POLICY_KEYS) {
+    if (!Object.hasOwn(raw, key)) {
+      throw new LayerError(`${MERGE_POLICY_ENV} contains invalid merge policy fields`);
+    }
+  }
+  const repoPaths = raw.repositoryProtectedPaths;
+  if (!isPlainRecord(repoPaths)) {
     throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths must be a mapping`);
   }
   const repositoryProtectedPaths: Record<string, string[]> = {};
   for (const [key, entry] of Object.entries(repoPaths)) {
-    if (!isStringList(entry)) {
-      throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths.${key} must be a string list`);
+    if (!isSafeRecordKey(key)) {
+      throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths contains an invalid key: ${key}`);
     }
-    repositoryProtectedPaths[key] = entry;
+    if (!isNonEmptyStringArray(entry)) {
+      throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths.${key} must be a non-empty string list`);
+    }
+    Object.defineProperty(repositoryProtectedPaths, key, {
+      value: [...entry],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   if (
-    typeof value.baseBranch !== "string" ||
-    value.baseBranch.length === 0 ||
-    typeof value.priorArtHeading !== "string" ||
-    value.priorArtHeading.length === 0 ||
-    typeof value.requirePlan !== "boolean" ||
-    typeof value.requireReview !== "boolean" ||
-    typeof value.requireCi !== "boolean" ||
-    typeof value.requireBranchProtection !== "boolean" ||
-    typeof value.protectTests !== "boolean" ||
-    typeof value.maxChangedLines !== "number" ||
-    !Number.isInteger(value.maxChangedLines) ||
-    value.maxChangedLines < 0 ||
-    !isStringList(value.requiredChecks) ||
-    !isStringList(value.protectedPaths) ||
-    !isStringList(value.generatedPaths) ||
-    !isStringList(value.needsHumanLabels)
+    typeof raw.baseBranch !== "string" ||
+    raw.baseBranch.length === 0 ||
+    typeof raw.priorArtHeading !== "string" ||
+    raw.priorArtHeading.length === 0 ||
+    typeof raw.requirePlan !== "boolean" ||
+    typeof raw.requireReview !== "boolean" ||
+    typeof raw.requireCi !== "boolean" ||
+    typeof raw.requireBranchProtection !== "boolean" ||
+    typeof raw.protectTests !== "boolean" ||
+    typeof raw.maxChangedLines !== "number" ||
+    !Number.isInteger(raw.maxChangedLines) ||
+    raw.maxChangedLines < 0 ||
+    !isNonEmptyStringArray(raw.requiredChecks) ||
+    !isNonEmptyStringArray(raw.protectedPaths) ||
+    !isNonEmptyStringArray(raw.generatedPaths) ||
+    !isNonEmptyStringArray(raw.needsHumanLabels)
   ) {
     throw new LayerError(`${MERGE_POLICY_ENV} contains invalid merge policy fields`);
   }
   return {
-    baseBranch: value.baseBranch,
-    requirePlan: value.requirePlan,
-    requireReview: value.requireReview,
-    requireCi: value.requireCi,
-    requiredChecks: value.requiredChecks,
-    requireBranchProtection: value.requireBranchProtection,
-    priorArtHeading: value.priorArtHeading,
-    protectedPaths: value.protectedPaths,
+    baseBranch: raw.baseBranch,
+    requirePlan: raw.requirePlan,
+    requireReview: raw.requireReview,
+    requireCi: raw.requireCi,
+    requiredChecks: [...raw.requiredChecks],
+    requireBranchProtection: raw.requireBranchProtection,
+    priorArtHeading: raw.priorArtHeading,
+    protectedPaths: [...raw.protectedPaths],
     repositoryProtectedPaths,
-    generatedPaths: value.generatedPaths,
-    maxChangedLines: value.maxChangedLines,
-    protectTests: value.protectTests,
-    needsHumanLabels: value.needsHumanLabels,
+    generatedPaths: [...raw.generatedPaths],
+    maxChangedLines: raw.maxChangedLines,
+    protectTests: raw.protectTests,
+    needsHumanLabels: [...raw.needsHumanLabels],
   };
 }
 

@@ -162,7 +162,6 @@ export const DEFAULT_WORKTREE_ROOT = ".worktrees"
 export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
 export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
-export const DEFAULT_API_PAGE_LIMIT = 50
 const SENSITIVE_PATH_NAMES = [
   "auth",
   "authn",

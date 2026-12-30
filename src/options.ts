@@ -134,12 +134,29 @@ export interface HarnessOptions {
 /** Raised when plugin options are missing a field or hold a value of the wrong type. */
 export class InvalidOptionsError extends Error {}
 
+/** Reports whether a value is a plain object (Object.prototype or null prototype). */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+/** Reports whether a record key is non-empty and cannot collide with object prototype properties. */
+export function isSafeRecordKey(key: string): boolean {
+  return key.length > 0 && key !== "__proto__" && key !== "constructor" && key !== "prototype"
+}
+
+/** Reports whether a value is a list of non-empty strings (an empty list is allowed). */
+export function isNonEmptyStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0)
+}
+
 function readRecord(value: unknown, field: string): Record<string, unknown> {
   if (value === undefined) return {}
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new InvalidOptionsError(`${field} must be an object`)
   }
-  return value as Record<string, unknown>
+  return value
 }
 
 function readBoolean(value: unknown, field: string, fallback: boolean): boolean {
@@ -158,7 +175,7 @@ function readString(value: unknown, field: string, fallback: string): string {
 
 function readStringArray(value: unknown, field: string, fallback: readonly string[]): string[] {
   if (value === undefined) return [...fallback]
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || item.length === 0)) {
+  if (!isNonEmptyStringArray(value)) {
     throw new InvalidOptionsError(`${field} must be a list of non-empty strings`)
   }
   return [...value]
@@ -178,7 +195,15 @@ function readStringListMap(value: unknown, field: string): Record<string, string
   const record = readRecord(value, field)
   const result: Record<string, string[]> = {}
   for (const [key, item] of Object.entries(record)) {
-    result[key] = readStringArray(item, `${field}.${key}`, [])
+    if (!isSafeRecordKey(key)) {
+      throw new InvalidOptionsError(`${field} contains an invalid key: ${key}`)
+    }
+    Object.defineProperty(result, key, {
+      value: readStringArray(item, `${field}.${key}`, []),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return result
 }

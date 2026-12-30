@@ -86,10 +86,12 @@ import { isPrCreateCommand, runPrGuard, warnIfIdentityCannotMerge, type PrGuardR
 import { runPushGuard } from "../src/identity/push-guard";
 import { formatRemoteLabel, matchesRepo, parseRemote } from "../src/identity/remote";
 import { resolve, useIdentity } from "../src/identity/resolve";
+import { buildMergePolicy } from "../src/identity/runtime";
 import { readSelection, selectionPath, writeSelection } from "../src/identity/selection";
 import { hasSyncFailures, runSync } from "../src/identity/sync";
 import type { Config, Identity, ParsedRemote } from "../src/identity/types";
 import { refuseUnregisteredCheckout, workspaceCheckouts } from "../src/identity/workspace";
+import { parseOptions } from "../src/options";
 import {
   BLOG_CHECKOUT_PATH,
   BLOG_REMOTE_LABEL,
@@ -2037,25 +2039,43 @@ describe("workspace path overrides", () => {
   });
 
   test("validates serialized merge policy from the environment", () => {
-    const policy = {
-      baseBranch: "main",
-      requirePlan: true,
-      requireReview: true,
-      requireCi: true,
-      requiredChecks: ["ci / checks"],
-      requireBranchProtection: true,
-      priorArtHeading: "## Prior art",
-      protectedPaths: ["AGENTS.md"],
-      repositoryProtectedPaths: { demo: ["config/custom/**"] },
-      generatedPaths: ["bun.lock"],
-      maxChangedLines: 800,
-      protectTests: true,
-      needsHumanLabels: ["needs-human"],
-    };
+    const parsed = parseOptions({
+      task: {
+        requiredChecks: ["ci / checks"],
+        repositoryProtectedPaths: { demo: ["config/custom/**"] },
+      },
+    });
+    const policy = buildMergePolicy(parsed.task);
     expect(getMergePolicy({ [MERGE_POLICY_ENV]: JSON.stringify(policy) })).toEqual(policy);
+    expect(
+      getMergePolicy({ [MERGE_POLICY_ENV]: JSON.stringify({ ...policy, requiredChecks: [] }) }).requiredChecks,
+    ).toEqual([]);
+    expect(
+      getMergePolicy({
+        [MERGE_POLICY_ENV]: JSON.stringify({ ...policy, repositoryProtectedPaths: { demo: [] } }),
+      }).repositoryProtectedPaths,
+    ).toEqual({ demo: [] });
     expect(() => getMergePolicy({})).toThrow("merge guard policy missing");
     expect(() => getMergePolicy({ [MERGE_POLICY_ENV]: "{" })).toThrow("cannot parse");
     expect(() => parseMergePolicy({ ...policy, maxChangedLines: -1 })).toThrow("invalid merge policy fields");
+    expect(() => parseMergePolicy(Object.create(policy))).toThrow("must be a JSON object");
+    expect(() => parseMergePolicy({ ...policy, repositoryProtectedPaths: new Date() })).toThrow("must be a mapping");
+    for (const key of ["__proto__", "constructor", "prototype", ""]) {
+      const repoPaths = JSON.parse(`{${JSON.stringify(key)}:["a"]}`);
+      expect(() =>
+        getMergePolicy({ [MERGE_POLICY_ENV]: JSON.stringify({ ...policy, repositoryProtectedPaths: repoPaths }) }),
+      ).toThrow("invalid key");
+    }
+    for (const field of ["requiredChecks", "protectedPaths", "generatedPaths", "needsHumanLabels"] as const) {
+      expect(() =>
+        getMergePolicy({ [MERGE_POLICY_ENV]: JSON.stringify({ ...policy, [field]: [""] }) }),
+      ).toThrow("invalid merge policy fields");
+    }
+    expect(() =>
+      getMergePolicy({
+        [MERGE_POLICY_ENV]: JSON.stringify({ ...policy, repositoryProtectedPaths: { demo: [""] } }),
+      }),
+    ).toThrow("non-empty string list");
   });
 });
 
