@@ -57,7 +57,6 @@ export const TEST_CUSTOM_IDENTITY_OPTIONS = {
   workspaceLayoutPath: "layout/workspace.yaml",
   ingressRoutesPath: "layout/routes.yaml",
   prPolicyCheckerPath: "checks/policy.py",
-  autoMergeScriptPath: "scripts/merge.py",
   sync: false,
 };
 

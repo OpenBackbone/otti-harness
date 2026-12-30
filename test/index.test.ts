@@ -14,7 +14,6 @@ import {
   INGRESS_ROUTES_PATH_ENV,
   MERGE_POLICY_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
-  AUTO_MERGE_SCRIPT_PATH_ENV,
   STAGE_APPROVED,
   STAGE_PLANNED,
   TOOL_NAMES,
@@ -394,7 +393,6 @@ describe("plugin setup", () => {
             workspaceLayoutPath: "layout/workspace.yaml",
             ingressRoutesPath: "layout/routes.yaml",
             prPolicyCheckerPath: "checks/pr_policy.py",
-            autoMergeScriptPath: "scripts/auto_merge.py",
           },
         },
       })
@@ -412,7 +410,6 @@ describe("plugin setup", () => {
       expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe("layout/workspace.yaml")
       expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe("layout/routes.yaml")
       expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe("checks/pr_policy.py")
-      expect(shellEvent.env[AUTO_MERGE_SCRIPT_PATH_ENV]).toBe("scripts/auto_merge.py")
       expect(JSON.parse(shellEvent.env[MERGE_POLICY_ENV]!)).toMatchObject({
         baseBranch: "main",
         requirePlan: true,
@@ -443,7 +440,6 @@ describe("plugin setup", () => {
         [WORKSPACE_LAYOUT_PATH_ENV]: "workspace.yaml",
         [INGRESS_ROUTES_PATH_ENV]: "routes.yaml",
         [PR_POLICY_CHECKER_PATH_ENV]: "pr_policy.py",
-        [AUTO_MERGE_SCRIPT_PATH_ENV]: "auto_merge.py",
       }
       const environment = createIdentityCommandEnvironment(values, bin, ["git"])
       const runner = createBunCommandRunner(environment)
