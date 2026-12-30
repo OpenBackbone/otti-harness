@@ -39,7 +39,7 @@ with a directory path; a published package works with its package name.
         },
         "reviewers": {
           "agents": {
-            "reviewer": "openai"
+            "reviewer-astra": "openai"
           },
           "providerFamilies": {
             "opencode-go": "deepseek"
@@ -50,6 +50,10 @@ with a directory path; a published package works with its package name.
   ]
 }
 ```
+
+`reviewers.agents` maps reviewer agent IDs to model families, and
+`reviewers.providerFamilies` maps provider IDs to model families. Both maps are
+optional.
 
 All options are optional; omitted fields take the defaults listed below. Invalid
 options make the plugin log a warning and stay inactive instead of running with
