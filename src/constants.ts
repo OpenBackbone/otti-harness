@@ -506,6 +506,13 @@ export const CODING_RULES_SKILL_DESCRIPTION =
   "Must use whenever you write, refactor or review code: naming, comments, constants, functions, complexity, errors, reuse and tests."
 export const CODING_RULES_SKILL_RELATIVE_PATH = "skills/coding-rules/SKILL.md"
 export const CODING_RULES_SKILL_AUTOINVOKE = true
+/** Task workflow skill bundled with the plugin. */
+export const TASK_SKILL_ID = "task"
+export const TASK_SKILL_NAME = "Task"
+export const TASK_SKILL_DESCRIPTION =
+  "Must use before starting, updating, or finishing any task that changes a repo or a server (including a review or lookup that ends up changing something), and whenever asked for the status of such work. Covers task issues, subagents, PR delivery and merge, records, and owner updates."
+export const TASK_SKILL_RELATIVE_PATH = "skills/task/SKILL.md"
+export const TASK_SKILL_AUTOINVOKE = true
 export const FILE_ENCODING = "utf8"
 
 /** Command binaries configured by the user; defaults resolve through PATH. */

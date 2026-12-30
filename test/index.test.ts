@@ -9,6 +9,7 @@ import {
   CONFIG_PATH_ENV,
   INSTRUCTION_ENTRY_KEY,
   PLUGIN_ROOT_ENV,
+  TASK_SKILL_ID,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
   INGRESS_ROUTES_PATH_ENV,
@@ -234,8 +235,10 @@ describe("plugin setup", () => {
   test("wires skills, guards, task tools, and hooks from options", async () => {
     const fake = createFakeContext()
     await setupPlugin(fake)
-    expect(fake.skills).toHaveLength(1)
-    expect((fake.skills[0] as { id: string }).id).toBe(CODING_RULES_SKILL_ID)
+    expect(fake.skills.map((skill) => (skill as { id: string }).id)).toEqual([
+      CODING_RULES_SKILL_ID,
+      TASK_SKILL_ID,
+    ])
     expect(fake.models[0]?.limit.input).toBe(235_000)
     expect(fake.models[1]?.limit.input).toBe(10_000)
     expect(fake.namespaces).toEqual([
