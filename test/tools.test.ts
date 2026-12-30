@@ -72,14 +72,12 @@ describe("registerTaskTools", () => {
       },
       TEST_CONTEXT,
     )
-    await tools.get(TOOL_NAMES.taskPlan)!.execute(
-      {
-        plan: "Plan text",
-        repos: ["apps/widget"],
-        todos: ["Plain todo", { title: "Merge stubs", kind: TODO_KIND_STUB }],
-      },
-      TEST_CONTEXT,
-    )
+    const planInput = {
+      plan: "Plan text",
+      repos: ["apps/widget"],
+      todos: ["Plain todo", { title: "Merge stubs", kind: TODO_KIND_STUB }],
+    }
+    await tools.get(TOOL_NAMES.taskPlan)!.execute(planInput, TEST_CONTEXT)
     await tools.get(TOOL_NAMES.taskTodo)!.execute(
       {
         action: TODO_ACTION_ADD,
@@ -142,11 +140,7 @@ describe("registerTaskTools", () => {
       {
         method: "plan",
         args: [
-          {
-            plan: "Plan text",
-            repos: ["apps/widget"],
-            todos: ["Plain todo", { title: "Merge stubs", kind: TODO_KIND_STUB }],
-          },
+          planInput,
           TEST_CONTEXT,
         ],
       },
