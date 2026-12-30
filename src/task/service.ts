@@ -494,6 +494,11 @@ export class TaskService {
     const { headSHA } = await this.loadOpenPullRequest(pr, forge, worktree)
     const family = await this.resolveFamily(context.agent, context.sessionID)
     const implementerFamily = state.implementerFamily
+    if (this.options.task.requireReview && (family === undefined || implementerFamily === undefined)) {
+      throw new HarnessError(
+        `cannot verify reviewer independence: implementer family is '${implementerFamily ?? "unknown"}' and reviewer family is '${family ?? "unknown"}'`,
+      )
+    }
     if (family !== undefined && implementerFamily !== undefined && family === implementerFamily) {
       throw new HarnessError(
         `reviewer family '${family}' matches implementer family '${implementerFamily}'; use a reviewer from another model family`,
@@ -733,8 +738,9 @@ export class TaskService {
   }
 
   private async resolveFamily(agent: string, sessionID: string): Promise<string | undefined> {
+    const live = await this.getSessionFamily?.(sessionID)
     const configured = this.options.reviewers.agents[agent]
-    const family = configured ?? (await this.getSessionFamily?.(sessionID))
+    const family = live ?? configured
     const normalized = family?.trim().toLowerCase()
     return normalized && normalized.length > 0 ? normalized : undefined
   }

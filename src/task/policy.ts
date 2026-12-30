@@ -46,6 +46,7 @@ import {
   REVIEW_VERDICT_CHANGES_LINE,
   REVIEW_VERDICT_PREFIX,
   SHA_PATTERN,
+  SKIP_LINE_BREAK_PATTERN,
   SKIP_MARKER_PATTERNS,
   SOURCE_SUFFIXES,
   STAGE_APPROVED,
@@ -99,7 +100,7 @@ export function normalizePath(path: string): string {
 }
 
 /** Returns the regex body of a glob: `**` crosses directories, `*` and `?` stay in one segment. */
-function globToRegExp(pattern: string): RegExp {
+function globToRegExp(pattern: string, caseInsensitive = false): RegExp {
   const normalized = normalizePath(pattern)
   let source = "^"
   let index = 0
@@ -107,11 +108,11 @@ function globToRegExp(pattern: string): RegExp {
     const char = normalized[index]
     if (char === "*" && normalized[index + 1] === "*") {
       if (normalized[index + 2] === "/") {
-        source += "(?:.*/)?"
+        source += "(?:[\\s\\S]*/)?"
         index += 3
         continue
       }
-      source += ".*"
+      source += "[\\s\\S]*"
       index += 2
       continue
     }
@@ -128,17 +129,21 @@ function globToRegExp(pattern: string): RegExp {
     source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&")
     index++
   }
-  return new RegExp(`${source}$`)
+  return new RegExp(`${source}$`, caseInsensitive ? "i" : "")
 }
 
 /** Reports whether a slash-separated path matches a glob pattern. */
-export function matchesGlob(pattern: string, path: string): boolean {
-  return globToRegExp(pattern).test(normalizePath(path))
+export function matchesGlob(pattern: string, path: string, caseInsensitive = false): boolean {
+  return globToRegExp(pattern, caseInsensitive).test(normalizePath(path))
 }
 
 /** Reports whether a path matches any configured glob. */
-export function matchesAnyGlob(patterns: readonly string[], path: string): boolean {
-  return patterns.some((pattern) => matchesGlob(pattern, path))
+export function matchesAnyGlob(
+  patterns: readonly string[],
+  path: string,
+  caseInsensitive = false,
+): boolean {
+  return patterns.some((pattern) => matchesGlob(pattern, path, caseInsensitive))
 }
 
 /** Reports whether a path is under a test directory or has a test file name. */
@@ -146,7 +151,7 @@ export function isTestPath(path: string): boolean {
   const normalized = normalizePath(path)
   const segments = normalized.split("/")
   const directories = segments.slice(0, -1)
-  if (directories.some((segment) => TEST_DIRECTORY_NAMES.has(segment))) return true
+  if (directories.some((segment) => TEST_DIRECTORY_NAMES.has(segment.toLowerCase()))) return true
   const name = segments[segments.length - 1] ?? ""
   return TEST_FILE_PATTERNS.some((pattern) => pattern.test(name))
 }
@@ -270,7 +275,7 @@ export function evaluateMergePolicy(input: {
   if (input.files.length === 0) violations.push("empty diff")
   for (const file of input.files) {
     for (const path of getChangePaths(file)) {
-      if (matchesAnyGlob(input.protectedPaths, path)) violations.push(`protected path: ${path}`)
+      if (matchesAnyGlob(input.protectedPaths, path, true)) violations.push(`protected path: ${path}`)
     }
     if (!input.protectTests) continue
     if (file.status === "deleted" && isTestPath(file.path)) {
@@ -286,7 +291,7 @@ export function evaluateMergePolicy(input: {
     }
   }
   const changedLines = input.numstat
-    .filter((entry) => !matchesAnyGlob(input.generatedPaths, entry.path))
+    .filter((entry) => !matchesAnyGlob(input.generatedPaths, entry.path, true))
     .reduce((total, entry) => total + entry.additions + entry.deletions, 0)
   if (changedLines > input.maxChangedLines) {
     violations.push(`over ${input.maxChangedLines} changed non-generated lines: ${changedLines}`)
@@ -400,13 +405,26 @@ export function getAddedDiffLines(diffText: string): AddedLine[] {
   return added
 }
 
+const TRAILING_LINE_BREAK_PATTERN = /(?:\r\n|[\r\n\f\v\u001c\u001d\u001e\u0085\u2028\u2029])$/
+
+/** Splits text on Python-compatible line boundaries, treating CRLF as a single break. */
+export function splitLines(text: string): string[] {
+  if (text.length === 0) return []
+  return text.replace(TRAILING_LINE_BREAK_PATTERN, "").split(SKIP_LINE_BREAK_PATTERN)
+}
+
 /** Reports added skip/ignore markers in source files, excluding generated paths. */
 export function checkSkipMarkers(diffText: string, generatedPaths: readonly string[]): string[] {
   const violations: string[] = []
   for (const added of getAddedDiffLines(diffText)) {
-    if (matchesAnyGlob(generatedPaths, added.path)) continue
+    if (matchesAnyGlob(generatedPaths, added.path, true)) continue
     if (!SOURCE_SUFFIXES.has(extname(normalizePath(added.path)).toLowerCase())) continue
-    if (!SKIP_MARKER_PATTERNS.some((pattern) => pattern.test(added.text))) continue
+    const pieces = splitLines(added.text)
+    if (
+      !pieces.some((piece) => SKIP_MARKER_PATTERNS.some((pattern) => pattern.test(piece)))
+    ) {
+      continue
+    }
     violations.push(`added skip/ignore marker: ${added.path}:${added.line}: ${added.text.trim()}`)
   }
   return violations
@@ -501,10 +519,9 @@ export function formatReviewComment(input: {
 /** Adds the `Auto-Task: <taskRef>` marker line to a PR body when it is missing. */
 export function formatPullRequestBody(body: string, taskRef: string): string {
   const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
-  const lines = body.split("\n")
-  const markers = lines.filter((line) => line.trim().startsWith(`${AUTO_TASK_PREFIX}:`))
+  const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
   if (markers.length > 0) {
-    if (markers.length === 1 && markers[0].trim() === marker) return body
+    if (markers.length === 1 && markers[0] === marker) return body
     throw new HarnessError(`pull request body must contain only the marker line '${marker}'`)
   }
   const trimmed = body.trimEnd()
@@ -514,10 +531,7 @@ export function formatPullRequestBody(body: string, taskRef: string): string {
 /** Reports why a PR body lacks the single expected task marker line, or undefined when it is valid. */
 export function checkPullRequestBody(body: string, taskRef: string): string | undefined {
   const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
-  const markers = body
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
+  const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
   if (markers.length === 1 && markers[0] === marker) return undefined
   return `pull request body needs exactly one line '${marker}'`
 }
@@ -571,7 +585,8 @@ export function computeSpecHash(title: string, body: string): string {
     .digest(FINGERPRINT_ENCODING)
 }
 
-function matchOpeningFence(line: string): string | undefined {
+/** Matches an opening CommonMark fenced code block line and returns its marker, if valid. */
+export function matchOpeningFence(line: string): string | undefined {
   const match = FENCE_OPEN_PATTERN.exec(line)
   if (!match) return undefined
   const [, marker, info] = match
@@ -579,7 +594,8 @@ function matchOpeningFence(line: string): string | undefined {
   return marker
 }
 
-function isClosingFence(line: string, activeFence: string): boolean {
+/** Reports whether a line closes an active CommonMark fenced code block. */
+export function isClosingFence(line: string, activeFence: string): boolean {
   const match = FENCE_CLOSE_PATTERN.exec(line)
   if (!match) return false
   const marker = match[1]
@@ -628,20 +644,39 @@ function parseListItem(
   return { itemIndent: markerEndColumn + paddingWidth, rest }
 }
 
-/** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
-export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
-  const checked: string[] = []
-  const unchecked: string[] = []
+/** One content unit emitted by `walkMarkdownContent`. */
+export interface MarkdownContentLine {
+  content: string
+  inList: boolean
+  isItemStart: boolean
+  inFence: boolean
+}
+
+/**
+ * Walks Markdown lines tracking CommonMark fenced code blocks (including fences nested
+ * inside list items and same-line list openers), expanding leading tabs at tab stops.
+ * Return `false` from `visit` to stop early.
+ */
+export function walkMarkdownContent(
+  markdown: string,
+  visit: (line: MarkdownContentLine) => boolean | void,
+): void {
   const listIndents: number[] = []
   let activeFence: { marker: string; listIndent: number } | undefined
-  for (const rawLine of markdown.split(/\r?\n/)) {
+  for (const rawLine of splitLines(markdown)) {
     const line = expandLeadingTabs(rawLine)
     if (line.trim().length === 0) continue
     const leadingSpaces = countLeadingSpaces(line)
     if (activeFence !== undefined) {
       if (leadingSpaces >= activeFence.listIndent) {
-        if (isClosingFence(line.slice(activeFence.listIndent), activeFence.marker)) {
+        const inner = line.slice(activeFence.listIndent)
+        if (isClosingFence(inner, activeFence.marker)) {
           activeFence = undefined
+        } else if (
+          visit({ content: inner, inList: listIndents.length > 0, isItemStart: false, inFence: true }) ===
+          false
+        ) {
+          return
         }
         continue
       }
@@ -656,7 +691,13 @@ export function getChecklistItems(markdown: string): { checked: string[]; unchec
       const item = parseListItem(content, containerIndent)
       if (!item) {
         const opening = matchOpeningFence(content)
-        if (opening) activeFence = { marker: opening, listIndent: containerIndent }
+        if (opening) {
+          activeFence = { marker: opening, listIndent: containerIndent }
+          break
+        }
+        if (visit({ content, inList: listIndents.length > 0, isItemStart: false, inFence: false }) === false) {
+          return
+        }
         break
       }
       listIndents.push(item.itemIndent)
@@ -665,17 +706,29 @@ export function getChecklistItems(markdown: string): { checked: string[]; unchec
         activeFence = { marker: opening, listIndent: item.itemIndent }
         break
       }
-      const task = TASK_CHECKBOX_PATTERN.exec(item.rest)
-      if (task) {
-        const label = task[2].trim()
-        if (task[1] === " ") unchecked.push(label)
-        else checked.push(label)
+      const nextItem = parseListItem(item.rest, item.itemIndent)
+      if (!nextItem) {
+        if (visit({ content: item.rest, inList: true, isItemStart: true, inFence: false }) === false) return
         break
       }
       containerIndent = item.itemIndent
       content = item.rest
     }
   }
+}
+
+/** Splits Markdown task-list items outside fenced code blocks into checked and unchecked labels. */
+export function getChecklistItems(markdown: string): { checked: string[]; unchecked: string[] } {
+  const checked: string[] = []
+  const unchecked: string[] = []
+  walkMarkdownContent(markdown, ({ content, isItemStart, inFence }) => {
+    if (!isItemStart || inFence) return
+    const task = TASK_CHECKBOX_PATTERN.exec(content)
+    if (!task) return
+    const label = task[2].trim()
+    if (task[1] === " ") unchecked.push(label)
+    else checked.push(label)
+  })
   return { checked, unchecked }
 }
 

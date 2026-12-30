@@ -555,6 +555,34 @@ describe("task service validation", () => {
     } finally {
       sessionFamily.cleanup()
     }
+    const staleConfig = await createReviewingHarness({
+      reviewers: {
+        agents: {
+          [TEST_IMPLEMENTER_AGENT]: TEST_FAMILY_A,
+          [TEST_REVIEWER_AGENT]: TEST_FAMILY_B,
+        },
+      },
+      getSessionFamily: () => TEST_FAMILY_A,
+    })
+    try {
+      await expectFamilyRejection(staleConfig.service)
+    } finally {
+      staleConfig.cleanup()
+    }
+    const unknownFamily = await createReviewingHarness({
+      reviewers: { agents: {} },
+      getSessionFamily: () => undefined,
+    })
+    try {
+      await expect(
+        unknownFamily.service.review(
+          { verdict: VERDICT_APPROVE },
+          { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+        ),
+      ).rejects.toThrow(/cannot verify reviewer independence/)
+    } finally {
+      unknownFamily.cleanup()
+    }
   })
 })
 
