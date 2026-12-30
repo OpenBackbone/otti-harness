@@ -145,6 +145,15 @@ describe("direct forge merge guard", () => {
     expect(containsDirectForgeMerge("echo $(gh pr merge 7)")).toBe(true)
     expect(containsDirectForgeMerge("bash -c 'gh pr merge 7'")).toBe(true)
     expect(containsDirectForgeMerge("eval gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge('echo "$(gh pr merge 7)"')).toBe(true)
+    expect(containsDirectForgeMerge('echo "$(echo "$(gh pr merge 7)")"')).toBe(true)
+    expect(containsDirectForgeMerge("echo \"`gh pr merge 7`\"")).toBe(true)
+    expect(containsDirectForgeMerge("exec gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("exec -a other-name gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("if gh pr merge 7; then echo ok; fi")).toBe(true)
+    expect(containsDirectForgeMerge("while gh pr merge 7; do echo again; done")).toBe(true)
+    expect(containsDirectForgeMerge("! gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("{ gh pr merge 7; }")).toBe(true)
   })
 
   test("does not flag forge names that are only arguments", () => {
@@ -152,6 +161,9 @@ describe("direct forge merge guard", () => {
     expect(containsDirectForgeMerge("echo gh pr merge")).toBe(false)
     expect(containsDirectForgeMerge("grep 'gh pr merge' notes.txt")).toBe(false)
     expect(containsDirectForgeMerge('git log --grep="gh pr merge"')).toBe(false)
+    expect(containsDirectForgeMerge("echo if gh pr merge")).toBe(false)
+    expect(containsDirectForgeMerge('echo "{ gh pr merge }"')).toBe(false)
+    expect(containsDirectForgeMerge('echo "$(echo done)"')).toBe(false)
   })
 
   test("cannot follow variable indirection", () => {

@@ -5,6 +5,7 @@ import {
   FORGE_MERGE_TOOLS,
   FORGE_PR,
   SHELL_COMMAND_FLAG,
+  SHELL_COMMAND_INTRODUCERS,
   SHELL_COMMAND_PREFIXES,
   SHELL_EVAL_COMMAND,
   SHELL_INTERPRETER_COMMANDS,
@@ -13,6 +14,12 @@ import {
 
 /** One simple shell command as its argv tokens, after quote and escape removal. */
 type ShellCommand = string[]
+
+/** An open `$(...)` or backtick substitution; the quote to restore when it closes. */
+interface SubstitutionFrame {
+  readonly kind: "substitution" | "backtick"
+  readonly savedQuote: "'" | '"' | undefined
+}
 
 /**
  * Splits a shell command line into simple commands at unquoted separators
@@ -23,6 +30,7 @@ type ShellCommand = string[]
  */
 function splitShellCommands(command: string): ShellCommand[] {
   const commands: ShellCommand[] = []
+  const substitutions: SubstitutionFrame[] = []
   let argv: ShellCommand = []
   let token = ""
   let tokenStarted = false
@@ -39,6 +47,21 @@ function splitShellCommands(command: string): ShellCommand[] {
     if (argv.length === 0) return
     commands.push(argv)
     argv = []
+  }
+  // Inside a substitution the outer quote no longer applies: `$(...)` within
+  // double quotes still splits words, so the saved quote resumes at the close.
+  const openSubstitution = (kind: SubstitutionFrame["kind"], savedQuote: SubstitutionFrame["savedQuote"]): void => {
+    endCommand()
+    substitutions.push({ kind, savedQuote })
+    quote = undefined
+  }
+  const closeSubstitution = (kind: SubstitutionFrame["kind"]): boolean => {
+    const frame = substitutions.at(-1)
+    if (frame === undefined || frame.kind !== kind) return false
+    endCommand()
+    substitutions.pop()
+    quote = frame.savedQuote
+    return true
   }
 
   for (let index = 0; index < command.length; index += 1) {
@@ -60,9 +83,9 @@ function splitShellCommands(command: string): ShellCommand[] {
     if (quote === '"') {
       if (character === '"') quote = undefined
       else if (character === "$" && command[index + 1] === "(") {
-        endCommand()
+        openSubstitution("substitution", '"')
         index += 1
-      } else if (character === "`") endCommand()
+      } else if (character === "`") openSubstitution("backtick", '"')
       else {
         token += character
         tokenStarted = true
@@ -83,15 +106,29 @@ function splitShellCommands(command: string): ShellCommand[] {
       case "|":
       case "\n":
       case "(":
-      case ")":
-      case "`":
       case "<":
       case ">":
         endCommand()
         break
+      case ")":
+        if (!closeSubstitution("substitution")) endCommand()
+        break
+      case "`":
+        if (!closeSubstitution("backtick")) openSubstitution("backtick", undefined)
+        break
+      case "{":
+      case "}":
+        // Brace groups are separate words in shell; `{a,b}` expansion is not.
+        if (!tokenStarted && (command[index + 1] === undefined || /[\s;&|]/.test(command[index + 1]))) {
+          endCommand()
+        } else {
+          token += character
+          tokenStarted = true
+        }
+        break
       case "$":
         if (command[index + 1] === "(") {
-          endCommand()
+          openSubstitution("substitution", undefined)
           index += 1
         } else {
           token += character
@@ -121,6 +158,10 @@ function getExecutableIndex(argv: readonly string[]): number {
   while (index < argv.length) {
     const token = argv[index]
     if (ENV_ASSIGNMENT_PATTERN.test(token)) {
+      index += 1
+      continue
+    }
+    if (SHELL_COMMAND_INTRODUCERS.includes(token)) {
       index += 1
       continue
     }
@@ -172,9 +213,11 @@ function isDirectForgeMerge(argv: readonly string[]): boolean {
 /**
  * Reports whether a shell command invokes `gh pr merge` or `gt pr merge` as a
  * simple command. Quoting, escapes, env assignments, prefix commands such as
- * `env` and `sudo`, subshells, command substitution, `bash -c`, and `eval`
- * are followed. Variable expansion, script files, and other interpreters are
- * not, so this stays defence-in-depth behind the task merge preflight.
+ * `env`, `exec`, and `sudo`, reserved-word introducers such as `if` and `!`,
+ * brace groups, subshells, (nested and quoted) command substitution,
+ * `bash -c`, and `eval` are followed. Variable expansion, script files, and
+ * other interpreters are not, so this stays defence-in-depth behind the task
+ * merge preflight.
  */
 export function containsDirectForgeMerge(command: string): boolean {
   return splitShellCommands(command).some((argv) => isDirectForgeMerge(argv))

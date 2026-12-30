@@ -682,9 +682,11 @@ export const GT_TOOL = "gt";
 /** Forge CLIs whose direct merge the guard denies. */
 export const FORGE_MERGE_TOOLS = [GH_TOOL, GT_TOOL];
 /** Commands that only prefix the real executable of a shell command. */
-export const SHELL_COMMAND_PREFIXES = ["command", "env", "sudo", "time", "nice", "nohup", "xargs"];
+export const SHELL_COMMAND_PREFIXES = ["command", "env", "exec", "sudo", "time", "nice", "nohup", "xargs"];
+/** Reserved words that introduce the real command of a shell command. */
+export const SHELL_COMMAND_INTRODUCERS = ["if", "elif", "while", "until", "then", "else", "do", "!"];
 /** Prefix-command options that consume the following token as their value. */
-export const SHELL_PREFIX_OPTIONS_WITH_VALUES = ["-u", "--unset", "--user", "-C", "--chdir", "-I", "--replace"];
+export const SHELL_PREFIX_OPTIONS_WITH_VALUES = ["-u", "--unset", "--user", "-C", "--chdir", "-I", "--replace", "-a"];
 /** Shells whose `-c` argument the direct-merge guard reads as a nested command. */
 export const SHELL_INTERPRETER_COMMANDS = ["bash", "sh", "zsh", "dash"];
 /** Shell builtin that executes its arguments as a command. */
