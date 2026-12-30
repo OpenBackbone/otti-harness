@@ -131,6 +131,18 @@ describe("direct forge merge guard", () => {
     expect(containsDirectForgeMerge("gt pr checks 7")).toBe(false)
     expect(containsDirectForgeMerge("otti_task_merge")).toBe(false)
   })
+
+  test("matches plain direct calls at command position", () => {
+    expect(containsDirectForgeMerge("env gh pr merge 7")).toBe(true)
+    expect(containsDirectForgeMerge("(gh pr merge 7)")).toBe(true)
+    expect(containsDirectForgeMerge('echo "gh pr merge"')).toBe(false)
+  })
+
+  test("cannot follow quoting or variable indirection", () => {
+    expect(containsDirectForgeMerge("'gh' pr merge 7")).toBe(false)
+    expect(containsDirectForgeMerge("$GH pr merge 7")).toBe(false)
+  })
+
 })
 
 describe("loop guard", () => {

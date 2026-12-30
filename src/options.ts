@@ -165,6 +165,24 @@ function readRecord(value: unknown, field: string): Record<string, unknown> {
   return value
 }
 
+/**
+ * Rejects raw option keys the parser did not consume, using the parsed result
+ * as the known key set. A typo must fail fast instead of silently taking the
+ * default, matching the documented invalid-options behaviour.
+ */
+function rejectUnknownOptionKeys(
+  record: Record<string, unknown>,
+  parsed: Record<string, unknown>,
+  field: string,
+): void {
+  const knownKeys = new Set(Object.keys(parsed))
+  for (const key of Object.keys(record)) {
+    if (!knownKeys.has(key)) {
+      throw new InvalidOptionsError(`${field}.${key} is not a known option`)
+    }
+  }
+}
+
 function readBoolean(value: unknown, field: string, fallback: boolean): boolean {
   if (value === undefined) return fallback
   if (typeof value !== "boolean") throw new InvalidOptionsError(`${field} must be true or false`)
@@ -246,7 +264,7 @@ function parseTaskOptions(raw: unknown): TaskOptions {
   if (!MERGE_METHODS.includes(mergeMethod as (typeof MERGE_METHODS)[number])) {
     throw new InvalidOptionsError(`task.mergeMethod must be one of ${MERGE_METHODS.join(", ")}`)
   }
-  return {
+  const parsed = {
     enabled: readBoolean(options.enabled, "task.enabled", true),
     forge,
     giteaHosts: readStringArray(options.giteaHosts, "task.giteaHosts", []),
@@ -310,28 +328,34 @@ function parseTaskOptions(raw: unknown): TaskOptions {
     ),
     idleGuard: readBoolean(options.idleGuard, "task.idleGuard", DEFAULT_IDLE_GUARD),
   }
+  rejectUnknownOptionKeys(options, parsed, "task")
+  return parsed
 }
 
 function parseReviewersOptions(raw: unknown): ReviewersOptions {
   const options = readRecord(raw, "reviewers")
-  return {
+  const parsed = {
     agents: readStringMap(options.agents, "reviewers.agents"),
     providerFamilies: readStringMap(options.providerFamilies, "reviewers.providerFamilies"),
   }
+  rejectUnknownOptionKeys(options, parsed, "reviewers")
+  return parsed
 }
 
 function parseBinariesOptions(raw: unknown): BinariesOptions {
   const options = readRecord(raw, "binaries")
-  return {
+  const parsed = {
     git: readString(options.git, "binaries.git", DEFAULT_BINARIES.git),
     gh: readString(options.gh, "binaries.gh", DEFAULT_BINARIES.gh),
     gt: readString(options.gt, "binaries.gt", DEFAULT_BINARIES.gt),
   }
+  rejectUnknownOptionKeys(options, parsed, "binaries")
+  return parsed
 }
 
 function parseCompactionCapOptions(raw: unknown): CompactionCapOptions {
   const options = readRecord(raw, "guards.compactionCap")
-  return {
+  const parsed = {
     enabled: readBoolean(options.enabled, "guards.compactionCap.enabled", true),
     inputLimit: readInteger(
       options.inputLimit,
@@ -341,11 +365,13 @@ function parseCompactionCapOptions(raw: unknown): CompactionCapOptions {
     ),
     exclude: readStringArray(options.exclude, "guards.compactionCap.exclude", []),
   }
+  rejectUnknownOptionKeys(options, parsed, "guards.compactionCap")
+  return parsed
 }
 
 function parseBackgroundShellOptions(raw: unknown): BackgroundShellOptions {
   const options = readRecord(raw, "guards.backgroundShell")
-  return {
+  const parsed = {
     enabled: readBoolean(options.enabled, "guards.backgroundShell.enabled", true),
     maxForegroundTimeoutMs: readInteger(
       options.maxForegroundTimeoutMs,
@@ -360,6 +386,8 @@ function parseBackgroundShellOptions(raw: unknown): BackgroundShellOptions {
       1,
     ),
   }
+  rejectUnknownOptionKeys(options, parsed, "guards.backgroundShell")
+  return parsed
 }
 
 function parseLoopGuardOptions(raw: unknown): LoopGuardOptions {
@@ -383,7 +411,7 @@ function parseLoopGuardOptions(raw: unknown): LoopGuardOptions {
   if (correctAt < warnAt) {
     throw new InvalidOptionsError("guards.loopGuard.repeatDetection.correctAt must not be below warnAt")
   }
-  return {
+  const parsed = {
     enabled: readBoolean(options.enabled, "guards.loopGuard.enabled", true),
     modelPattern: readRegex(
       options.modelPattern,
@@ -444,11 +472,17 @@ function parseLoopGuardOptions(raw: unknown): LoopGuardOptions {
       ),
     },
   }
+  rejectUnknownOptionKeys(options, parsed, "guards.loopGuard")
+  rejectUnknownOptionKeys(read, parsed.readDeduplication, "guards.loopGuard.readDeduplication")
+  rejectUnknownOptionKeys(repeat, parsed.repeatDetection, "guards.loopGuard.repeatDetection")
+  rejectUnknownOptionKeys(messages, parsed.messages, "guards.loopGuard.messages")
+  rejectUnknownOptionKeys(log, parsed.verdictLog, "guards.loopGuard.verdictLog")
+  return parsed
 }
 
 function parseIdentityOptions(raw: unknown): IdentityOptions {
   const options = readRecord(raw, "identity")
-  return {
+  const parsed = {
     enabled: readBoolean(options.enabled, "identity.enabled", DEFAULT_IDENTITY_ENABLED),
     registryPath: expandHomeDirectory(
       readString(options.registryPath, "identity.registryPath", DEFAULT_IDENTITY_REGISTRY_PATH),
@@ -476,21 +510,25 @@ function parseIdentityOptions(raw: unknown): IdentityOptions {
     ),
     sync: readBoolean(options.sync, "identity.sync", DEFAULT_IDENTITY_SYNC),
   }
+  rejectUnknownOptionKeys(options, parsed, "identity")
+  return parsed
 }
 function parseGuardsOptions(raw: unknown): GuardsOptions {
   const options = readRecord(raw, "guards")
-  return {
+  const parsed = {
     compactionCap: parseCompactionCapOptions(options.compactionCap),
     backgroundShell: parseBackgroundShellOptions(options.backgroundShell),
     loopGuard: parseLoopGuardOptions(options.loopGuard),
   }
+  rejectUnknownOptionKeys(options, parsed, "guards")
+  return parsed
 }
 
 /** Validates the `opencode.json` plugin options and fills every default. */
 export function parseOptions(raw: unknown): HarnessOptions {
   const options = readRecord(raw, "options")
   const codingRules = readRecord(options.codingRules, "codingRules")
-  return {
+  const parsed = {
     task: parseTaskOptions(options.task),
     guards: parseGuardsOptions(options.guards),
     codingRules: { enabled: readBoolean(codingRules.enabled, "codingRules.enabled", true) },
@@ -498,4 +536,7 @@ export function parseOptions(raw: unknown): HarnessOptions {
     binaries: parseBinariesOptions(options.binaries),
     identity: parseIdentityOptions(options.identity),
   }
+  rejectUnknownOptionKeys(options, parsed, "options")
+  rejectUnknownOptionKeys(codingRules, parsed.codingRules, "codingRules")
+  return parsed
 }

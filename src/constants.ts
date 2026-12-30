@@ -624,7 +624,7 @@ export const DEFAULT_BINARIES = {
 /** Command binary names used for missing-binary errors. */
 export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 
-/** Shell commands that bypass the plugin's merge gate. */
+/** Shell commands that textually invoke the forge CLI merge directly. */
 export const DIRECT_FORGE_MERGE_PATTERN = /(?:^|[\s;&|(/])(?:gh|gt)\s+pr\s+merge(?:\s|$)/
 export const DIRECT_FORGE_MERGE_DENIAL =
   "direct `gh pr merge` / `gt pr merge` is disabled by otti-harness: use the otti_task_merge tool, which runs the merge preflight"

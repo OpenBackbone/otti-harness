@@ -1,7 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { existsSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { resolve } from "node:path"
 import { createBunCommandRunner } from "./command"
 import {
   DEFAULT_MAX_IDLE_NUDGES,
@@ -62,12 +61,13 @@ import {
   formatRootInstruction,
   formatSubagentBrief,
   formatTruncationContext,
+  getPluginRoot,
   loadCodingRulesInstructions,
   resolveSubagentRole,
   type ReviewerCandidate,
 } from "./task/instructions"
 import { TaskService, isDiscussionAgent } from "./task/service"
-import { TaskStore } from "./task/store"
+import { TaskStore, type ResolvedTask } from "./task/store"
 import { registerTaskTools, type TaskToolEditor } from "./task/tools"
 
 /** The OpenCode plugin context type for the promise API. */
@@ -161,6 +161,16 @@ function buildReviewerCandidates(options: HarnessOptions): ReviewerCandidate[] {
   return Object.entries(options.reviewers.agents).map(([id, family]) => ({ id, family }))
 }
 
+/** Whether manual oversight is on: the session override first, then the recorded task state. */
+async function isManualModeEnabled(
+  store: TaskStore,
+  fallbackSessionID: string,
+  resolved: ResolvedTask,
+): Promise<boolean> {
+  const stored = await store.loadManualMode(resolved.sessionID ?? fallbackSessionID)
+  return stored ?? resolved.state.manualMode ?? false
+}
+
 async function syncSessionInstruction(
   ctx: PluginContext,
   options: HarnessOptions,
@@ -168,7 +178,15 @@ async function syncSessionInstruction(
   sessionID: string,
   getCodingRules: () => string,
 ): Promise<void> {
-  const resolved = await store.resolve(sessionID, (id) => getParentSessionID(ctx, id))
+  const parentBySessionID = new Map<string, Promise<string | undefined>>()
+  const lookupParentSessionID = (id: string): Promise<string | undefined> => {
+    const cached = parentBySessionID.get(id)
+    if (cached !== undefined) return cached
+    const lookup = getParentSessionID(ctx, id)
+    parentBySessionID.set(id, lookup)
+    return lookup
+  }
+  const resolved = await store.resolve(sessionID, lookupParentSessionID)
   if (!resolved) return
   const state = resolved.state
   const session = { sessionID: sessionID as never, key: INSTRUCTION_ENTRY_KEY }
@@ -177,7 +195,7 @@ async function syncSessionInstruction(
     return
   }
   const agent = await getSessionAgent(ctx, sessionID)
-  const parentID = await getParentSessionID(ctx, sessionID)
+  const parentID = await lookupParentSessionID(sessionID)
   const role = parentID ? resolveSubagentRole(agent, options.reviewers.agents) : undefined
   let value: string
   if (role) {
@@ -187,8 +205,7 @@ async function syncSessionInstruction(
     }
   } else {
     const isDiscussionMode = isDiscussionAgent(agent, options.task.discussionAgents)
-    const manualMode =
-      (await store.loadManualMode(resolved.sessionID ?? sessionID)) ?? state.manualMode ?? false
+    const manualMode = await isManualModeEnabled(store, sessionID, resolved)
     value = formatRootInstruction({
       state,
       agent,
@@ -222,8 +239,21 @@ async function registerTaskWorkflow(
   const store = new TaskStore(ctx.storage)
   const runner = createBunCommandRunner(identityEnvironment)
   let codingRulesCache: string | undefined
+  let codingRulesUnavailable = false
   const getCodingRules = (): string => {
-    codingRulesCache ??= loadCodingRulesInstructions()
+    if (codingRulesCache !== undefined) return codingRulesCache
+    if (codingRulesUnavailable) return ""
+    try {
+      codingRulesCache = loadCodingRulesInstructions()
+    } catch (error) {
+      // Bundled assets ship with the package; warn once and continue without the injected
+      // rules instead of failing every prompt in the session.
+      codingRulesUnavailable = true
+      console.warn(
+        `${LOG_PREFIX} bundled coding rules unavailable (${error instanceof Error ? error.message : String(error)}); continuing without them`,
+      )
+      return ""
+    }
     return codingRulesCache
   }
   const service = new TaskService({
@@ -314,8 +344,7 @@ async function registerTaskWorkflow(
       if (nudges >= DEFAULT_MAX_IDLE_NUDGES) return
       idleNudges.set(event.sessionID, nudges + 1)
       const state = resolved.state
-      const manualMode =
-        (await store.loadManualMode(resolved.sessionID ?? event.sessionID)) ?? state.manualMode ?? false
+      const manualMode = await isManualModeEnabled(store, event.sessionID, resolved)
       await ctx.session.synthetic({
         sessionID: event.sessionID,
         text: formatRootInstruction({
@@ -363,8 +392,6 @@ async function registerTaskWorkflow(
 
 // Package root locates the installed plugin's identity entry points for wrappers.
 // Workspace paths never derive from module location: they come from options/env.
-const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..")
-
 async function registerIdentity(
   ctx: PluginContext,
   options: HarnessOptions,
@@ -417,7 +444,7 @@ export default Plugin.define({
     await registerCompactionCap(ctx, options.guards.compactionCap)
     await registerBackgroundShell(ctx, options.guards.backgroundShell)
     await registerLoopGuard(ctx, options.guards.loopGuard)
-    const identityEnvironment = await registerIdentity(ctx, options, PLUGIN_ROOT)
+    const identityEnvironment = await registerIdentity(ctx, options, getPluginRoot())
     await registerTaskWorkflow(ctx, options, identityEnvironment)
   },
 })
