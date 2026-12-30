@@ -813,22 +813,38 @@ describe("policy", () => {
   });
 
   test("refuses auth and write api", () => {
+    const githubRemote: ParsedRemote = {
+      host: "github",
+      owner: "o",
+      repo: "r",
+      raw: "https://github.com/o/r.git",
+      canonical: "https://github.com/o/r.git",
+    };
     expect(planGh(["auth", "status"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(planGt(["api", "-X", "PATCH", "repos/o/r"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(
       planGt(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
     ).toMatchObject({ access: "deny" });
     expect(
-      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], githubRemote),
     ).toMatchObject({ access: "write", use: "comment", selection: true });
     expect(
-      planGh(["api", "-X", "PATCH", "repos/o/r/issues/42", "-f", "body=rewritten"], giteaRemote),
+      planGh(["api", "-X", "PATCH", "repos/other/repo/issues/comments/42", "-f", "body=hi"], githubRemote),
     ).toMatchObject({ access: "deny" });
     expect(
-      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-F", "body=@file"], giteaRemote),
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], null),
     ).toMatchObject({ access: "deny" });
     expect(
-      planGh(["api", "-X", "PATCH", "repos/../o/issues/comments/42", "-f", "body=hi"], giteaRemote),
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/42", "-f", "body=rewritten"], githubRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-F", "body=@file"], githubRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/../o/issues/comments/42", "-f", "body=hi"], githubRemote),
     ).toMatchObject({ access: "deny" });
   });
 

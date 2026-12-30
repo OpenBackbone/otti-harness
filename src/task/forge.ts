@@ -18,6 +18,7 @@ import {
   FLAG_SLURP,
   FLAG_YES,
   FORGE_API,
+  FORGE_API_USER_ENDPOINT,
   FORGE_CHECKS,
   FORGE_CLOSE,
   FORGE_COMMENT,
@@ -54,6 +55,8 @@ import { isStateCommentBody } from "./state-comment"
 export interface ForgeCallOptions {
   cwd: string
   binaries: BinariesOptions
+  /** Optional trusted login of the authenticated bot, used when `api user` is unavailable (e.g. GitHub App tokens). */
+  expectedAuthor?: string
 }
 
 /** A task reference parsed from `owner/repo#N` or an issue URL. */
@@ -430,6 +433,24 @@ class CliForge implements Forge {
     return flattenCommentPages(parsed, purpose).map((entry) => normalizeIssueComment(entry, purpose))
   }
 
+  private async resolveCurrentAuthor(options: ForgeCallOptions): Promise<string | undefined> {
+    const explicit = options.expectedAuthor?.trim().toLowerCase()
+    if (explicit) return explicit
+    const result = await this.runner(
+      this.binary(options),
+      [FORGE_API, FORGE_API_USER_ENDPOINT],
+      { cwd: options.cwd },
+    )
+    if (result.exitCode !== 0) return undefined
+    try {
+      const parsed = JSON.parse(result.stdout) as { login?: unknown }
+      const login = normalizeIssueAuthor(parsed).toLowerCase()
+      return login.length > 0 ? login : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   async upsertStateComment(
     ref: string,
     marker: string,
@@ -438,10 +459,21 @@ class CliForge implements Forge {
   ): Promise<void> {
     if (marker.trim().length === 0) throw new HarnessError("state comment marker must not be empty")
     const comments = await this.listIssueComments(ref, options)
+    const managed = comments.filter((comment) => isStateCommentBody(comment.body, marker))
+    if (managed.length === 0) {
+      await this.commentIssue(ref, body, options)
+      return
+    }
+    const owner = await this.resolveCurrentAuthor(options)
+    if (!owner) {
+      throw new HarnessError(
+        `cannot verify managed state comment ownership on ${this.kind}; refusing to edit without authenticated author`,
+      )
+    }
     let matched: ForgeIssueComment | undefined
-    for (let index = comments.length - 1; index >= 0; index -= 1) {
-      if (isStateCommentBody(comments[index].body, marker)) {
-        matched = comments[index]
+    for (let index = managed.length - 1; index >= 0; index -= 1) {
+      if (managed[index].author.toLowerCase() === owner) {
+        matched = managed[index]
         break
       }
     }

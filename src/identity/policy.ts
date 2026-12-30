@@ -561,7 +561,9 @@ function planGitSubcommand(cwd: string, subcommand: string, args: string[]): Git
 }
 
 export function planGh(args: string[], remote: ParsedRemote | null): ToolPlan {
-  return planForgeCommand(GH_TOOL, args, remote, planGithubCommand);
+  return planForgeCommand(GH_TOOL, args, remote, (label, command, subcommand, commandArgs) =>
+    planGithubCommand(label, command, subcommand, commandArgs, remote),
+  );
 }
 
 export function planGt(args: string[], remote: ParsedRemote | null): ToolPlan {
@@ -605,7 +607,13 @@ function checkRepoOption(args: string[], remote: ParsedRemote | null): void {
   }
 }
 
-function planGithubCommand(label: string, command: string, subcommand: string, args: string[]): ToolPlan {
+function planGithubCommand(
+  label: string,
+  command: string,
+  subcommand: string,
+  args: string[],
+  remote: ParsedRemote | null,
+): ToolPlan {
   if (command === "pr") {
     if (subcommand === "create") return { access: "write", use: "pr", selection: true };
     if (subcommand === "comment") return { access: "write", use: "comment", selection: true };
@@ -635,7 +643,7 @@ function planGithubCommand(label: string, command: string, subcommand: string, a
   }
   const actionsPlan = planRunOrWorkflowCommand(GH_TOOL, command, subcommand, args);
   if (actionsPlan) return actionsPlan;
-  if (command === FORGE_API) return planApi(args, true);
+  if (command === FORGE_API) return planApi(args, remote);
   if (command === "auth") return { access: "deny", selection: true, reason: "the identity layer owns gh auth" };
   return { access: "deny", selection: true, reason: `unsupported command: ${label}` };
 }
@@ -712,8 +720,8 @@ function planRunOrWorkflowCommand(tool: string, command: string, subcommand: str
   return { access: "write", use: "write", selection: true };
 }
 
-function isAllowedGithubCommentPatch(args: string[]): boolean {
-  if (args[0] !== FORGE_API) return false
+function isAllowedGithubCommentPatch(args: string[], remote: ParsedRemote | null): boolean {
+  if (args[0] !== FORGE_API || !remote) return false
   let method = ""
   let bodyFields = 0
   const positionals: string[] = []
@@ -744,16 +752,14 @@ function isAllowedGithubCommentPatch(args: string[]): boolean {
     if (arg.startsWith("-")) return false
     positionals.push(arg)
   }
-  return (
-    method === HTTP_METHOD_PATCH &&
-    bodyFields === 1 &&
-    positionals.length === 1 &&
-    GITHUB_COMMENT_PATCH_PATH_PATTERN.test(positionals[0] ?? "")
-  )
+  if (method !== HTTP_METHOD_PATCH || bodyFields !== 1 || positionals.length !== 1) return false
+  const match = GITHUB_COMMENT_PATCH_PATH_PATTERN.exec(positionals[0] ?? "")
+  if (!match) return false
+  return match[1]?.toLowerCase() === formatRepoName(remote).toLowerCase()
 }
 
-function planApi(args: string[], allowGithubCommentPatch = false): ToolPlan {
-  if (allowGithubCommentPatch && isAllowedGithubCommentPatch(args)) {
+function planApi(args: string[], githubRemote: ParsedRemote | null = null): ToolPlan {
+  if (githubRemote && isAllowedGithubCommentPatch(args, githubRemote)) {
     return { access: "write", use: "comment", selection: true }
   }
   const methodIndex = args.findIndex((arg) => arg === ARG_METHOD || arg === "--method");

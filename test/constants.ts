@@ -7,6 +7,7 @@ import {
   GIT_DIRECTORY_NAME,
   PULLS_PATH_SEGMENT,
   REPOS_PATH_SEGMENT,
+  TASK_STATE_COMMENT_MARKER,
 } from "../src/constants"
 
 export const TEST_SHA_A = "1111111111111111111111111111111111111111"
@@ -185,4 +186,7 @@ export const TEST_GITEA_ISSUE_URL = `https://${TEST_GITEA_HOST}/${TEST_REPO_LABE
 export const TEST_BOT_AUTHOR = "bot-user";
 export const TEST_OTHER_AUTHOR = "other-user";
 export const TEST_GITEA_COMMENT_ID = 81;
+export const TEST_FOREIGN_COMMENT_ID = 9999;
 export const TEST_GITHUB_COMMENT_ID = 8215574458;
+export const TEST_QUOTED_PLAN_COMMENT = `Auto-Plan\n\nPersist state in ${TASK_STATE_COMMENT_MARKER}.`;
+export const TEST_NEW_ISSUE_INPUT = { title: "Add widget", body: "Spec body" };

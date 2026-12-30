@@ -191,6 +191,7 @@ export const GIT_THREE_DOT = "..."
 export const FORGE_ISSUE = "issue"
 export const FORGE_PR = "pr"
 export const FORGE_API = "api"
+export const FORGE_API_USER_ENDPOINT = "user"
 export const FORGE_CREATE = "create"
 export const FORGE_VIEW = "view"
 export const FORGE_COMMENT = "comment"
@@ -217,7 +218,7 @@ export const HTTP_METHOD_PATCH = "PATCH"
 export const GITHUB_API_BODY_FIELD_PREFIX = "body="
 export const GITHUB_ISSUE_COMMENTS_PER_PAGE = 100
 export const GITHUB_COMMENT_PATCH_PATH_PATTERN =
-  /^\/?repos\/(?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+\/issues\/comments\/[1-9][0-9]*$/
+  /^\/?repos\/((?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+)\/issues\/comments\/[1-9][0-9]*$/
 
 /** JSON fields requested from forge CLIs. */
 export const ISSUE_JSON_FIELDS = "state,title,labels,body,author"
