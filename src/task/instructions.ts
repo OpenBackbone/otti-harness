@@ -3,9 +3,11 @@ import { resolve } from "node:path"
 import {
   CODING_RULES_RUST_RELATIVE_PATH,
   CODING_RULES_SKILL_RELATIVE_PATH,
+  ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
   FILE_ENCODING,
   LINE_SEPARATOR,
   NOTE_SEPARATOR,
+  REVIEWER_BRIEF_RELATIVE_PATH,
   STAGE_APPROVED,
   STAGE_PLANNED,
   STAGE_REVIEWING,
@@ -14,6 +16,7 @@ import {
   SUBAGENT_ROLE_WORKER,
   TODO_KIND_STUB,
   TOOL_NAMES,
+  WORKER_BRIEF_RELATIVE_PATH,
   fullToolName,
 } from "../constants"
 import { getPluginRoot } from "../coding-rules"
@@ -45,6 +48,51 @@ export interface InstructionContext {
   reviewers?: readonly ReviewerCandidate[]
 }
 
+const TASK_LINE_PLACEHOLDER = "{taskLine}"
+const STATUS_TOOL_PLACEHOLDER = "{statusTool}"
+const REVIEW_TOOL_PLACEHOLDER = "{reviewTool}"
+const BRIEF_ASSETS: Record<SubagentRole, string> = {
+  [SUBAGENT_ROLE_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
+  [SUBAGENT_ROLE_WORKER]: WORKER_BRIEF_RELATIVE_PATH,
+  [SUBAGENT_ROLE_ERRAND_RUNNER]: ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
+}
+
+/** Formats the stub-gate warning and one status line per todo. */
+function formatTodoStatusLines(state: TaskState): string[] {
+  const lines: string[] = []
+  if (hasPendingStubTodos(state)) {
+    lines.push("Stub gate: pending stub todos must merge before any implementation PR opens.")
+  }
+  for (const todo of state.todos ?? []) {
+    const badge = todo.kind === TODO_KIND_STUB ? ` ${STUB_TODO_BADGE}` : ""
+    lines.push(`${TODO_LINE_PREFIX} [${todo.status}] ${todo.id} ${todo.title}${badge}`)
+  }
+  return lines
+}
+
+/** Formats cross-family reviewer availability, marking stages that must stop without one. */
+function formatReviewerLines(
+  state: TaskState,
+  reviewers: readonly ReviewerCandidate[],
+): { lines: string[]; unavailable: boolean } {
+  const crossFamily = findCrossFamilyReviewers(state.implementerFamily, reviewers)
+  if (crossFamily.length > 0) {
+    return {
+      lines: [`Cross-family reviewers available: ${crossFamily.map((reviewer) => reviewer.id).join(", ")}`],
+      unavailable: false,
+    }
+  }
+  const needsReviewer =
+    state.stage === STAGE_PLANNED || state.stage === STAGE_REVIEWING || state.stage === STAGE_APPROVED
+  if (!needsReviewer) return { lines: [], unavailable: false }
+  return {
+    lines: [
+      `No cross-family reviewer is available for implementer family ${state.implementerFamily ?? "unknown"}; stop and tell the owner before review or merge.`,
+    ],
+    unavailable: true,
+  }
+}
+
 /** Formats mode- and stage-aware instructions injected into the root session. */
 export function formatRootInstruction(context: InstructionContext): string {
   const lines: string[] = []
@@ -70,28 +118,18 @@ export function formatRootInstruction(context: InstructionContext): string {
       ? "Discussion mode: read-only. Research and discuss with the owner; do not edit, commit, push, open PRs, review, merge, or finish. Propose the plan here; build mode records and executes it."
       : "Build mode: execute the task. Work only inside the task worktrees.",
   )
-  lines.push(`Next: ${getNextStep(state)}`)
-  if (hasPendingStubTodos(state)) {
-    lines.push("Stub gate: pending stub todos must merge before any implementation PR opens.")
+  if (!context.isDiscussionMode) {
+    const effectiveState = manualMode === state.manualMode ? state : { ...state, manualMode }
+    lines.push(`Next: ${getNextStep(effectiveState)}`)
   }
-  for (const todo of state.todos ?? []) {
-    const badge = todo.kind === TODO_KIND_STUB ? ` ${STUB_TODO_BADGE}` : ""
-    lines.push(`${TODO_LINE_PREFIX} [${todo.status}] ${todo.id} ${todo.title}${badge}`)
-  }
+  lines.push(...formatTodoStatusLines(state))
   if (state.plan) lines.push(`Recorded plan: ${state.plan}`)
+  // Discussion mode carries state for context only; execution guidance is build-mode-only.
+  if (context.isDiscussionMode) return lines.join(LINE_SEPARATOR)
   if (context.reviewers !== undefined) {
-    const crossFamily = findCrossFamilyReviewers(state.implementerFamily, context.reviewers)
-    if (crossFamily.length > 0) {
-      lines.push(`Cross-family reviewers available: ${crossFamily.map((reviewer) => reviewer.id).join(", ")}`)
-    } else if (
-      state.stage === STAGE_PLANNED ||
-      state.stage === STAGE_REVIEWING ||
-      state.stage === STAGE_APPROVED
-    ) {
-      lines.push(
-        `No cross-family reviewer is available for implementer family ${state.implementerFamily ?? "unknown"}; stop and tell the owner before review or merge.`,
-      )
-    }
+    const reviewerLines = formatReviewerLines(state, context.reviewers)
+    lines.push(...reviewerLines.lines)
+    if (reviewerLines.unavailable) return lines.join(LINE_SEPARATOR)
   }
   lines.push(
     manualMode
@@ -109,33 +147,11 @@ export function formatSubagentBrief(role: SubagentRole, state?: TaskState): stri
   const taskLine = state
     ? `Task: ${state.taskRef} (branch ${state.branch}); worktrees: ${state.worktrees.map((worktree) => `${worktree.repo} at ${worktree.path}`).join(", ") || "none"}.`
     : "Task: (none recorded)."
-  switch (role) {
-    case SUBAGENT_ROLE_REVIEWER:
-      return [
-        `You are the cross-family reviewer. ${taskLine}`,
-        `Call ${fullToolName(TOOL_NAMES.taskStatus)} first: inspect the snapshotted initial issue spec, drift, and removed checklist items, and read the original task issue and its Auto-Plan comment directly. Do not rely on the implementer's summary.`,
-        "Return CHANGES if any requested or approved requirement was dropped, narrowed, or deferred as a follow-up without explicit owner approval.",
-        "Inspect the full diff from start to finish, the tests, scope, reuse, and coding style. Approve when the change clearly improves overall code health even if imperfect; label optional polish as Nit:.",
-        "You have full access to the whole repository: inspect any file, search the whole repo, and run checks yourself. Flag duplicates as CHANGES with the file:line to reuse.",
-        "Do not edit files, commit, push, or contact servers.",
-        `Submit your verdict via ${fullToolName(TOOL_NAMES.taskReview)}, which posts Auto-Review: <full head SHA> ending in VERDICT: APPROVE or VERDICT: CHANGES. Do not post a duplicate manual comment when it succeeds; only if it is unavailable, post that line manually.`,
-        "Re-review (same reviewer session): check only the fix range and whether each previous finding is fixed and no requirement was dropped.",
-      ].join(LINE_SEPARATOR)
-    case SUBAGENT_ROLE_WORKER:
-      return [
-        `You implement one briefed subtask. ${taskLine}`,
-        "Edit only the files named in your brief. Stub-only subtasks: add files, types, and signatures with unimplemented bodies, enough to compile; no logic.",
-        "Do not commit, push, run forge commands, contact servers, touch other files, or defer in-scope work. Never shrink scope.",
-        "Return: files changed, commands run with results, open questions.",
-      ].join(LINE_SEPARATOR)
-    case SUBAGENT_ROLE_ERRAND_RUNNER:
-      return [
-        `You run one read-only shell errand. ${taskLine}`,
-        "Run only the briefed commands, one per shell call. If a command fails, report it; do not substitute other commands.",
-        "Return only the distilled output: per item the result with its evidence pointer (file:line, command-output excerpt, or URL), and not-found where nothing matched. No raw dumps and no conclusions beyond what the output shows.",
-        "Do not edit files or run state-changing commands.",
-      ].join(LINE_SEPARATOR)
-  }
+  const template = readPromptAsset(getPluginRoot(), BRIEF_ASSETS[role]).trimEnd()
+  return template
+    .replaceAll(TASK_LINE_PLACEHOLDER, taskLine)
+    .replaceAll(STATUS_TOOL_PLACEHOLDER, fullToolName(TOOL_NAMES.taskStatus))
+    .replaceAll(REVIEW_TOOL_PLACEHOLDER, fullToolName(TOOL_NAMES.taskReview))
 }
 
 /** Formats the deterministic replacement summary returned by the compaction hook for active tasks. */
@@ -215,11 +231,13 @@ export function findCrossFamilyReviewers(
   implementerFamily: string | undefined,
   candidates: readonly ReviewerCandidate[],
 ): ReviewerCandidate[] {
-  if (implementerFamily === undefined || implementerFamily.length === 0) return []
+  const implementer = implementerFamily?.trim() ?? ""
+  if (implementer.length === 0) return []
   const seen = new Set<string>()
   const reviewers: ReviewerCandidate[] = []
   for (const candidate of candidates) {
-    if (candidate.family.length === 0 || candidate.family === implementerFamily) continue
+    if (candidate.id.trim().length === 0 || candidate.family.trim().length === 0) continue
+    if (candidate.family.trim() === implementer) continue
     if (seen.has(candidate.id)) continue
     seen.add(candidate.id)
     reviewers.push(candidate)

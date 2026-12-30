@@ -31,6 +31,7 @@ import {
   TEST_FAMILY_B,
   TEST_IMPLEMENTER_AGENT,
   TEST_NOW,
+  TEST_PLAN_TEXT,
   TEST_PULL_REQUEST,
   TEST_REPO_LABEL,
   TEST_REVIEWER_AGENT,
@@ -92,6 +93,14 @@ describe("resolveSubagentRole and findCrossFamilyReviewers", () => {
       { id: TEST_REVIEWER_AGENT, family: TEST_FAMILY_B },
     ])
     expect(findCrossFamilyReviewers(undefined, candidates)).toEqual([])
+    expect(findCrossFamilyReviewers("  ", candidates)).toEqual([])
+    expect(
+      findCrossFamilyReviewers(TEST_FAMILY_A, [
+        { id: " ", family: TEST_FAMILY_B },
+        { id: "blank-family", family: "  " },
+        { id: TEST_REVIEWER_AGENT, family: ` ${TEST_FAMILY_B} ` },
+      ]),
+    ).toEqual([{ id: TEST_REVIEWER_AGENT, family: ` ${TEST_FAMILY_B} ` }])
   })
 })
 
@@ -117,6 +126,10 @@ describe("formatRootInstruction", () => {
     })
     expect(discussion).toContain("Discussion mode: read-only")
     expect(discussion).toContain("do not edit, commit, push, open PRs, review, merge, or finish")
+    expect(discussion).not.toContain("Next:")
+    expect(discussion).not.toContain(fullToolName(TOOL_NAMES.taskMerge))
+    expect(discussion).not.toContain(fullToolName(TOOL_NAMES.taskOpenPr))
+    expect(discussion).not.toContain("Manual mode is off")
     const build = formatRootInstruction({
       state,
       agent: TEST_IMPLEMENTER_AGENT,
@@ -129,7 +142,7 @@ describe("formatRootInstruction", () => {
 
   test("surfaces the stub gate, pending todos, and the recorded plan", () => {
     const state = buildTaskState({
-      plan: "Ship the widget",
+      plan: TEST_PLAN_TEXT,
       todos: [
         { id: "T1", title: "Add stubs", status: TODO_STATUS_PENDING, source: TODO_SOURCE_PLAN, kind: TODO_KIND_STUB },
         { id: "T2", title: "Build widget", status: TODO_STATUS_DONE, source: TODO_SOURCE_PLAN },
@@ -143,7 +156,7 @@ describe("formatRootInstruction", () => {
     })
     expect(text).toContain("Stub gate: pending stub todos must merge before any implementation PR opens.")
     expect(text).toContain(`- [${TODO_STATUS_PENDING}] T1 Add stubs [stub]`)
-    expect(text).toContain("Recorded plan: Ship the widget")
+    expect(text).toContain(`Recorded plan: ${TEST_PLAN_TEXT}`)
   })
 
   test("lists cross-family reviewers or warns when none is available", () => {
@@ -167,6 +180,7 @@ describe("formatRootInstruction", () => {
       reviewers: [{ id: TEST_IMPLEMENTER_AGENT, family: TEST_FAMILY_A }],
     })
     expect(none).toContain("No cross-family reviewer is available")
+    expect(none).not.toContain("Manual mode is off: merge approved PRs autonomously")
   })
 
   test("blocks autonomous merge guidance while manual mode is on", () => {
@@ -179,6 +193,17 @@ describe("formatRootInstruction", () => {
     })
     expect(text).toContain("Manual mode is active: do not merge autonomously")
     expect(text).toContain("/manual off")
+
+    // Session-only manual mode (recorded state still off) must not produce a merge Next step.
+    const sessionManual = formatRootInstruction({
+      state: buildTaskState({ stage: STAGE_APPROVED, manualMode: false }),
+      agent: TEST_IMPLEMENTER_AGENT,
+      isDiscussionMode: false,
+      manualMode: true,
+    })
+    expect(sessionManual).toContain("manual mode is active (/manual)")
+    expect(sessionManual).not.toContain(`merge with ${fullToolName(TOOL_NAMES.taskMerge)}`)
+    expect(sessionManual).toContain("Manual mode is active: do not merge autonomously")
   })
 })
 
@@ -216,7 +241,7 @@ describe("formatSubagentBrief", () => {
 describe("formatTruncationContext", () => {
   test("renders stage, snapshot, todos, notes, PRs, worktrees, and next step deterministically", () => {
     const state = buildTaskState({
-      plan: "Ship the widget",
+      plan: TEST_PLAN_TEXT,
       issueSnapshot: {
         title: "Add widget",
         body: "Spec body",
