@@ -203,6 +203,35 @@ describe("source diff coverage and raw output decoding", () => {
         DEFAULT_GENERATED_PATHS,
       ),
     ).toContain("expected 2 added lines, got 1");
+    // Contradictory +++ or rename headers must not redirect a binary exemption.
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/other.py b/src/other.py\n+++ b/src/app.py\nBinary files a/src/app.py and b/src/app.py differ\n",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toContain("incomplete PR diff");
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/old.py b/src/other.py\nrename to src/app.py\nBinary files a/src/old.py and b/src/app.py differ\n",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toContain("incomplete PR diff");
+    expect(
+      checkSourceDiffCoverage(
+        "diff --git a/src/old.py b/src/app.py\nrename from src/old.py\nrename to src/app.py\nBinary files a/src/old.py and b/src/app.py differ\n",
+        added,
+        DEFAULT_GENERATED_PATHS,
+      ),
+    ).toBeUndefined();
+    // Trimmed final added line still gets checked for skip markers (local git diff path).
+    expect(
+      checkSkipMarkers(
+        `diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -0,0 +1 @@\n+x = 1 #${" noqa"}`,
+        DEFAULT_GENERATED_PATHS,
+      ).length,
+    ).toBe(1);
     // Mid-line EOF truncation fails; legitimate blank addition and no-newline annotation pass.
     expect(
       checkSourceDiffCoverage(

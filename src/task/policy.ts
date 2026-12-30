@@ -419,7 +419,9 @@ function scanUnifiedDiff(diffText: string): {
   const binaryPaths = new Set<string>()
   const lines = diffText.split(DIFF_LINE_SEPARATOR)
   let inSection = false
-  let sectionDestination: string | undefined
+  let headerDestination: string | undefined
+  let renameDestination: string | undefined
+  let binarySectionConflict = false
   let currentPath: string | undefined
   let inHunk = false
   let newLine = 0
@@ -430,7 +432,9 @@ function scanUnifiedDiff(diffText: string): {
     const isUnterminated = index === lines.length - 1
     if (headerLine.startsWith(DIFF_HEADER_PREFIX)) {
       inSection = true
-      sectionDestination = parseDiffHeaderDestination(headerLine)
+      headerDestination = parseDiffHeaderDestination(headerLine)
+      renameDestination = undefined
+      binarySectionConflict = false
       currentPath = undefined
       inHunk = false
       continue
@@ -438,22 +442,38 @@ function scanUnifiedDiff(diffText: string): {
     if (!inHunk) {
       if (inSection && headerLine.startsWith(TARGET_FILE_PREFIX)) {
         currentPath = parseDiffTargetPath(headerLine)
-        if (currentPath !== undefined) sectionDestination = normalizePath(currentPath)
+        if (currentPath !== undefined) {
+          const target = normalizePath(currentPath)
+          if (
+            (headerDestination !== undefined && target !== headerDestination) ||
+            (renameDestination !== undefined && target !== renameDestination)
+          ) {
+            binarySectionConflict = true
+          }
+        }
         continue
       }
       if (inSection && headerLine.startsWith(RENAME_TO_PREFIX)) {
         currentPath = decodeGitPath(headerLine.slice(RENAME_TO_PREFIX.length))
-        sectionDestination = normalizePath(currentPath)
+        renameDestination = normalizePath(currentPath)
+        if (headerDestination !== undefined && renameDestination !== headerDestination) {
+          binarySectionConflict = true
+        }
         continue
       }
       const binaryMatch = BINARY_DIFF_FILES_PATTERN.exec(headerLine)
-      if (binaryMatch && inSection && sectionDestination !== undefined) {
+      if (binaryMatch && inSection && !binarySectionConflict && headerDestination !== undefined) {
         const destination = normalizePath(stripTargetPrefix(binaryMatch[1]))
-        if (destination === sectionDestination) binaryPaths.add(sectionDestination)
+        if (destination === headerDestination) binaryPaths.add(headerDestination)
         continue
       }
-      if (headerLine === GIT_BINARY_PATCH_LINE && inSection && sectionDestination !== undefined) {
-        binaryPaths.add(sectionDestination)
+      if (
+        headerLine === GIT_BINARY_PATCH_LINE &&
+        inSection &&
+        !binarySectionConflict &&
+        headerDestination !== undefined
+      ) {
+        binaryPaths.add(headerDestination)
         continue
       }
       if (headerLine.startsWith(HUNK_HEADER_PREFIX)) {
@@ -481,7 +501,6 @@ function scanUnifiedDiff(diffText: string): {
         rawLine.startsWith(CONTEXT_LINE_PREFIX))
     ) {
       truncated = true
-      continue
     }
     if (rawLine.startsWith(ADDED_LINE_PREFIX)) {
       if (currentPath !== undefined) added.push({ path: currentPath, line: newLine, text: rawLine.slice(1) })
