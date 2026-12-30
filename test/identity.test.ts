@@ -820,22 +820,33 @@ describe("policy", () => {
       raw: "https://github.com/o/r.git",
       canonical: "https://github.com/o/r.git",
     };
+    const githubComRemote: ParsedRemote = { ...githubRemote, host: "github.com" };
+    const giteaSameRepoRemote: ParsedRemote = {
+      host: "gitea",
+      owner: "o",
+      repo: "r",
+      raw: "ssh://git@gitea-bot/o/r.git",
+      canonical: "ssh://git@192.0.2.10:222/o/r.git",
+    };
     expect(planGh(["auth", "status"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(planGt(["api", "-X", "PATCH", "repos/o/r"], giteaRemote)).toMatchObject({ access: "deny" });
     expect(
-      planGt(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
+      planGt(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaSameRepoRemote),
     ).toMatchObject({ access: "deny" });
     expect(
       planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], githubRemote),
     ).toMatchObject({ access: "write", use: "comment", selection: true });
     expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], githubComRemote),
+    ).toMatchObject({ access: "write", use: "comment", selection: true });
+    expect(
+      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaSameRepoRemote),
+    ).toMatchObject({ access: "deny" });
+    expect(
       planGh(["api", "-X", "PATCH", "repos/other/repo/issues/comments/42", "-f", "body=hi"], githubRemote),
     ).toMatchObject({ access: "deny" });
     expect(
       planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], null),
-    ).toMatchObject({ access: "deny" });
-    expect(
-      planGh(["api", "-X", "PATCH", "repos/o/r/issues/comments/42", "-f", "body=hi"], giteaRemote),
     ).toMatchObject({ access: "deny" });
     expect(
       planGh(["api", "-X", "PATCH", "repos/o/r/issues/42", "-f", "body=rewritten"], githubRemote),

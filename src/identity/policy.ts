@@ -9,9 +9,11 @@ import {
   BASE_BRANCH_SHORT_OPTION,
   END_OF_OPTIONS_TOKEN,
   FORGE_API,
+  FORGE_GITHUB,
   GH_TOOL,
   GITHUB_API_BODY_FIELD_PREFIX,
   GITHUB_COMMENT_PATCH_PATH_PATTERN,
+  GITHUB_HOSTNAME,
   GT_TOOL,
   HEAD_BRANCH_OPTION,
   HEAD_BRANCH_SHORT_OPTION,
@@ -720,8 +722,13 @@ function planRunOrWorkflowCommand(tool: string, command: string, subcommand: str
   return { access: "write", use: "write", selection: true };
 }
 
+function isGithubRemote(remote: ParsedRemote): boolean {
+  const host = remote.host.toLowerCase();
+  return host === FORGE_GITHUB || host === GITHUB_HOSTNAME;
+}
+
 function isAllowedGithubCommentPatch(args: string[], remote: ParsedRemote | null): boolean {
-  if (args[0] !== FORGE_API || !remote) return false
+  if (args[0] !== FORGE_API || !remote || !isGithubRemote(remote)) return false
   let method = ""
   let bodyFields = 0
   const positionals: string[] = []
