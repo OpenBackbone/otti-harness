@@ -25,7 +25,7 @@ describe("bundled skills", () => {
     expect(skill.autoinvoke).toBe(true)
     expect(skill.path).toBe(join(root, CODING_RULES_SKILL_RELATIVE_PATH))
     expect(skill.content).toBe(readFileSync(skill.path, "utf8"))
-    expect(skill.content).toContain("coding-rules")
+    expect(skill.content).toContain("Names a stranger can read")
   })
 
   test("loads the task skill and its companion briefs from the plugin package", () => {

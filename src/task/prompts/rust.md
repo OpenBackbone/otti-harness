@@ -1,6 +1,6 @@
 # Rust
 
-Where the rules in [SKILL.md](SKILL.md) land in a Rust crate.
+Where the rules in [coding-rules.md](coding-rules.md) land in a Rust crate.
 
 ## Layout
 
