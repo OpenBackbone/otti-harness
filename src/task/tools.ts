@@ -114,19 +114,35 @@ const PLAN_INPUT_SCHEMA = {
     },
     todos: {
       type: "array",
-      description: "Initial plan todos; mark stub-PR todos with kind \"stub\" to enforce the stub-first merge gate",
+      description: "Initial plan todos as strings or objects; mark stub-PR todos with kind \"stub\" to enforce the stub-first merge gate",
       items: {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "Concise todo description" },
-          kind: {
-            type: "string",
-            enum: [...TODO_KINDS],
-            description: "Todo kind: \"stub\" (must merge before implementation PRs) or \"impl\"",
+        anyOf: [
+          { type: "string", description: "Concise todo description" },
+          {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Concise todo description" },
+              kind: {
+                type: "string",
+                enum: [...TODO_KINDS],
+                description: "Todo kind: \"stub\" (must merge before implementation PRs) or \"impl\"",
+              },
+              source: {
+                type: "string",
+                enum: [...TODO_SOURCES],
+                description: "Origin of the todo item",
+              },
+              status: {
+                type: "string",
+                enum: [...TODO_STATUSES],
+                description: "Initial todo status",
+              },
+              blockedBy: { type: "string", description: "Todo ID that must finish first" },
+            },
+            required: ["title"],
+            additionalProperties: false,
           },
-        },
-        required: ["title"],
-        additionalProperties: false,
+        ],
       },
     },
   },
