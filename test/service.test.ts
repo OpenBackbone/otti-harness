@@ -4,15 +4,25 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { CommandResult, CommandRunner } from "../src/command"
 import {
+  ARG_RAW_FIELD,
+  FLAG_PAGINATE,
+  FORGE_API,
+  FORGE_API_USER_ENDPOINT,
   FORGE_GITHUB,
   FORGE_LOCAL,
+  GITHUB_API_BODY_FIELD_PREFIX,
+  HTTP_METHOD_PATCH,
   NOT_IMPLEMENTED_MESSAGE,
   STAGE_APPROVED,
   STAGE_FINISHED,
   STAGE_PLANNED,
   STAGE_REVIEWING,
   STAGE_STARTED,
+  TASK_STATE_COMMENT_MARKER,
   TODO_ACTION_ADD,
+  TODO_ACTION_UPDATE,
+  TODO_KIND_STUB,
+  TODO_STATUS_DONE,
   TOOL_NAMES,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
@@ -20,14 +30,18 @@ import {
 } from "../src/constants"
 import { parseOptions } from "../src/options"
 import { TaskService } from "../src/task/service"
+import { parseStateComment } from "../src/task/state-comment"
 import { TaskStore, type KeyValueStorage } from "../src/task/store"
 import {
+  TEST_BOT_AUTHOR,
   TEST_BRANCH,
   TEST_FAMILY_A,
   TEST_FAMILY_B,
   TEST_GITHUB_URL,
   TEST_IMPLEMENTER_AGENT,
   TEST_ISSUE_URL,
+  TEST_OTHER_AUTHOR,
+  TEST_OTHER_TASK_REF,
   TEST_RELEASE_BRANCH,
   TEST_REPO_LABEL,
   TEST_REVIEWER_AGENT,
@@ -35,6 +49,7 @@ import {
   TEST_SHA_A,
   TEST_SHA_B,
   TEST_TEMP_PREFIX,
+  TEST_TODO_ID_1,
 } from "./constants"
 import { fail, ok, type RecordedCommand } from "./helpers"
 
@@ -44,13 +59,22 @@ interface DiffFixture {
   unified: string
 }
 
+interface FakeIssueComment {
+  id: number
+  author: string
+  body: string
+}
+
 interface FakeForgeState {
   issueState: string
   issueTitle: string
   issueLabels: string[]
   issueBody: string
   issueAuthor: string
+  closedIssues: Array<{ target: string; comment?: string }>
   failIssueView?: boolean
+  failIssueComment?: boolean
+  failIssueClose?: boolean
   prNumber: number
   prState: "OPEN" | "CLOSED" | "MERGED"
   prLabels: string[]
@@ -64,6 +88,8 @@ interface FakeForgeState {
   dirty: boolean
   diff: DiffFixture
   localBranchExists: boolean
+  nextCommentId: number
+  issueCommentRecords: FakeIssueComment[]
   issueComments: string[]
   prComments: string[]
   commands: RecordedCommand[]
@@ -71,12 +97,18 @@ interface FakeForgeState {
 
 class MemoryStorage implements KeyValueStorage {
   private readonly values = new Map<string, unknown>()
+  failNextSet?: Error
 
   async get(key: string): Promise<unknown> {
     return this.values.get(key)
   }
 
   async set(key: string, value: unknown): Promise<void> {
+    if (this.failNextSet) {
+      const error = this.failNextSet
+      this.failNextSet = undefined
+      throw error
+    }
     this.values.set(key, value)
   }
 }
@@ -88,7 +120,7 @@ function buildFakeForge(
 ): CommandRunner {
   return async (command, args, options) => {
     state.commands.push({ command, args, cwd: options?.cwd })
-    if (command === "git") return handleGit(sourceRepo, remoteUrl, state, args)
+    if (command === "git") return handleGit(sourceRepo, remoteUrl, state, args, options?.cwd)
     if (command === "gh") return handleGithub(args, state)
     return fail(`unexpected command ${command}`)
   }
@@ -99,8 +131,12 @@ function handleGit(
   remoteUrl: string | undefined,
   state: FakeForgeState,
   args: readonly string[],
+  cwd?: string,
 ): CommandResult {
-  if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return ok(`${sourceRepo}\n`)
+  if (args[0] === "rev-parse" && args[1] === "--show-toplevel") {
+    const repo = cwd && !cwd.startsWith(sourceRepo) && existsSync(cwd) ? cwd : sourceRepo
+    return ok(`${repo}\n`)
+  }
   if (args[0] === "remote" && args[1] === "get-url") {
     return remoteUrl === undefined ? fail("no origin") : ok(`${remoteUrl}\n`)
   }
@@ -140,6 +176,35 @@ function handleGit(
 }
 
 function handleGithub(args: readonly string[], state: FakeForgeState): CommandResult {
+  if (args[0] === FORGE_API && args[1] === FORGE_API_USER_ENDPOINT) {
+    return ok(JSON.stringify({ login: TEST_BOT_AUTHOR }))
+  }
+  if (args[0] === FORGE_API && args[1] === FLAG_PAGINATE) {
+    const endpoint = args[3] ?? ""
+    const records = endpoint.includes("/issues/42/") ? state.issueCommentRecords : []
+    return ok(
+      JSON.stringify([
+        records.map((entry) => ({
+          id: entry.id,
+          user: { login: entry.author },
+          body: entry.body,
+        })),
+      ]),
+    )
+  }
+  if (args[0] === FORGE_API && args[2] === HTTP_METHOD_PATCH) {
+    const id = Number((args[3] ?? "").split("/").pop())
+    const fieldIndex = args.indexOf(ARG_RAW_FIELD)
+    const rawField = fieldIndex >= 0 ? (args[fieldIndex + 1] ?? "") : ""
+    const body = rawField.startsWith(GITHUB_API_BODY_FIELD_PREFIX)
+      ? rawField.slice(GITHUB_API_BODY_FIELD_PREFIX.length)
+      : rawField
+    const target = state.issueCommentRecords.find((entry) => entry.id === id)
+    if (!target) return fail(`comment ${id} not found`)
+    target.body = body
+    state.issueComments = state.issueCommentRecords.map((entry) => entry.body)
+    return ok(JSON.stringify({ id: target.id }))
+  }
   if (args[0] === "issue" && args[1] === "view") {
     if (state.failIssueView) return fail("network down")
     return ok(
@@ -153,7 +218,23 @@ function handleGithub(args: readonly string[], state: FakeForgeState): CommandRe
     )
   }
   if (args[0] === "issue" && args[1] === "comment") {
-    state.issueComments.push(args[4] ?? "")
+    if (state.failIssueComment) return fail("comment failed")
+    const bodyIndex = args.indexOf("--body")
+    const body = bodyIndex >= 0 ? (args[bodyIndex + 1] ?? "") : ""
+    if ((args[2] ?? "").includes("42")) {
+      state.issueCommentRecords.push({ id: state.nextCommentId++, author: TEST_BOT_AUTHOR, body })
+      state.issueComments = state.issueCommentRecords.map((entry) => entry.body)
+    }
+    return ok("")
+  }
+  if (args[0] === "issue" && args[1] === "close") {
+    if (state.failIssueClose) return fail("close failed")
+    const commentIndex = args.indexOf("--comment")
+    state.closedIssues.push({
+      target: args[2] ?? "",
+      comment: commentIndex >= 0 ? args[commentIndex + 1] : undefined,
+    })
+    state.issueState = "CLOSED"
     return ok("")
   }
   if (args[0] === "pr" && args[1] === "create") {
@@ -211,6 +292,7 @@ function createHarness(input: HarnessInput = {}) {
     issueLabels: [],
     issueBody: "Ship widget\n\n- [ ] Build widget",
     issueAuthor: "owner",
+    closedIssues: [],
     prNumber: 7,
     prState: "OPEN",
     prLabels: [],
@@ -227,6 +309,8 @@ function createHarness(input: HarnessInput = {}) {
       unified: "diff --git a/src/app.ts b/src/app.ts\n",
     },
     localBranchExists: false,
+    nextCommentId: 100,
+    issueCommentRecords: [],
     issueComments: [],
     prComments: [],
     commands: [],
@@ -241,7 +325,8 @@ function createHarness(input: HarnessInput = {}) {
       ...input.reviewers,
     },
   })
-  const store = new TaskStore(new MemoryStorage())
+  const storage = new MemoryStorage()
+  const store = new TaskStore(storage)
   const compactionCalls: string[] = []
   const service = new TaskService({
     options,
@@ -259,6 +344,7 @@ function createHarness(input: HarnessInput = {}) {
     root,
     sourceRepo,
     state,
+    storage,
     service,
     compactionCalls,
     cleanup: () => rmSync(root, { recursive: true, force: true }),
@@ -286,10 +372,14 @@ async function openAndReview(
   harness: ReturnType<typeof createHarness>,
   plan: string,
   sessionID = TEST_SESSION_ID,
+  todoIds?: string[],
 ): Promise<void> {
   await harness.service.plan({ plan }, { sessionID })
+  const state = await harness.service.loadState(sessionID)
+  const resolvedTodoIds =
+    todoIds ?? (state?.todos && state.todos.length > 0 ? [state.todos[0]!.id] : undefined)
   await harness.service.openPullRequest(
-    { title: "Add widget", body: "Implements widget" },
+    { title: "Add widget", body: "Implements widget", ...(resolvedTodoIds ? { todoIds: resolvedTodoIds } : {}) },
     { sessionID },
   )
 }
@@ -341,6 +431,8 @@ describe("task service happy path", () => {
       await startTask(h)
       const started = await h.service.loadState(TEST_SESSION_ID)
       expect(started?.stage).toBe(STAGE_STARTED)
+      expect(started?.worktrees).toEqual([])
+      expect(started?.todos?.map((todo) => todo.title)).toEqual(["Build widget"])
       expect(started?.issueSnapshot?.body).toBe("Ship widget\n\n- [ ] Build widget")
       expect(started?.issueSnapshot?.author).toBe("owner")
       await expect(startTask(h)).rejects.toThrow(/still active/)
@@ -348,13 +440,16 @@ describe("task service happy path", () => {
       const planned = await h.service.loadState(TEST_SESSION_ID)
       expect(planned?.stage).toBe(STAGE_PLANNED)
       expect(planned?.plan).toBe("Do the work")
-      expect(h.state.issueComments[0]).toBe("Auto-Plan\n\nDo the work")
+      expect(h.state.issueComments).toContain("Auto-Plan\n\nDo the work")
+      expect(
+        h.state.issueCommentRecords.filter((entry) => entry.body.startsWith(TASK_STATE_COMMENT_MARKER)),
+      ).toHaveLength(1)
       expect(planned?.worktrees[0]?.path).toBe(
         join(h.root, ".worktrees", TEST_BRANCH, "widget"),
       )
       expect(existsSync(planned!.worktrees[0]!.path)).toBe(true)
       await h.service.openPullRequest(
-        { title: "Add widget", body: "Implements widget" },
+        { title: "Add widget", body: "Implements widget", todoIds: [TEST_TODO_ID_1] },
         { sessionID: TEST_SESSION_ID },
       )
       const reviewing = await h.service.loadState(TEST_SESSION_ID)
@@ -385,13 +480,15 @@ describe("task service happy path", () => {
       h.state.localBranchExists = true
       const merged = await h.service.merge({ sessionID: TEST_SESSION_ID })
       expect(merged).toContain("Stage: planned")
-      expect(h.compactionCalls).toEqual([])
+      expect(h.compactionCalls).toEqual([TEST_SESSION_ID])
       expect((await h.service.loadState(TEST_SESSION_ID))?.pullRequests[0]?.state).toBe("merged")
       expect(h.state.prState).toBe("MERGED")
       h.state.issueBody = "Ship widget\n\n- [x] Build widget"
       const finish = await h.service.finish({ sessionID: TEST_SESSION_ID })
       expect(finish).toContain("Stage: finished")
       expect((await h.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
+      expect(h.state.issueState).toBe("CLOSED")
+      expect(h.state.closedIssues).toHaveLength(1)
       expect(h.state.localBranchExists).toBe(false)
       expect(existsSync(join(h.root, ".worktrees", TEST_BRANCH, "widget"))).toBe(false)
       expect(await h.service.status({ sessionID: TEST_SESSION_ID })).toContain(
@@ -402,13 +499,22 @@ describe("task service happy path", () => {
     }
   })
 
-  test("requests compaction after merge when autoCompact is enabled", async () => {
-    const harness = await createApprovedHarness({ task: { autoCompact: true } })
+  test("requests compaction after merge unless both autoCompact and deterministicTruncation are disabled", async () => {
+    const enabled = await createApprovedHarness({ task: { autoCompact: true } })
     try {
-      await harness.service.merge({ sessionID: TEST_SESSION_ID })
-      expect(harness.compactionCalls).toEqual([TEST_SESSION_ID])
+      await enabled.service.merge({ sessionID: TEST_SESSION_ID })
+      expect(enabled.compactionCalls).toEqual([TEST_SESSION_ID])
     } finally {
-      harness.cleanup()
+      enabled.cleanup()
+    }
+    const disabled = await createApprovedHarness({
+      task: { autoCompact: false, deterministicTruncation: false },
+    })
+    try {
+      await disabled.service.merge({ sessionID: TEST_SESSION_ID })
+      expect(disabled.compactionCalls).toEqual([])
+    } finally {
+      disabled.cleanup()
     }
   })
 
@@ -462,6 +568,8 @@ describe("task service happy path", () => {
     })
     try {
       await startLocalTask(harness)
+      expect(harness.state.commands.some((command) => command.args[0] === "worktree")).toBe(false)
+      await openAndReview(harness, "Local plan")
       const worktreeAdd = harness.state.commands.find(
         (command) =>
           command.command === "git" &&
@@ -470,7 +578,6 @@ describe("task service happy path", () => {
       )
       expect(worktreeAdd?.args[worktreeAdd.args.length - 1]).toBe("main")
       expect(harness.state.commands.some((command) => command.args[0] === "fetch")).toBe(false)
-      await openAndReview(harness, "Local plan")
       await harness.service.review(
         { verdict: VERDICT_APPROVE },
         { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
@@ -727,6 +834,10 @@ describe("task service finish", () => {
   test("preserves a branch when finish runs without a pull request", async () => {
     const harness = await createPlannedHarness()
     try {
+      await harness.service.todo(
+        { action: TODO_ACTION_UPDATE, id: TEST_TODO_ID_1, status: TODO_STATUS_DONE, evidence: "Completed locally" },
+        { sessionID: TEST_SESSION_ID },
+      )
       await expectPreservedBranchFinish(harness)
       expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_FINISHED)
     } finally {
@@ -802,7 +913,7 @@ describe("task service session isolation", () => {
       await openAndReview(harness, "Plan A")
 
       await harness.service.start(
-        { issue: TEST_ISSUE_URL, branch: "99-second-task", repos: [harness.sourceRepo] },
+        { issue: TEST_OTHER_TASK_REF, branch: "99-second-task", repos: [harness.sourceRepo] },
         { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
       )
       expect((await harness.service.loadState(TEST_SESSION_ID))?.branch).toBe(TEST_BRANCH)
@@ -842,8 +953,79 @@ describe("task service session isolation", () => {
     }
   })
 
-  test("rejects unimplemented stub inputs and methods before any side effects", async () => {
-    const harness = await createApprovedHarness()
+  test("enforces discussion mode, stub-PR gate, todos, notes, checkpoint, and manual mode", async () => {
+    const harness = createHarness({ task: { requirePlan: false } })
+    try {
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL, repos: [harness.sourceRepo] },
+        { sessionID: TEST_SESSION_ID, agent: "plan" },
+      )
+      const discussed = await harness.service.loadState(TEST_SESSION_ID)
+      expect(discussed?.stage).toBe(STAGE_STARTED)
+      expect(discussed?.worktrees).toEqual([])
+      await harness.service.note({ note: "Agreed on design" }, { sessionID: TEST_SESSION_ID, agent: "plan" })
+      await harness.service.checkpoint(
+        { note: "Pre-build checkpoint" },
+        { sessionID: TEST_SESSION_ID, agent: "plan" },
+      )
+      expect(harness.compactionCalls).toEqual([TEST_SESSION_ID])
+      await expect(
+        harness.service.plan({ plan: "Blocked" }, { sessionID: TEST_SESSION_ID, agent: "plan" }),
+      ).rejects.toThrow(/discussion mode/)
+
+      await harness.service.plan(
+        {
+          plan: "Stubs first, then impl",
+          repos: [harness.sourceRepo],
+          todos: [{ title: "Merge API stubs", kind: TODO_KIND_STUB }, "Implement service"],
+        },
+        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const planned = await harness.service.loadState(TEST_SESSION_ID)
+      const stubTodo = planned?.todos?.find((todo) => todo.kind === TODO_KIND_STUB)
+      expect(stubTodo?.id).toBe("T2")
+
+      // Non-stub PR is refused BEFORE pushing or creating a remote PR while a stub todo is pending.
+      await expect(
+        harness.service.openPullRequest(
+          { title: "Impl first", body: "Too early", todoIds: [TEST_TODO_ID_1] },
+          { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+        ),
+      ).rejects.toThrow(/while stub todos remain unmerged/)
+      expect(harness.state.commands.some((c) => c.command === "git" && c.args[0] === "push")).toBe(false)
+
+      await harness.service.openPullRequest(
+        { title: "Stub PR", body: "Stubs", todoIds: [stubTodo!.id] },
+        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+      )
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "Stubs ok", followups: ["Add edge test"] },
+        { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+      )
+      await harness.service.setManualMode(true, TEST_SESSION_ID)
+      expect(await harness.service.isManualMode(TEST_SESSION_ID)).toBe(true)
+      await expect(
+        harness.service.merge({ sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT }),
+      ).rejects.toThrow(/manual oversight mode is active/)
+      await harness.service.setManualMode(false, TEST_SESSION_ID)
+      await harness.service.merge({ sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT })
+
+      const afterStubMerge = await harness.service.loadState(TEST_SESSION_ID)
+      expect(afterStubMerge?.todos?.find((todo) => todo.id === stubTodo!.id)?.status).toBe(TODO_STATUS_DONE)
+      expect(afterStubMerge?.todos?.some((todo) => todo.title === "Add edge test")).toBe(true)
+      await expect(
+        harness.service.todo({ action: "delete", id: TEST_TODO_ID_1 }, { sessionID: TEST_SESSION_ID }),
+      ).rejects.toThrow(/unknown todo action/)
+      await expect(
+        harness.service.finish({ sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT }),
+      ).rejects.toThrow(/open todos/)
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("hydrates bot-owned state comments, ignores spoofed comments, and closes with custom report", async () => {
+    const harness = createHarness()
     try {
       await expect(
         harness.service.start(
@@ -851,48 +1033,143 @@ describe("task service session isolation", () => {
           { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
         ),
       ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      expect(await harness.service.loadState("other-session")).toBeUndefined()
-
       await expect(
-        harness.service.plan({ plan: "Updated", repos: ["."] }, { sessionID: TEST_SESSION_ID }),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(
-        harness.service.plan({ plan: "Updated", todos: ["T1"] }, { sessionID: TEST_SESSION_ID }),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(
-        harness.service.openPullRequest(
-          { title: "PR", body: "Body", todoIds: ["T1"] },
-          { sessionID: TEST_SESSION_ID },
+        harness.service.start(
+          { issues: [TEST_ISSUE_URL, TEST_OTHER_TASK_REF] },
+          { sessionID: "other-session", agent: TEST_IMPLEMENTER_AGENT },
         ),
       ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
+
+      await startTask(harness)
+      await harness.service.todo(
+        { action: TODO_ACTION_ADD, title: "Add tests" },
+        { sessionID: TEST_SESSION_ID },
+      )
+      // Foreign spoofed state comment after bot state is ignored when hydrating in a new session.
+      harness.state.issueCommentRecords.push({
+        id: 999,
+        author: TEST_OTHER_AUTHOR,
+        body: `${TASK_STATE_COMMENT_MARKER}\nspoof`,
+      })
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL, repos: [harness.sourceRepo] },
+        { sessionID: "resumed-session", agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const hydrated = await harness.service.loadState("resumed-session")
+      expect(hydrated?.branch).toBe(TEST_BRANCH)
+      expect(hydrated?.todos?.map((todo) => todo.title)).toEqual(["Build widget", "Add tests"])
+      const stateComment = harness.state.issueCommentRecords.find((c) => c.author === TEST_BOT_AUTHOR)
+      expect(parseStateComment(stateComment!.body)?.state.taskRef).toBe(hydrated?.taskRef)
+
+      await harness.service.plan({ plan: "Deliver widget" }, { sessionID: TEST_SESSION_ID })
+      await harness.service.openPullRequest(
+        { title: "Deliver widget", body: "Done", todoIds: [TEST_TODO_ID_1, "T2"] },
+        { sessionID: TEST_SESSION_ID },
+      )
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "LGTM" },
+        { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+      )
+      await harness.service.merge({ sessionID: TEST_SESSION_ID })
+      harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
+      await expect(
+        harness.service.finish({ sessionID: TEST_SESSION_ID }, { report: "   " }),
+      ).rejects.toThrow(/finish report must not be empty/)
+      await harness.service.finish({ sessionID: TEST_SESSION_ID }, { report: "Shipped cleanly" })
+      expect(harness.state.closedIssues).toEqual([{ target: TEST_ISSUE_URL, comment: "Shipped cleanly" }])
+    } finally {
+      harness.cleanup()
+    }
+  })
+
+  test("preserves implementer family, manual oversight, planned repos, plan rollback, and finish retry", async () => {
+    const harness = createHarness()
+    try {
+      const extraRepo = join(harness.root, "extra-repo")
+      mkdirSync(extraRepo, { recursive: true })
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL, repos: [extraRepo] },
+        { sessionID: TEST_SESSION_ID, agent: TEST_IMPLEMENTER_AGENT },
+      )
+      await harness.service.setManualMode(true, TEST_SESSION_ID)
+      // Hydrate into a session with a stale stored manual=false and a different model family.
+      await harness.service.setManualMode(false, "resumed-session")
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL },
+        { sessionID: "resumed-session", agent: TEST_REVIEWER_AGENT },
+      )
+      const resumed = await harness.service.loadState("resumed-session")
+      expect(resumed?.implementerFamily).toBe(TEST_FAMILY_A)
+      expect(resumed?.manualMode).toBe(true)
+      expect(resumed?.plannedRepos).toEqual([extraRepo])
+
+      // Plan failure rolls back newly created worktrees and local branches so retry succeeds.
+      harness.state.failIssueComment = true
+      harness.state.localBranchExists = true
+      await expect(
+        harness.service.plan({ plan: "Roll me back" }, { sessionID: "resumed-session" }),
+      ).rejects.toThrow(/comment failed/)
+      expect(existsSync(join(harness.root, ".worktrees", TEST_BRANCH, "extra-repo"))).toBe(false)
+      expect(harness.state.localBranchExists).toBe(false)
+      expect((await harness.service.loadState("resumed-session"))?.stage).toBe(STAGE_STARTED)
+
+      // If local save fails AFTER remote state sync, worktrees remain on disk so a fresh session hydrates intact paths.
+      harness.state.failIssueComment = false
+      harness.storage.failNextSet = new Error("disk full")
+      await expect(
+        harness.service.plan({ plan: "Persisted repo plan" }, { sessionID: "resumed-session" }),
+      ).rejects.toThrow(/disk full/)
+      const expectedWorktree = join(harness.root, ".worktrees", TEST_BRANCH, "extra-repo")
+      expect(existsSync(expectedWorktree)).toBe(true)
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL },
+        { sessionID: "after-plan-crash", agent: TEST_REVIEWER_AGENT },
+      )
+      const planned = await harness.service.loadState("after-plan-crash")
+      expect(planned?.stage).toBe(STAGE_PLANNED)
+      expect(planned?.worktrees[0]?.sourceRepo).toBe(extraRepo)
+      expect(planned?.worktrees[0]?.path).toBe(expectedWorktree)
+      expect(planned?.plannedRepos).toBeUndefined()
+
+      await harness.service.openPullRequest(
+        { title: "Widget PR", body: "Done", todoIds: [TEST_TODO_ID_1] },
+        { sessionID: "after-plan-crash" },
+      )
+      // Original implementer still cannot approve their own PR after different-family hydration.
       await expect(
         harness.service.review(
-          { verdict: VERDICT_APPROVE, followups: ["Add tests"] },
-          { sessionID: TEST_SESSION_ID, agent: TEST_REVIEWER_AGENT },
+          { verdict: VERDICT_APPROVE, findings: "Self" },
+          { sessionID: "after-plan-crash", agent: TEST_IMPLEMENTER_AGENT },
         ),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-
-      await mergeAndMarkChecklistDone(harness)
-      await expect(
-        harness.service.finish({ sessionID: TEST_SESSION_ID }, { report: "Final report" }),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      expect((await harness.service.loadState(TEST_SESSION_ID))?.stage).toBe(STAGE_PLANNED)
-
-      await expect(
-        harness.service.todo({ action: TODO_ACTION_ADD, title: "Follow up" }, { sessionID: TEST_SESSION_ID }),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(
-        harness.service.note({ note: "Remember this" }, { sessionID: TEST_SESSION_ID }),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(
-        harness.service.checkpoint({ note: "Before truncate" }, { sessionID: TEST_SESSION_ID }),
-      ).rejects.toThrow(NOT_IMPLEMENTED_MESSAGE)
-      await expect(harness.service.setManualMode(true, TEST_SESSION_ID)).rejects.toThrow(
-        NOT_IMPLEMENTED_MESSAGE,
+      ).rejects.toThrow(/matches implementer family/)
+      await harness.service.review(
+        { verdict: VERDICT_APPROVE, findings: "Independent" },
+        { sessionID: "after-plan-crash", agent: TEST_REVIEWER_AGENT },
       )
-      await expect(harness.service.isManualMode(TEST_SESSION_ID)).rejects.toThrow(
-        NOT_IMPLEMENTED_MESSAGE,
+      // Hydrated manual mode refuses merge despite prior session's manual=false preference.
+      await expect(harness.service.merge({ sessionID: "after-plan-crash" })).rejects.toThrow(
+        /manual oversight mode is active/,
       )
+      await harness.service.setManualMode(false, "after-plan-crash")
+      await harness.service.merge({ sessionID: "after-plan-crash" })
+
+      // Finish failure on closeIssue keeps BOTH local and remote state in planned so fresh hydration preserves history.
+      harness.state.issueBody = "Ship widget\n\n- [x] Build widget"
+      harness.state.failIssueClose = true
+      await expect(harness.service.finish({ sessionID: "after-plan-crash" })).rejects.toThrow(/close failed/)
+      expect((await harness.service.loadState("after-plan-crash"))?.stage).toBe(STAGE_PLANNED)
+      await harness.service.start(
+        { issue: TEST_ISSUE_URL },
+        { sessionID: "after-close-fail", agent: TEST_IMPLEMENTER_AGENT },
+      )
+      const hydratedAfterCloseFail = await harness.service.loadState("after-close-fail")
+      expect(hydratedAfterCloseFail?.stage).toBe(STAGE_PLANNED)
+      expect(hydratedAfterCloseFail?.pullRequests).toHaveLength(1)
+      expect(hydratedAfterCloseFail?.todos?.[0]?.status).toBe(TODO_STATUS_DONE)
+
+      harness.state.failIssueClose = false
+      await harness.service.finish({ sessionID: "after-close-fail" })
+      expect((await harness.service.loadState("after-close-fail"))?.stage).toBe(STAGE_FINISHED)
     } finally {
       harness.cleanup()
     }

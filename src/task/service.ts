@@ -2,6 +2,8 @@ import { existsSync } from "node:fs"
 import { basename, resolve } from "node:path"
 import type { CommandRunner } from "../command"
 import {
+  FORGE_API,
+  FORGE_API_USER_ENDPOINT,
   FORGE_AUTO,
   FORGE_GITEA,
   FORGE_GITHUB,
@@ -12,6 +14,19 @@ import {
   SHA_PATTERN,
   STAGE_APPROVED,
   STAGE_FINISHED,
+  STAGE_PLANNED,
+  STAGE_STARTED,
+  TASK_STATE_COMMENT_MARKER,
+  TODO_ACTION_ADD,
+  TODO_ACTION_UPDATE,
+  TODO_ID_PREFIX,
+  TODO_KIND_IMPL,
+  TODO_KIND_STUB,
+  TODO_SOURCE_ISSUE,
+  TODO_SOURCE_PLAN,
+  TODO_SOURCE_REVIEW,
+  TODO_STATUS_DONE,
+  TODO_STATUS_PENDING,
   TOOL_NAMES,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
@@ -21,6 +36,7 @@ import { HarnessError } from "../errors"
 import type { HarnessOptions } from "../options"
 import {
   createForge,
+  normalizeIssueAuthor,
   parseTaskRef,
   type CreateIssueInput,
   type Forge,
@@ -66,26 +82,38 @@ import {
   parseNumstat,
   parseRemoteRepo,
 } from "./policy"
+import { findLatestStateComment, formatStateComment, isStateCommentBody } from "./state-comment"
 import type { ResolvedTask, TaskStore } from "./store"
 import {
   applyEdit,
   applyFinished,
+  applyManualMode,
   applyMerged,
+  applyNote,
   applyOpenedPullRequest,
-  applyPlan,
   applyPullRequestHead,
+  applyReplan,
   applyReview,
+  applyTodoAdd,
+  applyTodoUpdate,
   assertCanFinish,
   assertCanOpenPullRequest,
   createTaskState,
   getActivePullRequest,
   getApprovalBlocker,
   getNextStep,
+  getOpenTodos,
   getReviewablePullRequest,
+  hasPendingStubTodos,
+  type AddTodoInput,
   type IssueSnapshot,
   type PullRequestState,
   type ReviewState,
   type TaskState,
+  type TaskTodo,
+  type TodoKind,
+  type TodoSource,
+  type TodoStatus,
   type Verdict,
   type WorktreeState,
 } from "./workflow"
@@ -98,6 +126,7 @@ export interface TaskServiceDeps {
   workspaceRoot: string
   getSessionFamily?: (sessionID: string) => string | undefined | Promise<string | undefined>
   getParentSessionID?: (sessionID: string) => Promise<string | undefined>
+  getForgeAuthor?: (forge: string, cwd: string) => string | undefined | Promise<string | undefined>
   compactSession?: (sessionID: string) => Promise<void>
   now?: () => string
 }
@@ -127,6 +156,7 @@ export interface TaskCallContext {
 
 export interface StartInput {
   issue?: string
+  issues?: string[]
   create?: CreateIssueInput
   branch?: string
   repos?: string[]
@@ -140,7 +170,7 @@ export interface StartContext {
 export interface PlanInput {
   plan: string
   repos?: string[]
-  todos?: string[]
+  todos?: ReadonlyArray<string | AddTodoInput>
 }
 
 /** Input for adding or updating a first-class task todo item. */
@@ -149,6 +179,7 @@ export interface TodoInput {
   id?: string
   title?: string
   source?: string
+  kind?: string
   status?: string
   evidence?: string
   blockedBy?: string
@@ -297,16 +328,99 @@ function resolveBranch(inputBranch: string | undefined, issue: IssueTarget): str
   return branch
 }
 
+function isDiscussionAgent(agent: string | undefined, discussionAgents: readonly string[]): boolean {
+  if (!agent) return false
+  const normalized = agent.trim().toLowerCase()
+  return discussionAgents.some((candidate) => candidate.trim().toLowerCase() === normalized)
+}
+
+function seedTodosFromSnapshot(snapshot: IssueSnapshot | undefined): TaskTodo[] {
+  if (!snapshot) return []
+  const todos: TaskTodo[] = []
+  const seen = new Set<string>()
+  for (const item of getUncheckedChecklistItems(snapshot.body)) {
+    const normalized = item.trim().toLowerCase().replace(/\s+/g, " ")
+    if (normalized.length === 0 || seen.has(normalized)) continue
+    seen.add(normalized)
+    todos.push({
+      id: `${TODO_ID_PREFIX}${todos.length + 1}`,
+      title: item.trim(),
+      status: TODO_STATUS_PENDING,
+      source: TODO_SOURCE_ISSUE,
+      kind: TODO_KIND_IMPL,
+    })
+  }
+  return todos
+}
+
+function normalizePlanTodos(todos: PlanInput["todos"]): AddTodoInput[] {
+  if (!todos) return []
+  return todos.map((item) =>
+    typeof item === "string"
+      ? { title: item, source: TODO_SOURCE_PLAN, kind: TODO_KIND_IMPL }
+      : { source: TODO_SOURCE_PLAN, ...item },
+  )
+}
+
+function toWorktreeStates(created: ReadonlyArray<{ spec: RepoSpec; path: string }>): WorktreeState[] {
+  return created.map(({ spec, path }) => ({
+    repo: spec.repoLabel,
+    path,
+    sourceRepo: spec.sourceRepo,
+    forge: spec.forge,
+  }))
+}
+
+function formatFinishReport(state: TaskState): string {
+  const lines = [`Completed task ${state.taskRef} on branch \`${state.branch}\`.`]
+  const mergedPrs = state.pullRequests.filter((pr) => pr.state === "merged")
+  if (mergedPrs.length > 0) {
+    lines.push("", "### Merged Pull Requests")
+    for (const pr of mergedPrs) {
+      lines.push(`- ${pr.key}${pr.url ? ` (${pr.url})` : ""} at \`${pr.headSHA.slice(0, 12)}\``)
+    }
+  }
+  const todos = state.todos ?? []
+  if (todos.length > 0) {
+    lines.push("", "### Completed Todos")
+    for (const todo of todos) {
+      lines.push(`- [x] ${todo.id}: ${todo.title}${todo.evidence ? ` — ${todo.evidence}` : ""}`)
+    }
+  }
+  return lines.join("\n")
+}
+
 function formatTaskSummary(state: TaskState): string {
   const lines = [
     `Task: ${state.taskRef} (issue forge: ${state.issueForge})`,
     `Stage: ${state.stage}`,
     `Branch: ${state.branch}`,
+    `Manual oversight: ${state.manualMode ? "on" : "off"}`,
   ]
-  for (const worktree of state.worktrees) {
-    lines.push(`Worktree: ${worktree.repo} [${worktree.forge}] ${worktree.path}`)
+  if (state.relatedIssues && state.relatedIssues.length > 0) {
+    lines.push(`Related issues: ${state.relatedIssues.map((issue) => issue.taskRef).join(", ")}`)
+  }
+  if (state.worktrees.length === 0) {
+    lines.push("Worktrees: none (created at plan)")
+  } else {
+    for (const worktree of state.worktrees) {
+      lines.push(`Worktree: ${worktree.repo} [${worktree.forge}] ${worktree.path}`)
+    }
   }
   lines.push(`Plan: ${state.plan === undefined ? "missing" : "recorded"}`)
+  const todos = state.todos ?? []
+  if (todos.length > 0) {
+    const open = getOpenTodos(state)
+    const stubHint = hasPendingStubTodos(state) ? " [stub PR pending]" : ""
+    lines.push(`Todos: ${todos.length - open.length}/${todos.length} done${stubHint}`)
+    for (const todo of todos) {
+      const kindTag = todo.kind === TODO_KIND_STUB ? " [stub]" : ""
+      lines.push(`  - ${todo.id}${kindTag} [${todo.status}] ${todo.title}`)
+    }
+  }
+  if (state.notes && state.notes.length > 0) {
+    lines.push(`Notes: ${state.notes.length} recorded`)
+  }
   if (state.pullRequests.length === 0) {
     lines.push("Pull requests: none")
   } else {
@@ -325,11 +439,19 @@ function formatTaskSummary(state: TaskState): string {
 
 /** Concise task state injected into session instructions so the model sees the active gates. */
 export function formatInstructionEntry(state: TaskState): string {
-  const worktrees = state.worktrees.map((worktree) => `${worktree.repo} at ${worktree.path}`).join(", ")
+  const worktrees =
+    state.worktrees.length > 0
+      ? state.worktrees.map((worktree) => `${worktree.repo} at ${worktree.path}`).join(", ")
+      : "none"
   return `Active task ${state.taskRef} in stage ${state.stage}; branch ${state.branch}; worktrees: ${worktrees}. Next: ${getNextStep(state)}`
 }
 
 function findTargetWorktree(state: TaskState, repo: string | undefined, workspaceRoot: string): WorktreeState {
+  if (state.worktrees.length === 0) {
+    throw new HarnessError(
+      `task ${state.taskRef} has no worktrees; call ${fullToolName(TOOL_NAMES.taskPlan)} first`,
+    )
+  }
   if (repo === undefined) return state.worktrees[0]
   const resolved = resolve(workspaceRoot, repo)
   const worktree = state.worktrees.find(
@@ -362,6 +484,7 @@ export class TaskService {
   private readonly workspaceRoot: string
   private readonly getSessionFamily?: (sessionID: string) => string | undefined | Promise<string | undefined>
   private readonly getParentSessionID?: (sessionID: string) => Promise<string | undefined>
+  private readonly getForgeAuthor?: (forge: string, cwd: string) => string | undefined | Promise<string | undefined>
   private readonly compactSession?: (sessionID: string) => Promise<void>
   private readonly now: () => string
 
@@ -372,6 +495,7 @@ export class TaskService {
     this.workspaceRoot = deps.workspaceRoot
     this.getSessionFamily = deps.getSessionFamily
     this.getParentSessionID = deps.getParentSessionID
+    this.getForgeAuthor = deps.getForgeAuthor
     this.compactSession = deps.compactSession
     this.now = deps.now ?? (() => new Date().toISOString())
   }
@@ -389,7 +513,9 @@ export class TaskService {
   }
 
   async start(input: StartInput, context: StartContext): Promise<string> {
-    if (input.create !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    if (input.create !== undefined || input.issues !== undefined) {
+      throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    }
     const existing = await this.store.load(context.sessionID)
     if (existing && existing.stage !== STAGE_FINISHED) {
       throw new HarnessError(
@@ -408,50 +534,133 @@ export class TaskService {
       input.issue,
       now,
     )
+    const sessionManualMode = await this.store.loadManualMode(context.sessionID)
+    const discussion = isDiscussionAgent(context.agent, this.options.task.discussionAgents)
+    const family = discussion ? undefined : await this.resolveFamily(context.agent, context.sessionID)
+    const hydrated = await this.hydrateFromIssue(issue)
+    if (hydrated) {
+      if (input.branch !== undefined && input.branch !== hydrated.branch) {
+        throw new HarnessError(
+          `branch ${input.branch} conflicts with hydrated task branch ${hydrated.branch}`,
+        )
+      }
+      const nextManualMode =
+        hydrated.manualMode === true || sessionManualMode === true
+          ? true
+          : (sessionManualMode ?? hydrated.manualMode)
+      if (nextManualMode === true && sessionManualMode !== true) {
+        await this.store.saveManualMode(context.sessionID, true)
+      }
+      const nextPlannedRepos =
+        hydrated.worktrees.length === 0 && input.repos !== undefined
+          ? specs.map((spec) => spec.sourceRepo)
+          : hydrated.plannedRepos
+      const state: TaskState = {
+        ...hydrated,
+        issueSnapshot: hydrated.issueSnapshot ?? issue.issueSnapshot,
+        // Preserve recorded implementer family across hydration so the original author cannot review their own PR.
+        implementerFamily: hydrated.implementerFamily ?? family,
+        manualMode: nextManualMode,
+        ...(nextPlannedRepos !== undefined ? { plannedRepos: nextPlannedRepos } : {}),
+        updatedAt: now,
+      }
+      await this.store.save(state, context.sessionID)
+      const reposChanged = JSON.stringify(nextPlannedRepos) !== JSON.stringify(hydrated.plannedRepos)
+      if (nextManualMode !== hydrated.manualMode || reposChanged) await this.syncStateComment(state)
+      return formatTaskSummary(state)
+    }
     const branch = resolveBranch(input.branch, issue)
-    const created = await this.createWorktrees(specs, branch)
-    const worktrees: WorktreeState[] = created.map(({ spec, path }) => ({
-      repo: spec.repoLabel,
-      path,
-      sourceRepo: spec.sourceRepo,
-      forge: spec.forge,
-    }))
+    const deferWorktrees = this.options.task.requirePlan || discussion
+    const worktrees = deferWorktrees
+      ? []
+      : toWorktreeStates(await this.createWorktrees(specs, branch))
+    const plannedRepos =
+      deferWorktrees && input.repos !== undefined ? specs.map((spec) => spec.sourceRepo) : undefined
+    const seededTodos = seedTodosFromSnapshot(issue.issueSnapshot)
     const state = createTaskState({
       taskRef: issue.taskRef,
       issueForge: issue.issueForge,
       issueCwd: issue.issueCwd,
       branch,
       worktrees,
-      requirePlan: this.options.task.requirePlan,
+      plannedRepos,
+      requirePlan: deferWorktrees,
       issueSnapshot: issue.issueSnapshot,
-      implementerFamily: await this.resolveFamily(context.agent, context.sessionID),
+      implementerFamily: family,
+      todos: seededTodos.length > 0 ? seededTodos : undefined,
+      manualMode: sessionManualMode,
       now,
     })
     await this.store.save(state, context.sessionID)
+    await this.syncStateComment(state)
     return formatTaskSummary(state)
   }
 
   async plan(input: PlanInput, context?: TaskCallContext): Promise<string> {
-    if (input.repos !== undefined || input.todos !== undefined) {
-      throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
-    }
+    this.assertExecutionMode(context?.agent, "record a plan")
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
-    const updated = applyPlan(state, input.plan.trim(), this.now())
-    const comment = formatPlanComment(input.plan)
-    if (state.issueForge !== FORGE_LOCAL) {
-      const forge = createForge(state.issueForge, this.runner)
-      await forge.commentIssue(state.taskRef, comment, {
-        cwd: state.issueCwd,
-        binaries: this.options.binaries,
-      })
+    if (state.stage !== STAGE_STARTED && state.stage !== STAGE_PLANNED) {
+      throw new HarnessError(
+        `cannot record a plan in stage ${state.stage}; expected ${STAGE_STARTED} or ${STAGE_PLANNED}`,
+      )
     }
-    await this.store.save(updated, resolved.sessionID)
-    return formatTaskSummary(updated)
+    const trimmedPlan = input.plan.trim()
+    if (trimmedPlan.length === 0) throw new HarnessError("plan must not be empty")
+    if (input.repos !== undefined && input.repos.length === 0) {
+      throw new HarnessError("task plan requires at least one repository")
+    }
+    const planTodos = normalizePlanTodos(input.todos)
+    const targetRepoPaths =
+      input.repos !== undefined
+        ? input.repos
+        : state.worktrees.length === 0
+          ? (state.plannedRepos ?? [state.issueCwd || "."])
+          : []
+    const specs =
+      targetRepoPaths.length > 0
+        ? await resolveRepoSpecs(this.options, this.runner, this.workspaceRoot, targetRepoPaths)
+        : []
+    const existingSources = new Set(state.worktrees.map((worktree) => worktree.sourceRepo))
+    const missingSpecs = specs.filter((spec) => !existingSources.has(spec.sourceRepo))
+    const now = this.now()
+    const previewWorktrees = toWorktreeStates(
+      missingSpecs.map((spec) => ({ spec, path: this.resolveWorktreePath(spec, state.branch) })),
+    )
+    // Validate plan text, todos, stub-PR gate, and build family before mutating git worktrees.
+    applyReplan(state, trimmedPlan, previewWorktrees, planTodos, now)
+    const buildFamily =
+      state.implementerFamily === undefined && context?.agent && context?.sessionID
+        ? await this.resolveFamily(context.agent, context.sessionID)
+        : undefined
+    const created =
+      missingSpecs.length > 0 ? await this.createWorktrees(missingSpecs, state.branch) : []
+    let remoteSynced = false
+    try {
+      const replanned = applyReplan(state, trimmedPlan, toWorktreeStates(created), planTodos, now)
+      const updated: TaskState =
+        buildFamily !== undefined ? { ...replanned, implementerFamily: buildFamily } : replanned
+      const comment = formatPlanComment(input.plan)
+      if (state.issueForge !== FORGE_LOCAL) {
+        const forge = createForge(state.issueForge, this.runner)
+        await forge.commentIssue(state.taskRef, comment, {
+          cwd: state.issueCwd,
+          binaries: this.options.binaries,
+        })
+        await this.syncStateComment(updated)
+        remoteSynced = true
+      }
+      await this.store.save(updated, resolved.sessionID)
+      return formatTaskSummary(updated)
+    } catch (error) {
+      // Keep worktrees once remote durable state references them so a fresh session hydrates intact paths.
+      if (!remoteSynced) await this.rollbackWorktrees(created, state.branch)
+      throw error
+    }
   }
 
   async openPullRequest(input: OpenPullRequestInput, context?: TaskCallContext): Promise<string> {
-    if (input.todoIds !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    this.assertExecutionMode(context?.agent, "open a pull request")
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
     assertCanOpenPullRequest(state)
@@ -475,6 +684,26 @@ export class TaskService {
     if (parseNameStatus(diff.nameStatus).length === 0) {
       throw new HarnessError("no changes between base and HEAD; commit before opening a pull request")
     }
+    const todoIds = input.todoIds !== undefined ? [...input.todoIds] : undefined
+    const now = this.now()
+    const previewKey = `${worktree.repo}#${state.pullRequests.length + 1}`
+    // Enforce todo ID validation and stub-PR merge gate before pushing or opening a remote PR.
+    applyOpenedPullRequest(
+      state,
+      {
+        key: previewKey,
+        number: state.pullRequests.length + 1,
+        url: "",
+        forge: worktree.forge,
+        repo: worktree.repo,
+        worktreePath: worktree.path,
+        title,
+        headSHA: localHead,
+        state: "open",
+        ...(todoIds !== undefined ? { todoIds } : {}),
+      },
+      now,
+    )
     const body = formatPullRequestBody(input.body, state.taskRef)
     const forge = createForge(worktree.forge, this.runner)
     const callOptions: ForgeCallOptions = { cwd: worktree.path, binaries }
@@ -510,14 +739,16 @@ export class TaskService {
       title,
       headSHA,
       state: "open",
+      ...(todoIds !== undefined ? { todoIds } : {}),
     }
-    const updated = applyOpenedPullRequest(state, pullRequest, this.now())
+    const updated = applyOpenedPullRequest(state, pullRequest, now)
     await this.store.save(updated, resolved.sessionID)
+    await this.syncStateComment(updated)
     return formatTaskSummary(updated)
   }
 
   async review(input: ReviewInput, context: ReviewContext): Promise<string> {
-    if (input.followups !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    this.assertExecutionMode(context.agent, "review a pull request")
     const resolved = await this.requireResolved(context.sessionID)
     const state = resolved.state
     const pr = getReviewablePullRequest(state)
@@ -528,6 +759,11 @@ export class TaskService {
     if (input.verdict === VERDICT_CHANGES && findings.length === 0) {
       throw new HarnessError("a changes verdict needs findings")
     }
+    const followups = (input.followups ?? []).map((item) => {
+      const trimmed = item.trim()
+      if (trimmed.length === 0) throw new HarnessError("review followup must not be empty")
+      return trimmed
+    })
     const worktree = requireWorktreeForPullRequest(state, pr)
     const binaries = this.options.binaries
     const forge = createForge(pr.forge, this.runner)
@@ -545,7 +781,19 @@ export class TaskService {
       )
     }
     const liveIssue = state.issueSnapshot ? await this.loadLiveIssue(state) : undefined
-    const synced = applyPullRequestHead(state, pr.key, headSHA, this.now())
+    const now = this.now()
+    const synced = applyPullRequestHead(state, pr.key, headSHA, now)
+    const review: ReviewState = {
+      sha: headSHA,
+      reviewer: context.agent,
+      family,
+      verdict: input.verdict as Verdict,
+      findings: findings.length > 0 ? findings : undefined,
+    }
+    let updated = applyReview(synced, review, now)
+    for (const followup of followups) {
+      updated = applyTodoAdd(updated, { title: followup, source: TODO_SOURCE_REVIEW }, now)
+    }
     const comment = formatReviewComment({
       sha: headSHA,
       verdict: input.verdict,
@@ -557,21 +805,23 @@ export class TaskService {
         binaries,
       })
     }
-    const review: ReviewState = {
-      sha: headSHA,
-      reviewer: context.agent,
-      family,
-      verdict: input.verdict as Verdict,
-      findings: findings.length > 0 ? findings : undefined,
-    }
-    const updated = applyReview(synced, review, this.now())
     await this.store.save(updated, resolved.sessionID)
+    await this.syncStateComment(updated)
     return this.formatTaskWithSnapshot(updated, liveIssue)
   }
 
   async merge(context?: TaskCallContext): Promise<string> {
+    this.assertExecutionMode(context?.agent, "merge a pull request")
     const resolved = await this.requireResolved(context?.sessionID)
     let state = resolved.state
+    const ownerSessionID = resolved.sessionID ?? context?.sessionID
+    const storedManual = ownerSessionID ? await this.store.loadManualMode(ownerSessionID) : undefined
+    const manual = state.manualMode ?? storedManual ?? false
+    if (manual) {
+      throw new HarnessError(
+        "merge refused: manual oversight mode is active (/manual); hand off the approved pull request to the owner or disable manual mode",
+      )
+    }
     const pr = getActivePullRequest(state)
     if (!pr || pr.state !== "open") throw new HarnessError("no open pull request to merge")
     const worktree = requireWorktreeForPullRequest(state, pr)
@@ -587,6 +837,7 @@ export class TaskService {
     if (synced !== state) {
       state = synced
       await this.store.save(state, resolved.sessionID)
+      await this.syncStateComment(state)
     }
     const blocker = getApprovalBlocker(state, headSHA, this.options.task.requireReview)
     if (blocker) throw new HarnessError(`merge refused: ${blocker}`)
@@ -629,18 +880,27 @@ export class TaskService {
     }
     const updated = applyMerged(state, pr.key, now)
     await this.store.save(updated, resolved.sessionID)
-    if (this.options.task.autoCompact && context?.sessionID && this.compactSession) {
+    await this.syncStateComment(updated)
+    if (
+      (this.options.task.autoCompact || this.options.task.deterministicTruncation) &&
+      context?.sessionID &&
+      this.compactSession
+    ) {
       await this.compactSession(context.sessionID)
     }
     return formatTaskSummary(updated)
   }
 
   async finish(context?: TaskCallContext, input?: FinishInput): Promise<string> {
-    if (input?.report !== undefined) throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+    this.assertExecutionMode(context?.agent, "finish a task")
     const resolved = await this.requireResolved(context?.sessionID)
     const state = resolved.state
     assertCanFinish(state)
-    await this.checkIssueForFinish(state)
+    const explicitReport = input?.report?.trim()
+    if (input?.report !== undefined && !explicitReport) {
+      throw new HarnessError("finish report must not be empty")
+    }
+    const liveIssue = await this.checkIssueForFinish(state)
     const binaries = this.options.binaries
     const leftovers: string[] = []
     const preservedBranches: string[] = []
@@ -674,6 +934,19 @@ export class TaskService {
       }
     }
     const updated = applyFinished(state, this.now())
+    // Close the issue before marking remote state finished so a close failure never drops durable history.
+    if (
+      this.options.task.closeIssueOnFinish &&
+      updated.issueForge !== FORGE_LOCAL &&
+      liveIssue?.state !== "closed"
+    ) {
+      const forge = createForge(updated.issueForge, this.runner)
+      await forge.closeIssue(updated.taskRef, explicitReport ?? formatFinishReport(updated), {
+        cwd: updated.issueCwd,
+        binaries: this.options.binaries,
+      })
+    }
+    await this.syncStateComment(updated)
     await this.store.save(updated, resolved.sessionID)
     const lines = [formatTaskSummary(updated)]
     if (leftovers.length > 0) lines.push(`Left behind dirty worktrees: ${leftovers.join(", ")}`)
@@ -692,28 +965,88 @@ export class TaskService {
   }
 
   /** Adds a new todo or advances an existing todo's status. */
-  async todo(_input: TodoInput, _context?: TaskCallContext): Promise<string> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async todo(input: TodoInput, context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    const now = this.now()
+    let updated: TaskState
+    if (input.action === TODO_ACTION_ADD) {
+      if (input.title === undefined) throw new HarnessError("todo title is required for add")
+      updated = applyTodoAdd(
+        resolved.state,
+        {
+          title: input.title,
+          source: input.source as TodoSource | undefined,
+          kind: input.kind as TodoKind | undefined,
+          status: input.status as TodoStatus | undefined,
+          blockedBy: input.blockedBy,
+        },
+        now,
+      )
+    } else if (input.action === TODO_ACTION_UPDATE) {
+      if (input.id === undefined) throw new HarnessError("todo id is required for update")
+      if (input.status === undefined) throw new HarnessError("todo status is required for update")
+      updated = applyTodoUpdate(
+        resolved.state,
+        {
+          id: input.id,
+          status: input.status as TodoStatus,
+          evidence: input.evidence,
+          blockedBy: input.blockedBy,
+        },
+        now,
+      )
+    } else {
+      throw new HarnessError(
+        `unknown todo action: ${input.action}; expected ${TODO_ACTION_ADD} or ${TODO_ACTION_UPDATE}`,
+      )
+    }
+    await this.store.save(updated, resolved.sessionID)
+    await this.syncStateComment(updated)
+    return formatTaskSummary(updated)
   }
 
   /** Appends a durable agent note to task state and syncs the issue state comment. */
-  async note(_input: NoteInput, _context?: TaskCallContext): Promise<string> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async note(input: NoteInput, context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    const updated = applyNote(resolved.state, input.note, this.now())
+    await this.store.save(updated, resolved.sessionID)
+    await this.syncStateComment(updated)
+    return formatTaskSummary(updated)
   }
 
   /** Persists an optional note and triggers deterministic context truncation. */
-  async checkpoint(_input: CheckpointInput, _context?: TaskCallContext): Promise<string> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async checkpoint(input: CheckpointInput, context?: TaskCallContext): Promise<string> {
+    const resolved = await this.requireResolved(context?.sessionID)
+    let state = resolved.state
+    if (input.note !== undefined) {
+      state = applyNote(state, input.note, this.now())
+      await this.store.save(state, resolved.sessionID)
+    }
+    await this.syncStateComment(state)
+    if (context?.sessionID && this.compactSession) {
+      await this.compactSession(context.sessionID)
+    }
+    return formatTaskSummary(state)
   }
 
   /** Sets manual oversight mode on the active session and task state. */
-  async setManualMode(_enabled: boolean, _sessionID: string): Promise<string> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async setManualMode(enabled: boolean, sessionID: string): Promise<string> {
+    await this.store.saveManualMode(sessionID, enabled)
+    const resolved = await this.loadResolved(sessionID)
+    if (resolved && resolved.state.stage !== STAGE_FINISHED) {
+      const updated = applyManualMode(resolved.state, enabled, this.now())
+      await this.store.save(updated, resolved.sessionID)
+      await this.syncStateComment(updated)
+      return `Manual oversight mode is now ${enabled ? "on" : "off"}.\n${formatTaskSummary(updated)}`
+    }
+    return `Manual oversight mode is now ${enabled ? "on" : "off"}.`
   }
 
   /** Reports whether manual oversight mode is active for the given session. */
-  async isManualMode(_sessionID: string): Promise<boolean> {
-    throw new HarnessError(NOT_IMPLEMENTED_MESSAGE)
+  async isManualMode(sessionID: string): Promise<boolean> {
+    const stored = await this.store.loadManualMode(sessionID)
+    if (stored !== undefined) return stored
+    return (await this.loadState(sessionID))?.manualMode ?? false
   }
 
   private formatTaskWithSnapshot(state: TaskState, liveIssue?: ForgeIssue): string {
@@ -827,6 +1160,81 @@ export class TaskService {
     return resolved
   }
 
+  private assertExecutionMode(agent: string | undefined, action: string): void {
+    if (isDiscussionAgent(agent, this.options.task.discussionAgents)) {
+      throw new HarnessError(
+        `cannot ${action} in discussion mode (${agent}); switch to a build agent to execute`,
+      )
+    }
+  }
+
+  private resolveWorktreePath(spec: RepoSpec, branch: string): string {
+    return resolve(
+      this.workspaceRoot,
+      this.options.task.worktreeRoot,
+      branch,
+      basename(spec.sourceRepo),
+    )
+  }
+
+  private async resolveTrustedForgeAuthor(
+    issueForge: string,
+    issueCwd: string,
+  ): Promise<string | undefined> {
+    const configured = (await this.getForgeAuthor?.(issueForge, issueCwd))?.trim().toLowerCase()
+    if (configured) return configured
+    if (issueForge === FORGE_LOCAL) return undefined
+    const binary = issueForge === FORGE_GITEA ? this.options.binaries.gt : this.options.binaries.gh
+    const result = await this.runner(binary, [FORGE_API, FORGE_API_USER_ENDPOINT], { cwd: issueCwd })
+    if (result.exitCode !== 0) return undefined
+    try {
+      const login = normalizeIssueAuthor(JSON.parse(result.stdout)).toLowerCase()
+      return login.length > 0 ? login : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private async hydrateFromIssue(issue: IssueTarget): Promise<TaskState | undefined> {
+    if (issue.issueForge === FORGE_LOCAL) return undefined
+    const forge = createForge(issue.issueForge, this.runner)
+    const comments = await forge.listIssueComments(issue.taskRef, {
+      cwd: issue.issueCwd,
+      binaries: this.options.binaries,
+    })
+    const managed = comments.filter((comment) =>
+      isStateCommentBody(comment.body, TASK_STATE_COMMENT_MARKER),
+    )
+    if (managed.length === 0) return undefined
+    const owner = await this.resolveTrustedForgeAuthor(issue.issueForge, issue.issueCwd)
+    if (!owner) {
+      throw new HarnessError(
+        `cannot verify managed state comment ownership on ${issue.issueForge}; refusing to hydrate unverified state`,
+      )
+    }
+    const owned = managed.filter((comment) => comment.author.toLowerCase() === owner)
+    const parsed = findLatestStateComment(owned)
+    if (!parsed || parsed.state.stage === STAGE_FINISHED) return undefined
+    if (parsed.state.taskRef !== issue.taskRef) return undefined
+    return parsed.state
+  }
+
+  private async syncStateComment(state: TaskState): Promise<void> {
+    if (state.issueForge === FORGE_LOCAL) return
+    const forge = createForge(state.issueForge, this.runner)
+    const expectedAuthor = await this.getForgeAuthor?.(state.issueForge, state.issueCwd)
+    await forge.upsertStateComment(
+      state.taskRef,
+      TASK_STATE_COMMENT_MARKER,
+      formatStateComment(state),
+      {
+        cwd: state.issueCwd,
+        binaries: this.options.binaries,
+        expectedAuthor,
+      },
+    )
+  }
+
   private async loadLiveIssue(state: TaskState): Promise<ForgeIssue | undefined> {
     if (state.issueForge === FORGE_LOCAL) return undefined
     const forge = createForge(state.issueForge, this.runner)
@@ -836,22 +1244,45 @@ export class TaskService {
     })
   }
 
-  private async checkIssueForFinish(state: TaskState): Promise<void> {
-    if (state.issueForge === FORGE_LOCAL) return
+  private async checkIssueForFinish(state: TaskState): Promise<ForgeIssue | undefined> {
+    if (state.issueForge === FORGE_LOCAL) return undefined
     const liveIssue = await this.loadLiveIssue(state)
-    if (!liveIssue) return
+    if (!liveIssue) return undefined
     const unchecked = getUncheckedChecklistItems(liveIssue.body)
     if (unchecked.length > 0) {
       throw new HarnessError(
         `cannot finish: task issue ${state.taskRef} has unchecked checklist items: ${unchecked.join("; ")}`,
       )
     }
-    if (!state.issueSnapshot) return
-    const drift = getIssueSpecDrift(state.issueSnapshot, liveIssue)
-    if (drift.removedChecklistItems.length > 0) {
-      throw new HarnessError(
-        `cannot finish: task issue ${state.taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
-      )
+    if (state.issueSnapshot) {
+      const drift = getIssueSpecDrift(state.issueSnapshot, liveIssue)
+      if (drift.removedChecklistItems.length > 0) {
+        throw new HarnessError(
+          `cannot finish: task issue ${state.taskRef} dropped checklist items from the initial snapshot: ${drift.removedChecklistItems.join("; ")}`,
+        )
+      }
+    }
+    return liveIssue
+  }
+
+  private async rollbackWorktrees(
+    created: ReadonlyArray<{ spec: RepoSpec; path: string }>,
+    branch: string,
+  ): Promise<void> {
+    const binaries = this.options.binaries
+    for (const item of [...created].reverse()) {
+      try {
+        if (existsSync(item.path)) {
+          await removeWorktree(this.runner, binaries, item.spec.sourceRepo, item.path)
+        }
+        if (await doesLocalBranchExist(this.runner, binaries, item.spec.sourceRepo, branch)) {
+          await deleteLocalBranch(this.runner, binaries, item.spec.sourceRepo, branch)
+        }
+      } catch (rollbackError) {
+        console.warn(
+          `${LOG_PREFIX} rollback of ${item.path} failed: ${(rollbackError as Error).message}`,
+        )
+      }
     }
   }
 
@@ -863,12 +1294,7 @@ export class TaskService {
     const binaries = this.options.binaries
     try {
       for (const spec of specs) {
-        const worktreePath = resolve(
-          this.workspaceRoot,
-          this.options.task.worktreeRoot,
-          branch,
-          basename(spec.sourceRepo),
-        )
+        const worktreePath = this.resolveWorktreePath(spec, branch)
         const hasOrigin = spec.forge !== FORGE_LOCAL && spec.remoteUrl !== undefined
         if (hasOrigin) await fetchOrigin(this.runner, binaries, spec.sourceRepo)
         const baseRef = getBaseRef(hasOrigin, this.options.task.baseBranch)
@@ -877,20 +1303,7 @@ export class TaskService {
       }
       return created
     } catch (error) {
-      for (const item of created.reverse()) {
-        try {
-          if (existsSync(item.path)) {
-            await removeWorktree(this.runner, binaries, item.spec.sourceRepo, item.path)
-          }
-          if (await doesLocalBranchExist(this.runner, binaries, item.spec.sourceRepo, branch)) {
-            await deleteLocalBranch(this.runner, binaries, item.spec.sourceRepo, branch)
-          }
-        } catch (rollbackError) {
-          console.warn(
-            `${LOG_PREFIX} rollback of ${item.path} failed: ${(rollbackError as Error).message}`,
-          )
-        }
-      }
+      await this.rollbackWorktrees(created, branch)
       throw error
     }
   }
