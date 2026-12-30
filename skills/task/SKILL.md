@@ -57,10 +57,11 @@ Next: finish edge-case tests and open PR 2.
 - **Review:**
   - Every PR head gets a reviewer from a different model family than the implementer before merging or going to the owner; skip only when the owner exempts it.
   - If no reviewer from another family is available, stop and tell the owner.
-  - `otti_task_review` enforces family separation and surfaces the snapshotted initial issue spec plus any drift or removed checklist items.
+  - Before submitting a verdict, the reviewer inspects the snapshotted initial issue spec and any drift/removed checklist items via `otti_task_status` (and reads the original issue and its `Auto-Plan` comment directly).
+  - `otti_task_review` enforces family separation, posts the `Auto-Review: <full head SHA>` comment on non-local forges, records the verdict, and echoes the snapshot.
   - Move on only after the reviewer approves. Re-reviews resume the same reviewer session with only the fix range.
 - **Merge:**
-  - Merge approved PRs with `otti_task_merge` (direct `gh pr merge` / `gt pr merge` shell calls are blocked).
+  - Merge approved PRs with `otti_task_merge`, which runs the merge preflight (review approval, CI, diff policy, PR body, labels) and rejects direct `gh pr merge` / `gt pr merge` shell calls.
   - Protected/human paths and `needs-human` labels stay with the owner.
 - **Issue as state:**
   - Keep one checklist on the task issue, each item led by its state (`⚪ Queued`, `🔵 Working`, `🟡 Pending` automatic event such as CI, `🔴 Blocked` human action incl. owner merge, `🟢 Ready` usable, `✅ Done`), and the next step.
@@ -88,14 +89,15 @@ Next: finish edge-case tests and open PR 2.
 
 1. Stubs first when adding new files, types, or signatures (a granted worker gets the stub line from [worker.md](worker.md)); build PRs implement logic against merged stubs.
 2. Implement in the task worktrees; commit with `Refs TASK` (`Closes TASK` on the final PR only).
-3. Call `otti_task_open_pr` to push the branch, run the diff policy, open the PR, and move the task to reviewing.
-4. Brief a reviewer from another model family using [reviewer.md](reviewer.md). Have the reviewer inspect the original task issue and record its verdict via `otti_task_review` (and post the `Auto-Review: <full head SHA>` comment ending with `VERDICT: APPROVE|CHANGES`). Fix CI failures and review findings.
-5. Call `otti_task_merge` to run the merge preflight and merge the approved PR. On human paths, `needs-human`, or a refusal, ask the owner to merge.
+3. Call `otti_task_open_pr` to push the branch, open the PR, and move the task to reviewing.
+4. Brief a reviewer from another model family using [reviewer.md](reviewer.md). Have the reviewer call `otti_task_status` (to inspect the initial issue snapshot and drift/checklist status), read the original task issue and its `Auto-Plan` comment directly, and submit its verdict through `otti_task_review` (which posts `Auto-Review: <full head SHA>` on non-local forges). Fix CI failures and review findings.
+5. Call `otti_task_merge` to run the merge preflight (approval, CI, diff policy, body, labels) and merge the approved PR (if auto-compaction is enabled, the harness compacts automatically afterward). Resolve fixable refusals (re-reviewing if code changes) before retrying; escalate to the owner for human paths, `needs-human`, or unfixable refusals.
 6. Verify any deployment; on a broken deploy, halt and open an `incident` issue with a linked revert PR.
-7. Update the PR's checklist item and next step on the task issue (if auto-compaction is enabled, the harness compacts automatically; reread the issue afterward).
+7. Record the PR's state and next step on the task issue (if you authored the issue, tick its checklist item; otherwise post a status comment and ask the owner to tick completed items before finish). Reread the issue after compaction.
 
 ### Finish a task
 
-1. Call `otti_task_finish`. It refuses while unchecked `- [ ]` items remain or checklist items from the initial snapshot were dropped, removes clean worktrees and local branches, and marks the task finished.
-2. Delete merged head branches on the forge if they still exist and close any temporary resources opened for the task.
-3. Post the final report comment on the task issue: anything left behind (with path and reason), duplicates kept and why, refactor issues filed, and a `**Lessons**` section (`None` when empty) listing failures or detours with the instruction or program change that would have prevented them.
+1. Before calling `otti_task_finish`, make sure every `- [ ]` checklist item on the task issue is checked off (for an owner-authored issue whose body you cannot edit, post a completion comment and ask the owner to tick the completed items first).
+2. Call `otti_task_finish`. It refuses while unchecked `- [ ]` items remain or checklist items from the initial snapshot were dropped, removes clean worktrees and local branches, and marks the task finished.
+3. Delete merged head branches on the forge if they still exist and close any temporary resources opened for the task.
+4. Post the final report comment on the task issue: anything left behind (with path and reason), duplicates kept and why, refactor issues filed, and a `**Lessons**` section (`None` when empty) listing failures or detours with the instruction or program change that would have prevented them.

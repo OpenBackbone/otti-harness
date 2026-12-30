@@ -39,7 +39,9 @@ describe("bundled skills", () => {
     expect(skill.content).toBe(readFileSync(skill.path, "utf8"))
     expect(skill.content).toContain("anti-deferral")
     expect(skill.content).toContain("otti_task_start")
+    expect(skill.content).toContain("otti_task_status")
     expect(skill.content).toContain("otti_task_finish")
+    expect(skill.content).toContain("owner-authored")
     expect(skill.content).toContain("Stub PR first")
     expect(skill.content).toContain("Fresh verification")
     expect(skill.content).not.toContain("auto_merge.py")
@@ -53,8 +55,10 @@ describe("bundled skills", () => {
     }
 
     const reviewerBrief = readFileSync(join(skillDirectory, "reviewer.md"), "utf8")
-    expect(reviewerBrief).toContain("Read the original task issue directly")
+    expect(reviewerBrief).toContain("otti_task_status")
+    expect(reviewerBrief).toContain("read the original task issue")
     expect(reviewerBrief).toContain("Return CHANGES")
     expect(reviewerBrief).toContain("follow-up")
+    expect(reviewerBrief).toContain("Do not post a duplicate manual comment")
   })
 })
