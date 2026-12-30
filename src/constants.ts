@@ -691,6 +691,10 @@ export const PR_POLICY_REPOSITORY_NAME_OPTION = "--repository-name";
 export const PR_POLICY_CHECKER_PATH = "pr_policy.py";
 /** Prefix of refusal lines from the pr-create guard. */
 export const PR_GUARD_FAILED_PREFIX = `${CLI_NAME}: pr guard refused`;
+/** Forge subcommand that edits an issue or pull request. */
+export const FORGE_EDIT_SUBCOMMAND = "edit";
+/** Prefix of refusal lines from the issue-edit guard. */
+export const ISSUE_GUARD_FAILED_PREFIX = `${CLI_NAME}: issue guard refused`;
 /** Separator between a pr create head's owner and branch name. */
 export const FORGE_HEAD_BRANCH_SEPARATOR = ":";
 /** Identity use a pull request creator needs to merge its own pull request. */
