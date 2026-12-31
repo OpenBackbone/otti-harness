@@ -1,23 +1,29 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { delimiter, join } from "node:path"
+import { delimiter, join, resolve } from "node:path"
 import { tmpdir } from "node:os"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
   CONFIG_PATH_ENV,
+  GROUP_TOOL_NAMES,
+  IDENTITY_ROOT_ENV,
   INGRESS_ROUTES_PATH_ENV,
   MERGE_POLICY_ENV,
   PLUGIN_ROOT_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
+  fullToolName,
 } from "../src/constants"
 import { createBunCommandRunner } from "../src/command"
 import agentsPlugin from "../src/agents/index"
 import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
 import {
+  TEST_DEFINITION_OF_DONE,
+  TEST_GROUP_TASK_TITLE,
+  TEST_GROUP_TITLE,
   TEST_SESSION_ID,
 } from "./constants"
 import { createFakeContext, duplicateReadExchange } from "./helpers"
@@ -144,6 +150,47 @@ describe("plugin setup", () => {
       const result = await runner("git", ["status"], { cwd: workspace })
       expect(result.exitCode).toBe(0)
       expect(result.stdout.trim()).toBe("wrapper-executed")
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test("group start creates its worktree through wrapper git with the plugin root env", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "otti-agents-group-start-"))
+    try {
+      const expectedPluginRoot = resolve(import.meta.dir, "..")
+      const fakeGit = join(workspace, "fake-git")
+      writeFileSync(
+        fakeGit,
+        [
+          "#!/bin/sh",
+          `if [ -z "$${IDENTITY_ROOT_ENV}" ] || [ -z "$${PLUGIN_ROOT_ENV}" ]; then echo "plugin root env missing" >&2; exit 1; fi`,
+          `if [ "$${IDENTITY_ROOT_ENV}" != "${expectedPluginRoot}" ] || [ "$${PLUGIN_ROOT_ENV}" != "${expectedPluginRoot}" ]; then echo "plugin root env mismatch" >&2; exit 1; fi`,
+          `mkdir -p "$3"`,
+          "",
+        ].join("\n"),
+      )
+      chmodSync(fakeGit, 0o755)
+      const fake = createFakeContext({
+        rawOptions: { binaries: { git: fakeGit } },
+        locationDirectory: workspace,
+        sessions: { [TEST_SESSION_ID]: { agent: "build" } },
+      })
+      await setupAgents(fake)
+      const context = { sessionID: TEST_SESSION_ID, agent: "build" }
+      const draftTool = fake.tools.get(fullToolName(GROUP_TOOL_NAMES.groupDraft))!
+      await draftTool.execute(
+        { title: TEST_GROUP_TITLE, tasks: [{ title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE }] },
+        context,
+      )
+      const startTool = fake.tools.get(fullToolName(GROUP_TOOL_NAMES.groupStart))!
+      const result = (await startTool.execute({}, context)) as { content: string }
+      expect(result.content).toContain("Started task group")
+      const stored = [...fake.storage.values()].find((value) => typeof value === "object" && value !== null && "group" in value) as
+        | { group?: { state: string }; worktreePath?: string }
+        | undefined
+      expect(stored?.worktreePath).toBeDefined()
+      expect(existsSync(stored!.worktreePath!)).toBe(true)
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }

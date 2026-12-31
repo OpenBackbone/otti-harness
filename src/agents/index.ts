@@ -8,11 +8,13 @@ import {
   GROUP_REVIEWER_BRIEF_RELATIVE_PATH,
   GROUP_TOOL_NAMES,
   IDLE_NUDGE_DESCRIPTION,
+  IDENTITY_ROOT_ENV,
   NOTE_SEPARATOR,
   PERMISSION_ACTION_EDIT,
   PERMISSION_ACTION_SHELL,
   PERMISSION_EFFECT_DENY,
   PERMISSION_EVALUATE_HOOK,
+  PLUGIN_ROOT_ENV,
   SESSION_COMPACTION_HOOK,
   SESSION_IDLE_HOOK,
   SESSION_PROMPT_HOOK,
@@ -41,7 +43,11 @@ import { createGroupWorktree } from "./worktree"
 
 /** Builds the group service for one plugin context from its validated options. */
 function createGroupService(ctx: PluginContext, options: AgentsOptions): GroupService {
-  const runner = createBunCommandRunner()
+  // Wrapper git needs the plugin root in its env; the shell hook sets it for shells, so the plugin runner passes it itself.
+  const runner = createBunCommandRunner({
+    [IDENTITY_ROOT_ENV]: getPluginRoot(),
+    [PLUGIN_ROOT_ENV]: getPluginRoot(),
+  })
   return new GroupService({
     store: new ContextStore(ctx.storage),
     discussionAgents: options.task.discussionAgents,
