@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, SHELL_CREATE_BEFORE_HOOK } from "../src/constants"
+import { delimiter, join } from "node:path"
+import { BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, SHELL_CREATE_BEFORE_HOOK, WORKSPACE_ENV } from "../src/constants"
 import identityPlugin from "../src/identity/index"
 import { createFakeContext } from "./helpers"
 
@@ -30,6 +30,37 @@ describe("otti-identity entrypoint", () => {
       expect(event.env[IDENTITY_ROOT_ENV]).toBe(event.env[PLUGIN_ROOT_ENV])
       expect(existsSync(join(event.env[IDENTITY_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
     } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test("publishes the identity environment to the process for plugin-spawned commands", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-env-"))
+    const publishedKeys = [BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, WORKSPACE_ENV] as const
+    const previous = new Map(publishedKeys.map((key) => [key, process.env[key]]))
+    try {
+      const opencodeDirectory = join(workspace, ".opencode")
+      const bin = join(opencodeDirectory, "bin")
+      mkdirSync(bin, { recursive: true })
+      writeFileSync(join(opencodeDirectory, "identities.yaml"), "{}\n")
+      for (const wrapper of ["git", "gh", "gt"]) {
+        writeFileSync(join(bin, wrapper), "#!/bin/sh\n")
+      }
+      const fake = createFakeContext({
+        locationDirectory: workspace,
+        rawOptions: { identity: { sync: false } },
+      })
+      await identityPlugin.setup(fake.context as never)
+      expect(process.env[CONFIG_PATH_ENV]).toBe(join(opencodeDirectory, "identities.yaml"))
+      expect(process.env[WORKSPACE_ENV]).toBe(workspace)
+      expect(process.env[BIN_DIR_ENV]).toBe(bin)
+      expect(process.env[BIN_DIR_LIST_ENV]?.split(delimiter)).toContain(bin)
+      expect(process.env[IDENTITY_ROOT_ENV]).toBe(process.env[PLUGIN_ROOT_ENV])
+    } finally {
+      for (const [key, value] of previous) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
       rmSync(workspace, { recursive: true, force: true })
     }
   })
