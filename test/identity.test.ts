@@ -158,6 +158,15 @@ import {
 } from "./constants";
 
 
+/** Identity variables redirecting registry/layout resolution: tests set them explicitly, never inherit them from the host shell. Bin-dir and plugin-root variables stay, since test subprocesses locate real tools through them. */
+const AMBIENT_IDENTITY_ENV_VARS = [
+  CONFIG_PATH_ENV,
+  INGRESS_ROUTES_PATH_ENV,
+  PR_POLICY_CHECKER_PATH_ENV,
+  WORKSPACE_ENV,
+  WORKSPACE_LAYOUT_PATH_ENV,
+] as const;
+
 /** Sets environment variables for one test and puts the previous values back afterwards. */
 class ToolEnvironment {
   private readonly previous = new Map<string, string | undefined>();
@@ -188,7 +197,7 @@ async function withTemporaryDirectory(
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), TEMPORARY_DIRECTORY_PREFIX));
   const environment = new ToolEnvironment();
-  environment.set(WORKSPACE_ENV, undefined);
+  for (const name of AMBIENT_IDENTITY_ENV_VARS) environment.set(name, undefined);
   try {
     await body(root, environment);
   } finally {
@@ -2086,16 +2095,22 @@ describe("tool resolution", () => {
 
 describe("workspace layout", () => {
   test("resolves hosts and checkout paths from the workspace layout and ingress route source", async () => {
-    const config = await loadConfig(MODEL_REGISTRY_PATH, MODEL_WORKSPACE_DIRECTORY);
-    expect(config.hosts.gitea).toMatchObject({
-      canonical: "ssh://git@192.0.2.10:222/",
-      web: "https://gitea.example.test",
-    });
-    expect(config.hosts.gitea?.aliases).toContain("gitea.example.test");
-    expect(await workspaceCheckouts(MODEL_WORKSPACE_DIRECTORY, config)).toEqual([
-      { path: MODEL_WORKSPACE_DIRECTORY, expected: "" },
-      { path: join(MODEL_WORKSPACE_DIRECTORY, "example"), expected: "" },
-    ]);
+    const environment = new ToolEnvironment();
+    for (const name of AMBIENT_IDENTITY_ENV_VARS) environment.set(name, undefined);
+    try {
+      const config = await loadConfig(MODEL_REGISTRY_PATH, MODEL_WORKSPACE_DIRECTORY);
+      expect(config.hosts.gitea).toMatchObject({
+        canonical: "ssh://git@192.0.2.10:222/",
+        web: "https://gitea.example.test",
+      });
+      expect(config.hosts.gitea?.aliases).toContain("gitea.example.test");
+      expect(await workspaceCheckouts(MODEL_WORKSPACE_DIRECTORY, config)).toEqual([
+        { path: MODEL_WORKSPACE_DIRECTORY, expected: "" },
+        { path: join(MODEL_WORKSPACE_DIRECTORY, "example"), expected: "" },
+      ]);
+    } finally {
+      environment.restore();
+    }
   });
 });
 
