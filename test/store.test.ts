@@ -36,6 +36,7 @@ import {
   TEST_TODO_ID_1,
   TEST_WORKTREE_PATH,
 } from "./constants"
+import { createMapStorage } from "./helpers"
 import { computeSpecHash } from "../src/task/policy"
 
 function createState(): TaskState {
@@ -84,21 +85,6 @@ function memoryStorage(initial?: unknown): KeyValueStorage & { value?: unknown }
     },
   }
   return store
-}
-
-function createMapStorage(): { storage: KeyValueStorage; data: Map<string, unknown> } {
-  const data = new Map<string, unknown>()
-  return {
-    data,
-    storage: {
-      async get(key) {
-        return data.get(key)
-      },
-      async set(key, value) {
-        data.set(key, value)
-      },
-    },
-  }
 }
 
 describe("task store", () => {

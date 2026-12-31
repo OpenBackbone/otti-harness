@@ -153,6 +153,11 @@ function copyGroupTasks(tasks: readonly GroupTask[]): GroupTask[] {
   return tasks.map((task) => ({ ...task }))
 }
 
+/** Copies a group with fresh task objects so stored snapshots never alias the caller's group. */
+export function copyTaskGroup(group: TaskGroup): TaskGroup {
+  return { ...group, tasks: copyGroupTasks(group.tasks) }
+}
+
 /** Returns a copy of the group with one task moved to the given state. */
 function withGroupTaskState(group: TaskGroup, taskID: string, state: GroupTaskState, now: string): TaskGroup {
   requireGroupTask(group, taskID)
@@ -177,6 +182,93 @@ export function createTaskGroup(input: CreateTaskGroupInput, now: string): TaskG
     createdAt: now,
     updatedAt: now,
   }
+}
+
+/** Fails when a group's stored shape breaks the lifecycle invariants every transition maintains. */
+export function assertGroupInvariants(group: TaskGroup): void {
+  if (group.title.trim().length === 0) throw new HarnessError("task group title must not be blank")
+  if (group.tasks.length === 0) throw new HarnessError("task group must contain at least one task")
+  const seenIds = new Set<string>()
+  for (const [index, task] of group.tasks.entries()) {
+    if (task.id.trim().length === 0) throw new HarnessError(`group task at index ${index} has a blank id`)
+    if (task.title.trim().length === 0) {
+      throw new HarnessError(`group task ${task.id} title must not be blank`)
+    }
+    if (task.definitionOfDone.trim().length === 0) {
+      throw new HarnessError(`group task ${task.id} definition of done must not be blank`)
+    }
+    if (seenIds.has(task.id)) throw new HarnessError(`duplicate group task id ${task.id}`)
+    seenIds.add(task.id)
+    if (group.state === GROUP_STATE_DRAFT && task.state !== GROUP_TASK_STATE_PENDING) {
+      throw new HarnessError(
+        `draft group task ${task.id} is ${task.state}; expected ${GROUP_TASK_STATE_PENDING}`,
+      )
+    }
+    if (group.state === GROUP_STATE_FINISHED && task.state !== GROUP_TASK_STATE_CLOSED) {
+      throw new HarnessError(
+        `finished group task ${task.id} is ${task.state}; expected ${GROUP_TASK_STATE_CLOSED}`,
+      )
+    }
+  }
+  const allClosed = group.tasks.every((task) => task.state === GROUP_TASK_STATE_CLOSED)
+  if (group.state === GROUP_STATE_LOCKED && allClosed) {
+    throw new HarnessError(`group in state ${GROUP_STATE_LOCKED} has all tasks closed; expected ${GROUP_STATE_FINISHED}`)
+  }
+}
+
+/** Fails when one task's state move is not a legal group-machine transition. */
+function assertGroupTaskProgress(previous: GroupTask, next: GroupTask): void {
+  if (previous.state === next.state) return
+  if (previous.state === GROUP_TASK_STATE_PENDING && next.state === GROUP_TASK_STATE_VERIFYING) return
+  if (
+    previous.state === GROUP_TASK_STATE_VERIFYING &&
+    (next.state === GROUP_TASK_STATE_PENDING || next.state === GROUP_TASK_STATE_CLOSED)
+  ) {
+    return
+  }
+  throw new HarnessError(`group task ${previous.id} cannot move from ${previous.state} to ${next.state}`)
+}
+
+/** Fails when a stored group is replaced by anything but a legal successor snapshot. */
+export function assertGroupSuccessor(previous: TaskGroup, next: TaskGroup): void {
+  if (next.title !== previous.title) {
+    throw new HarnessError("task group title cannot change once stored")
+  }
+  if (next.tasks.length < previous.tasks.length) {
+    throw new HarnessError("tasks cannot be removed from a stored group")
+  }
+  for (const [index, previousTask] of previous.tasks.entries()) {
+    const nextTask = next.tasks[index]!
+    if (nextTask.id !== previousTask.id) {
+      throw new HarnessError(
+        `stored group tasks are append-only: task at index ${index} changed from ${previousTask.id} to ${nextTask.id}`,
+      )
+    }
+    if (nextTask.title !== previousTask.title) {
+      throw new HarnessError(`group task ${previousTask.id} title cannot change once stored`)
+    }
+    if (nextTask.definitionOfDone !== previousTask.definitionOfDone) {
+      throw new HarnessError(`group task ${previousTask.id} definition of done cannot change once stored`)
+    }
+    assertGroupTaskProgress(previousTask, nextTask)
+  }
+  if (previous.state === GROUP_STATE_FINISHED && next.tasks.length > previous.tasks.length) {
+    throw new HarnessError("tasks cannot be appended to a finished group")
+  }
+  for (const appendedTask of next.tasks.slice(previous.tasks.length)) {
+    if (appendedTask.state !== GROUP_TASK_STATE_PENDING) {
+      throw new HarnessError(
+        `appended group task ${appendedTask.id} must start ${GROUP_TASK_STATE_PENDING}; got ${appendedTask.state}`,
+      )
+    }
+  }
+  if (previous.state === GROUP_STATE_FINISHED && next.state !== GROUP_STATE_FINISHED) {
+    throw new HarnessError(`finished group cannot move to ${next.state}`)
+  }
+  if (previous.state === GROUP_STATE_LOCKED && next.state === GROUP_STATE_DRAFT) {
+    throw new HarnessError(`locked group cannot move back to ${GROUP_STATE_DRAFT}`)
+  }
+  assertGroupInvariants(next)
 }
 
 /** Locks a drafted group for build mode; a locked group accepts only appended tasks and finish requests. */

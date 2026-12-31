@@ -27,6 +27,7 @@ import {
 } from "../constants"
 import { HarnessError } from "../errors"
 import { getNextSequentialId } from "../sequential-id"
+import type { StoredNote } from "../storage"
 
 export type Stage =
   | typeof STAGE_STARTED
@@ -68,10 +69,7 @@ export interface TaskTodo {
 }
 
 /** One durable agent note saved into task state ahead of context truncation. */
-export interface TaskNote {
-  at: string
-  text: string
-}
+export type TaskNote = StoredNote
 
 /** Input for adding a new todo item to task state. */
 export interface AddTodoInput {
