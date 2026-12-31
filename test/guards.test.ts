@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parseOptions } from "../src/options"
+import { parseAgentsOptions } from "../src/options"
 import { getLongestSleepSeconds, moveToBackground } from "../src/guards/background"
 import {
   getEffectiveWindow,
@@ -23,7 +23,7 @@ import { TEST_TEMP_PREFIX } from "./constants"
 import { duplicateReadExchange, toolExchange } from "./helpers"
 
 function loopGuardOptions(overrides: Record<string, unknown> = {}) {
-  return parseOptions({ guards: { loopGuard: overrides } }).guards.loopGuard
+  return parseAgentsOptions({ guards: { loopGuard: overrides } }).guards.loopGuard
 }
 
 function toolResultMessage(callID: string, name: string, result: ToolResultValue): RequestMessage {
@@ -64,7 +64,7 @@ describe("background shell guard", () => {
   })
 
   test("moves long sleeps and timeouts to the background without a timeout", () => {
-    const options = parseOptions({}).guards.backgroundShell
+    const options = parseAgentsOptions({}).guards.backgroundShell
     expect(moveToBackground({ command: "sleep 30" }, options)).toEqual({
       command: "sleep 30",
       background: true,
@@ -85,7 +85,7 @@ describe("background shell guard", () => {
   })
 
   test("respects disabled thresholds", () => {
-    const options = parseOptions({
+    const options = parseAgentsOptions({
       guards: { backgroundShell: { minimumSleepSeconds: 60, maxForegroundTimeoutMs: 10 } },
     }).guards.backgroundShell
     expect(moveToBackground({ command: "sleep 59" }, options)).toBeUndefined()
@@ -104,7 +104,7 @@ describe("compaction cap guard", () => {
   })
 
   test("caps only enabled, included models with a larger window", () => {
-    const options = parseOptions({
+    const options = parseAgentsOptions({
       guards: { compactionCap: { inputLimit: 1000, exclude: ["p/excluded"] } },
     }).guards.compactionCap
     const excluded = new Set(options.exclude)

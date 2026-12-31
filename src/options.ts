@@ -130,13 +130,22 @@ export interface IdentityOptions {
   prPolicyCheckerPath: string
   sync: boolean
 }
-export interface HarnessOptions {
+/** Options owned by the otti-agents plugin: task groups, guards, reviewers, and binaries. */
+export interface AgentsOptions {
   task: TaskOptions
   guards: GuardsOptions
   codingRules: CodingRulesOptions
   reviewers: ReviewersOptions
   binaries: BinariesOptions
+}
+
+/**
+ * Options owned by the otti-identity plugin. The task section is parsed here
+ * too because the identity wrappers carry the merge policy derived from it.
+ */
+export interface IdentityPluginOptions {
   identity: IdentityOptions
+  task: TaskOptions
 }
 
 /** Raised when plugin options are missing a field or hold a value of the wrong type. */
@@ -526,8 +535,8 @@ function parseGuardsOptions(raw: unknown): GuardsOptions {
   return parsed
 }
 
-/** Validates the `opencode.json` plugin options and fills every default. */
-export function parseOptions(raw: unknown): HarnessOptions {
+/** Validates the otti-agents plugin options and fills every default. */
+export function parseAgentsOptions(raw: unknown): AgentsOptions {
   const options = readRecord(raw, "options")
   const codingRules = readRecord(options.codingRules, "codingRules")
   const parsed = {
@@ -536,17 +545,27 @@ export function parseOptions(raw: unknown): HarnessOptions {
     codingRules: { enabled: readBoolean(codingRules.enabled, "codingRules.enabled", true) },
     reviewers: parseReviewersOptions(options.reviewers),
     binaries: parseBinariesOptions(options.binaries),
-    identity: parseIdentityOptions(options.identity),
   }
   rejectUnknownOptionKeys(options, parsed, "options")
   rejectUnknownOptionKeys(codingRules, parsed.codingRules, "codingRules")
   return parsed
 }
 
-/** Parses plugin options, warning and disabling the plugin on invalid input. */
-export function loadPluginOptions(ctx: PluginContext): HarnessOptions | undefined {
+/** Validates the otti-identity plugin options and fills every default. */
+export function parseIdentityPluginOptions(raw: unknown): IdentityPluginOptions {
+  const options = readRecord(raw, "options")
+  const parsed = {
+    identity: parseIdentityOptions(options.identity),
+    task: parseTaskOptions(options.task),
+  }
+  rejectUnknownOptionKeys(options, parsed, "options")
+  return parsed
+}
+
+/** Parses one plugin's options, warning and disabling that plugin on invalid input. */
+function loadOptions<T>(ctx: PluginContext, parse: (raw: unknown) => T): T | undefined {
   try {
-    return parseOptions(ctx.options)
+    return parse(ctx.options)
   } catch (error) {
     if (error instanceof InvalidOptionsError) {
       console.warn(`${LOG_PREFIX} invalid options (${error.message}); plugin inactive`)
@@ -554,4 +573,14 @@ export function loadPluginOptions(ctx: PluginContext): HarnessOptions | undefine
     }
     throw error
   }
+}
+
+/** Parses otti-agents options, warning and disabling the plugin on invalid input. */
+export function loadAgentsOptions(ctx: PluginContext): AgentsOptions | undefined {
+  return loadOptions(ctx, parseAgentsOptions)
+}
+
+/** Parses otti-identity options, warning and disabling the plugin on invalid input. */
+export function loadIdentityPluginOptions(ctx: PluginContext): IdentityPluginOptions | undefined {
+  return loadOptions(ctx, parseIdentityPluginOptions)
 }

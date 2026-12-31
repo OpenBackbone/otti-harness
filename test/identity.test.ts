@@ -95,7 +95,7 @@ import { readSelection, selectionPath, writeSelection } from "../src/identity/se
 import { hasSyncFailures, runSync } from "../src/identity/sync";
 import type { Config, Identity, ParsedRemote } from "../src/identity/types";
 import { refuseUnregisteredCheckout, workspaceCheckouts } from "../src/identity/workspace";
-import { parseOptions } from "../src/options";
+import { parseIdentityPluginOptions } from "../src/options";
 import {
   BLOG_CHECKOUT_PATH,
   BLOG_REMOTE_LABEL,
@@ -2130,7 +2130,7 @@ describe("workspace path overrides", () => {
   });
 
   test("validates serialized merge policy from the environment", () => {
-    const parsed = parseOptions({
+    const parsed = parseIdentityPluginOptions({
       task: {
         requiredChecks: ["ci / checks"],
         repositoryProtectedPaths: { demo: ["config/custom/**"] },
