@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path"
+import { basename, dirname, isAbsolute, resolve } from "node:path"
 import {
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
@@ -71,6 +71,29 @@ export interface GroupEditGateInput {
 }
 
 /**
+ * Resolves the worktree root and workspace root the gate verifies against. A session
+ * moved into the recorded group worktree reports that worktree as its location, so
+ * both roots are derived from the recorded path; otherwise they come from the location.
+ */
+function getGateWorktreeRoot(
+  locationDirectory: string,
+  worktreeRoot: string,
+  worktreePath: string,
+): { rootPath: string; workspaceRoot: string } {
+  const rootPath = resolve(locationDirectory, worktreeRoot)
+  const fallback = { rootPath, workspaceRoot: locationDirectory }
+  if (!isPathInsideDirectory(locationDirectory, worktreePath) || isAbsolute(worktreeRoot)) return fallback
+  const segments = worktreeRoot.split(/[\\/]+/).filter((segment) => segment.length > 0 && segment !== ".")
+  if (segments.some((segment) => segment === "..")) return fallback
+  let workspaceRoot = dirname(worktreePath)
+  for (const segment of [...segments].reverse()) {
+    if (basename(workspaceRoot) !== segment) return fallback
+    workspaceRoot = dirname(workspaceRoot)
+  }
+  return { rootPath: dirname(worktreePath), workspaceRoot }
+}
+
+/**
  * Returns why an edit is not allowed, or undefined when every resource is inside
  * the started group's recorded, verified worktree. Discussion agents are read-only.
  */
@@ -89,12 +112,12 @@ export function getGroupEditDenial(input: GroupEditGateInput): string | undefine
   if (group.state === GROUP_STATE_FINISHED) {
     return `task group '${group.title}' is finished: draft a new group before editing files`
   }
-  const rootPath = resolve(locationDirectory, worktreeRoot)
   const worktreePath = context.worktreePath
   if (!worktreePath) {
     return `no verified worktree is recorded for task group '${group.title}': start the group in build mode to allocate one before editing files`
   }
-  if (isSymlinkOrUnverifiablePath(rootPath) || isSymlinkOrUnverifiablePath(worktreePath) || !isPathInsideDirectory(rootPath, locationDirectory) || !isStrictlyInsideDirectory(worktreePath, rootPath)) {
+  const { rootPath, workspaceRoot } = getGateWorktreeRoot(locationDirectory, worktreeRoot, worktreePath)
+  if (isSymlinkOrUnverifiablePath(rootPath) || isSymlinkOrUnverifiablePath(worktreePath) || !isPathInsideDirectory(rootPath, workspaceRoot) || !isStrictlyInsideDirectory(worktreePath, rootPath)) {
     return `recorded worktree ${worktreePath} is not verified under the worktree root (${rootPath}); refusing to edit outside a verified group worktree`
   }
   for (const resource of resources) {

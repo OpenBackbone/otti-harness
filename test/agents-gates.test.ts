@@ -88,6 +88,12 @@ describe("group worktrees and editing gate", () => {
     expect(getGroupEditDenial({ ...base, context: locked, agent: "build", resources: [join(TEST_WORKSPACE, "src/widget.ts")] })).toContain("outside")
     expect(getGroupEditDenial({ ...base, context: locked, agent: "build", resources: [join(TEST_WORKSPACE, DEFAULT_WORKTREE_ROOT, "sibling", "src/widget.ts")] })).toContain("outside")
     expect(getGroupEditDenial({ ...base, context: { ...locked, worktreePath: join(TEST_WORKSPACE, DEFAULT_WORKTREE_ROOT) }, agent: "build", resources: [INSIDE_PATH] })).toContain("not verified")
+    // A session moved into the group worktree reports that worktree as its location;
+    // the gate derives the workspace root from the recorded worktree instead.
+    expect(getGroupEditDenial({ ...base, locationDirectory: SLUG_PATH, context: locked, agent: "build", resources: [INSIDE_PATH] })).toBeUndefined()
+    expect(getGroupEditDenial({ ...base, locationDirectory: join(SLUG_PATH, "src"), context: locked, agent: "build", resources: ["widget.ts"] })).toBeUndefined()
+    expect(getGroupEditDenial({ ...base, locationDirectory: SLUG_PATH, context: locked, agent: "build", resources: [join(TEST_WORKSPACE, "src/widget.ts")] })).toContain("outside")
+    expect(getGroupEditDenial({ ...base, locationDirectory: SLUG_PATH, context: { ...locked, worktreePath: join(TEST_WORKSPACE, "elsewhere") }, agent: "build", resources: [INSIDE_PATH] })).toContain("not verified")
   })
 })
 

@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process"
-import { existsSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
   CLI_NAME,
+  COMMON_DIR_FILE_NAME,
   CONFIG_PATH_ENV,
+  GITDIR_FILE_PREFIX,
   GIT_DIRECTORY_NAME,
   HIDDEN_FILE_PREFIX,
   INGRESS_ROUTES_PATH_ENV,
@@ -21,7 +23,7 @@ import {
   WORKSPACE_LAYOUT_PATH_ENV,
   WORKSPACE_OPTION,
 } from "../constants"
-import type { IdentityOptions, TaskOptions } from "../options"
+import { expandHomeDirectory, type IdentityOptions, type TaskOptions } from "../options"
 import type { MergePolicy } from "./config"
 import { splitBinDirectoryList } from "./git"
 
@@ -56,14 +58,51 @@ export function isMainCheckout(workspace: string): boolean {
   return existsSync(gitPath) && statSync(gitPath).isDirectory()
 }
 
+/** Reports whether a directory is a linked worktree root (its `.git` entry is a file). */
+function isLinkedWorktreeRoot(directory: string): boolean {
+  const gitPath = join(directory, GIT_DIRECTORY_NAME)
+  return existsSync(gitPath) && !statSync(gitPath).isDirectory()
+}
+
+/**
+ * Returns the main checkout root for a location inside a linked worktree, by walking
+ * up to the worktree root and following its git directory's common-dir pointer.
+ */
+function getMainCheckoutRoot(location: string): string | undefined {
+  let directory = resolve(location)
+  while (true) {
+    if (isLinkedWorktreeRoot(directory)) {
+      try {
+        const pointer = readFileSync(join(directory, GIT_DIRECTORY_NAME), "utf8").trim()
+        if (!pointer.startsWith(GITDIR_FILE_PREFIX)) return undefined
+        const gitDirectory = resolve(directory, pointer.slice(GITDIR_FILE_PREFIX.length))
+        const commonDirPath = join(gitDirectory, COMMON_DIR_FILE_NAME)
+        const commonDirectory = existsSync(commonDirPath)
+          ? resolve(gitDirectory, readFileSync(commonDirPath, "utf8").trim())
+          : gitDirectory
+        return dirname(commonDirectory)
+      } catch {
+        return undefined
+      }
+    }
+    const parent = dirname(directory)
+    if (parent === directory) return undefined
+    directory = parent
+  }
+}
+
 /** Finds the workspace root holding the identity registry at or above a session directory. */
 export function getIdentityWorkspaceRoot(location: string, registryPath: string): string {
   // Home-expanded and absolute registry paths do not identify a workspace root.
-  if (isAbsolute(registryPath) || registryPath.startsWith(HOME_DIRECTORY_PREFIX)) return resolve(location)
+  if (isAbsolute(registryPath) || registryPath.startsWith(HOME_DIRECTORY_PREFIX)) {
+    return getMainCheckoutRoot(location) ?? resolve(location)
+  }
   const relativePath = registryPath
   let directory = resolve(location)
   while (true) {
-    if (existsSync(join(directory, relativePath))) return directory
+    // A linked worktree holds a tracked registry copy but is not the workspace root:
+    // the nested checkouts the layout names exist only in the main checkout.
+    if (!isLinkedWorktreeRoot(directory) && existsSync(join(directory, relativePath))) return directory
     const parent = dirname(directory)
     if (parent === directory) return resolve(location)
     directory = parent
@@ -104,9 +143,9 @@ export function getIdentityEnvironmentValues(
     [WORKSPACE_ENV]: workspace,
     [PLUGIN_ROOT_ENV]: pluginRoot,
     [IDENTITY_ROOT_ENV]: pluginRoot,
-    [WORKSPACE_LAYOUT_PATH_ENV]: options.workspaceLayoutPath,
-    [INGRESS_ROUTES_PATH_ENV]: options.ingressRoutesPath,
-    [PR_POLICY_CHECKER_PATH_ENV]: options.prPolicyCheckerPath,
+    [WORKSPACE_LAYOUT_PATH_ENV]: resolve(workspace, expandHomeDirectory(options.workspaceLayoutPath)),
+    [INGRESS_ROUTES_PATH_ENV]: resolve(workspace, expandHomeDirectory(options.ingressRoutesPath)),
+    [PR_POLICY_CHECKER_PATH_ENV]: resolve(workspace, expandHomeDirectory(options.prPolicyCheckerPath)),
     [MERGE_POLICY_ENV]: JSON.stringify(buildMergePolicy(task)),
   }
 }

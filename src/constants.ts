@@ -601,6 +601,10 @@ export const REGISTRY_FILE_NAME = "identities.yaml";
 export const WRAPPER_DIRECTORY_NAME = "bin";
 /** Git's metadata entry in a checkout: a directory in a main checkout, a file in a linked worktree. */
 export const GIT_DIRECTORY_NAME = ".git";
+/** Prefix of the one-line `.git` file in a linked worktree naming its git directory. */
+export const GITDIR_FILE_PREFIX = "gitdir: ";
+/** File inside a linked worktree's git directory naming the shared main git directory. */
+export const COMMON_DIR_FILE_NAME = "commondir";
 /** Per-checkout file in the git directory that records the selected identity. */
 export const SELECTION_FILE_NAME = "agent-identity.json";
 /** Workspace layout listing every repo, relative to the workspace root. */

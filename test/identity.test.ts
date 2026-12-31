@@ -25,6 +25,7 @@ import {
   BIN_DIR_ENV,
   BRANCH_REF_PREFIX,
   BIN_DIR_LIST_ENV,
+  COMMON_DIR_FILE_NAME,
   CONFIG_PATH_ENV,
   DEFAULT_BRANCH,
   DEFAULT_GENERATED_PATHS,
@@ -48,7 +49,9 @@ import {
   HOME_DIRECTORY_PREFIX,
   HOME_ENV,
   WORKSPACE_ENV,
+  INGRESS_ROUTES_PATH,
   INGRESS_ROUTES_PATH_ENV,
+  PR_POLICY_CHECKER_PATH,
   PR_POLICY_CHECKER_PATH_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
   LINE_SEPARATOR,
@@ -90,7 +93,7 @@ import { isPrCreateCommand, runPrGuard, warnIfIdentityCannotMerge, type PrGuardR
 import { runPushGuard } from "../src/identity/push-guard";
 import { formatRemoteLabel, matchesRepo, parseRemote } from "../src/identity/remote";
 import { resolve, useIdentity } from "../src/identity/resolve";
-import { buildMergePolicy, getIdentityWorkspaceRoot } from "../src/identity/runtime";
+import { buildMergePolicy, getIdentityEnvironmentValues, getIdentityWorkspaceRoot } from "../src/identity/runtime";
 import { readSelection, selectionPath, writeSelection } from "../src/identity/selection";
 import { hasSyncFailures, runSync } from "../src/identity/sync";
 import type { Config, Identity, ParsedRemote } from "../src/identity/types";
@@ -2213,6 +2216,44 @@ describe("identity workspace root", () => {
       mkdirSync(dirname(registry), { recursive: true });
       writeFileSync(registry, "");
       expect(getIdentityWorkspaceRoot(root, registry)).toBe(root);
+    });
+  });
+
+  test("skips a linked worktree holding a tracked registry copy", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
+      mkdirSync(dirname(registry), { recursive: true });
+      writeFileSync(registry, "");
+      const gitDirectory = join(root, GIT_DIRECTORY_NAME, "worktrees", "task");
+      mkdirSync(gitDirectory, { recursive: true });
+      writeFileSync(join(gitDirectory, COMMON_DIR_FILE_NAME), "../..\n");
+      const linked = join(root, ".worktrees", "task");
+      mkdirSync(join(linked, "repo", "nested"), { recursive: true });
+      writeFileSync(join(linked, GIT_DIRECTORY_NAME), `gitdir: ${gitDirectory}\n`);
+      const linkedRegistry = join(linked, DEFAULT_IDENTITY_REGISTRY_PATH);
+      mkdirSync(dirname(linkedRegistry), { recursive: true });
+      writeFileSync(linkedRegistry, "");
+
+      expect(getIdentityWorkspaceRoot(linked, DEFAULT_IDENTITY_REGISTRY_PATH)).toBe(root);
+      expect(getIdentityWorkspaceRoot(join(linked, "repo", "nested"), DEFAULT_IDENTITY_REGISTRY_PATH)).toBe(root);
+      expect(getIdentityWorkspaceRoot(linked, registry)).toBe(root);
+    });
+  });
+
+  test("publishes workspace layout paths as absolute env values", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const options = parseIdentityPluginOptions({});
+      const values = getIdentityEnvironmentValues(
+        options.identity,
+        options.task,
+        join(root, REGISTRY_FILE_NAME),
+        join(root, "bin"),
+        root,
+        root,
+      );
+      expect(values[WORKSPACE_LAYOUT_PATH_ENV]).toBe(join(root, WORKSPACE_LAYOUT_PATH));
+      expect(values[INGRESS_ROUTES_PATH_ENV]).toBe(join(root, INGRESS_ROUTES_PATH));
+      expect(values[PR_POLICY_CHECKER_PATH_ENV]).toBe(join(root, PR_POLICY_CHECKER_PATH));
     });
   });
 });
