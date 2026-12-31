@@ -25,12 +25,12 @@ import {
   FORGE_AUTO,
   LOG_PREFIX,
 } from "../src/constants"
-import { InvalidOptionsError, parseOptions } from "../src/options"
+import { InvalidOptionsError, parseAgentsOptions, parseIdentityPluginOptions } from "../src/options"
 import { TEST_CUSTOM_DISCUSSION_AGENTS, TEST_CUSTOM_IDENTITY_OPTIONS } from "./constants"
 
 describe("plugin options", () => {
   test("fills every default for an empty options object", () => {
-    const options = parseOptions({})
+    const options = parseAgentsOptions({})
     expect(options.task).toEqual({
       enabled: true,
       forge: FORGE_AUTO,
@@ -90,7 +90,7 @@ describe("plugin options", () => {
     expect(options.codingRules).toEqual({ enabled: true })
     expect(options.reviewers).toEqual({ agents: {}, providerFamilies: {} })
     expect(options.binaries).toEqual({ git: "git", gh: "gh", gt: "gt" })
-    expect(options.identity).toEqual({
+    expect(parseIdentityPluginOptions({}).identity).toEqual({
       enabled: true,
       registryPath: DEFAULT_IDENTITY_REGISTRY_PATH,
       workspaceLayoutPath: DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
@@ -101,7 +101,7 @@ describe("plugin options", () => {
   })
 
   test("accepts a complete custom configuration", () => {
-    const options = parseOptions({
+    const options = parseAgentsOptions({
       task: {
         enabled: false,
         forge: "gitea",
@@ -161,7 +161,6 @@ describe("plugin options", () => {
         providerFamilies: { "opencode-go": "deepseek" },
       },
       binaries: { git: "/usr/bin/git", gh: "/usr/bin/gh", gt: "/usr/bin/gt" },
-      identity: TEST_CUSTOM_IDENTITY_OPTIONS,
     })
     expect(options.task.enabled).toBe(false)
     expect(options.task.forge).toBe("gitea")
@@ -179,16 +178,18 @@ describe("plugin options", () => {
     expect(options.codingRules.enabled).toBe(false)
     expect(options.reviewers.agents["reviewer-astra"]).toBe("openai")
     expect(options.binaries.gh).toBe("/usr/bin/gh")
-    expect(options.identity).toEqual(TEST_CUSTOM_IDENTITY_OPTIONS)
+    expect(parseIdentityPluginOptions({ identity: TEST_CUSTOM_IDENTITY_OPTIONS }).identity).toEqual(
+      TEST_CUSTOM_IDENTITY_OPTIONS,
+    )
   })
 
   test("expands a leading home directory prefix", () => {
-    const options = parseOptions({
+    const agents = parseAgentsOptions({
       guards: { loopGuard: { verdictLog: { directory: "~/verdicts" } } },
-      identity: { registryPath: "~/identities.yaml" },
     })
-    expect(options.guards.loopGuard.verdictLog.directory).toBe(join(homedir(), "verdicts"))
-    expect(options.identity.registryPath).toBe(join(homedir(), "identities.yaml"))
+    expect(agents.guards.loopGuard.verdictLog.directory).toBe(join(homedir(), "verdicts"))
+    const identity = parseIdentityPluginOptions({ identity: { registryPath: "~/identities.yaml" } })
+    expect(identity.identity.registryPath).toBe(join(homedir(), "identities.yaml"))
   })
 
   test("rejects invalid option types and ranges", () => {
@@ -230,15 +231,24 @@ describe("plugin options", () => {
       { guards: { loopGuard: { messages: { repeatWarn: "x" } } } },
       { guards: { loopGuard: { verdictLog: { director: "/tmp/x" } } } },
       { codingRules: { enable: true } },
+    ]
+    for (const input of invalidInputs) {
+      expect(() => parseAgentsOptions(input)).toThrow(InvalidOptionsError)
+    }
+    const invalidIdentityInputs: unknown[] = [
       { identity: { registrPath: "x" } },
       { identity: { enabled: "yes" } },
       { identity: { registryPath: "" } },
       { identity: { workspaceLayoutPath: 42 } },
       { identity: { sync: "no" } },
+      { task: { forge: "gitlab" } },
+      { guards: {} },
+      { reviewers: {} },
     ]
-    for (const input of invalidInputs) {
-      expect(() => parseOptions(input)).toThrow(InvalidOptionsError)
+    for (const input of invalidIdentityInputs) {
+      expect(() => parseIdentityPluginOptions(input)).toThrow(InvalidOptionsError)
     }
+    expect(() => parseAgentsOptions({ identity: {} })).toThrow(InvalidOptionsError)
   })
 
   test("uses the plugin log prefix", () => {

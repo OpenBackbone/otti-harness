@@ -22,7 +22,7 @@ import {
   fullToolName,
 } from "../constants"
 import { registerGuards } from "../guards/register"
-import { loadPluginOptions, type HarnessOptions } from "../options"
+import { loadAgentsOptions, type AgentsOptions } from "../options"
 import { collectAncestorAgents, getParentSessionID, getPluginRoot, getSessionAgent, getSessionFamily, type PluginContext } from "../plugin-root"
 import {
   createCachedAssetLoader,
@@ -40,7 +40,7 @@ import { registerGroupTools, type GroupToolEditor } from "./tools"
 import { createGroupWorktree } from "./worktree"
 
 /** Builds the group service for one plugin context from its validated options. */
-function createGroupService(ctx: PluginContext, options: HarnessOptions): GroupService {
+function createGroupService(ctx: PluginContext, options: AgentsOptions): GroupService {
   const runner = createBunCommandRunner()
   return new GroupService({
     store: new ContextStore(ctx.storage),
@@ -79,7 +79,7 @@ function loadRoleBrief(role: SubagentRole, context: SessionContext | undefined):
 /** Puts role brief plus behaviour and coding guidelines into the session instruction entry. */
 async function syncGuidelineInstruction(
   ctx: PluginContext,
-  options: HarnessOptions,
+  options: AgentsOptions,
   hooks: AgentsHooks,
   sessionID: string,
 ): Promise<void> {
@@ -102,7 +102,7 @@ async function syncGuidelineInstruction(
 }
 
 /** Configures reviewer, worker, and errand-runner agents as subagents; reviewer and errand-runner cannot edit. */
-async function registerRoleAgents(ctx: PluginContext, options: HarnessOptions): Promise<void> {
+async function registerRoleAgents(ctx: PluginContext, options: AgentsOptions): Promise<void> {
   if (!ctx.agent?.transform) return
   await ctx.agent.transform((editor) => {
     for (const agent of editor.list()) {
@@ -124,7 +124,7 @@ async function registerRoleAgents(ctx: PluginContext, options: HarnessOptions): 
 /** Registers the group workflow hooks: guideline injection, deterministic truncation, idle nudge, and gates. */
 async function registerGroupHooks(
   ctx: PluginContext,
-  options: HarnessOptions,
+  options: AgentsOptions,
   hooks: AgentsHooks,
 ): Promise<void> {
   const idleNudges = new Map<string, number>()
@@ -209,7 +209,7 @@ async function registerGroupHooks(
 export default Plugin.define({
   id: "otti-agents",
   async setup(ctx) {
-    const options = loadPluginOptions(ctx)
+    const options = loadAgentsOptions(ctx)
     if (!options) return
     await registerGuards(ctx, options.guards)
     if (!options.task.enabled) return

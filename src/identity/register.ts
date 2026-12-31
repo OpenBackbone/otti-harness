@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
-import { expandHomeDirectory, type HarnessOptions } from "../options"
+import { expandHomeDirectory, type IdentityPluginOptions } from "../options"
 import type { PluginContext } from "../plugin-root"
 import { getWrapperDirectory } from "./config"
 import {
@@ -20,7 +20,7 @@ import {
  */
 export async function registerIdentity(
   ctx: PluginContext,
-  options: HarnessOptions,
+  options: IdentityPluginOptions,
   pluginRoot: string,
 ): Promise<Record<string, string> | undefined> {
   if (!options.identity.enabled) return undefined
@@ -50,4 +50,4 @@ export async function registerIdentity(
   return createIdentityCommandEnvironment(environment, bin, wrapperNames)
 }
 
-export { loadPluginOptions } from "../options"
+export { loadIdentityPluginOptions } from "../options"
