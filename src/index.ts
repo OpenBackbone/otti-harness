@@ -1,6 +1,4 @@
 import { Plugin } from "@opencode/plugin"
-import { existsSync } from "node:fs"
-import { resolve } from "node:path"
 import { createBunCommandRunner } from "./command"
 import {
   DEFAULT_MAX_IDLE_NUDGES,
@@ -20,12 +18,10 @@ import {
   PERMISSION_ACTION_SHELL,
   PERMISSION_EFFECT_DENY,
   PERMISSION_EVALUATE_HOOK,
-  PLUGIN_ROOT_ENV,
   SESSION_COMPACTION_HOOK,
   SESSION_CONTEXT_HOOK,
   SESSION_IDLE_HOOK,
   SESSION_PROMPT_HOOK,
-  SHELL_CREATE_BEFORE_HOOK,
   SHELL_TOOL,
   STAGE_FINISHED,
   SUBAGENT_ROLE_ERRAND_RUNNER,
@@ -37,7 +33,6 @@ import { shouldCapModel, type ModelDraft } from "./guards/compaction-cap"
 import { containsDirectForgeMerge } from "./guards/direct-merge"
 import { isGuardedModel, reviewRequest, type RequestMessage } from "./guards/loop-guard/request"
 import { VerdictLog } from "./guards/loop-guard/verdict-log"
-import { getWrapperDirectory } from "./identity/config"
 import {
   applyIdentityShellEnvironment,
   createIdentityCommandEnvironment,
@@ -49,12 +44,12 @@ import {
 } from "./identity/runtime"
 import {
   InvalidOptionsError,
-  expandHomeDirectory,
   parseOptions,
   type CompactionCapOptions,
   type HarnessOptions,
   type LoopGuardOptions,
 } from "./options"
+import { loadPluginOptions, registerIdentity } from "./identity/register"
 import { getModelFamily, getEditDenial, isEditTool } from "./task/policy"
 import { createForge } from "./task/forge"
 import {
@@ -390,56 +385,10 @@ async function registerTaskWorkflow(
   })
 }
 
-// Package root locates the installed plugin's identity entry points for wrappers.
-// Workspace paths never derive from module location: they come from options/env.
-async function registerIdentity(
-  ctx: PluginContext,
-  options: HarnessOptions,
-  pluginRoot: string,
-): Promise<Record<string, string> | undefined> {
-  if (!options.identity.enabled) return undefined
-  const workspace = getIdentityWorkspaceRoot(ctx.location.directory, options.identity.registryPath)
-  const registryPath = resolve(workspace, expandHomeDirectory(options.identity.registryPath))
-  const bin = getWrapperDirectory(registryPath)
-  if (!existsSync(bin) || !existsSync(registryPath)) return undefined
-  const environment = getIdentityEnvironmentValues(
-    options.identity,
-    options.task,
-    registryPath,
-    bin,
-    workspace,
-    pluginRoot,
-  )
-  const sync = options.identity.sync && isMainCheckout(workspace)
-    ? new WorkspaceSync(workspace, bin, environment)
-    : undefined
-  if (sync) sync.start()
-  await ctx.tool.hook(TOOL_EXECUTE_BEFORE_HOOK, () => {
-    sync?.start()
-  })
-  const wrapperNames = getWrapperNames(bin)
-  await ctx.shell.hook(SHELL_CREATE_BEFORE_HOOK, (event) => {
-    applyIdentityShellEnvironment(event.env, bin, wrapperNames, environment)
-  })
-  return createIdentityCommandEnvironment(environment, bin, wrapperNames)
-}
-
-function loadOptions(ctx: PluginContext): HarnessOptions | undefined {
-  try {
-    return parseOptions(ctx.options)
-  } catch (error) {
-    if (error instanceof InvalidOptionsError) {
-      console.warn(`${LOG_PREFIX} invalid options (${error.message}); plugin inactive`)
-      return undefined
-    }
-    throw error
-  }
-}
-
 export default Plugin.define({
   id: "otti-harness",
   async setup(ctx) {
-    const options = loadOptions(ctx)
+    const options = loadPluginOptions(ctx as never)
     if (!options) return
     await registerCompactionCap(ctx, options.guards.compactionCap)
     await registerBackgroundShell(ctx, options.guards.backgroundShell)
