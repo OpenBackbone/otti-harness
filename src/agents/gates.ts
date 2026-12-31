@@ -135,64 +135,115 @@ export function getGroupEditDenial(input: GroupEditGateInput): string | undefine
   return undefined
 }
 
+/** Mutable progress of `parseShellSegments`: finished segments, the current token, and the open quote mode. */
+interface ShellSegmentParseState {
+  segments: string[][]
+  tokens: string[]
+  token: string
+  inToken: boolean
+  quote: string | undefined
+}
+
+/** Creates the empty parse state `parseShellSegments` accumulates into. */
+function createShellSegmentParseState(): ShellSegmentParseState {
+  return { segments: [], tokens: [], token: "", inToken: false, quote: undefined }
+}
+
+/** Finishes the current token, if the parser is inside one. */
+function endShellToken(state: ShellSegmentParseState): void {
+  if (state.inToken) state.tokens.push(state.token)
+  state.token = ""
+  state.inToken = false
+}
+
+/** Finishes the current segment and starts a fresh token list. */
+function endShellSegment(state: ShellSegmentParseState): void {
+  endShellToken(state)
+  state.segments.push(state.tokens)
+  state.tokens = []
+}
+
+/** Appends one literal character to the current token. */
+function appendShellChar(state: ShellSegmentParseState, char: string): void {
+  state.token += char
+  state.inToken = true
+}
+
+/** Advances the parser by one character inside single quotes, where everything is literal. */
+function advanceSingleQuoted(state: ShellSegmentParseState, char: string): void {
+  if (char === "'") {
+    state.quote = undefined
+    return
+  }
+  appendShellChar(state, char)
+}
+
+/**
+ * Advances the parser by one character inside double quotes. Returns how many
+ * extra characters the escape consumed, or undefined to reject the command.
+ */
+function advanceDoubleQuoted(state: ShellSegmentParseState, char: string, next: string | undefined): number | undefined {
+  if (char === '"') {
+    state.quote = undefined
+    return 0
+  }
+  if (char === "\\" && next !== undefined) {
+    appendShellChar(state, next)
+    return 1
+  }
+  if (char === "`" || (char === "$" && next === "(")) return undefined
+  appendShellChar(state, char)
+  return 0
+}
+
+/**
+ * Advances the parser by one unquoted character. Returns how many extra
+ * characters a doubled separator consumed, or undefined to reject the command.
+ */
+function advanceUnquoted(state: ShellSegmentParseState, char: string, next: string | undefined): number | undefined {
+  if (char === "'" || char === '"') {
+    state.quote = char
+    state.inToken = true
+    return 0
+  }
+  if (char === "`" || (char === "$" && next === "(") || char === ">" || char === "<") return undefined
+  if (char === "&" || char === "|") {
+    endShellSegment(state)
+    return next === char ? 1 : 0
+  }
+  if (char === ";" || char === "\n") {
+    endShellSegment(state)
+    return 0
+  }
+  if (/\s/.test(char)) {
+    endShellToken(state)
+    return 0
+  }
+  appendShellChar(state, char)
+  return 0
+}
+
+/** Advances the parser by one character in whichever quote mode is open. */
+function advanceShellParser(state: ShellSegmentParseState, char: string, next: string | undefined): number | undefined {
+  if (state.quote === "'") {
+    advanceSingleQuoted(state, char)
+    return 0
+  }
+  if (state.quote === '"') return advanceDoubleQuoted(state, char, next)
+  return advanceUnquoted(state, char, next)
+}
+
 /** Splits a shell command into per-segment token lists, honoring quotes and rejecting substitution or redirection. */
 function parseShellSegments(command: string): string[][] | undefined {
-  const segments: string[][] = []
-  let tokens: string[] = []
-  let token = ""
-  let inToken = false
-  let quote: string | undefined
-  const endToken = (): void => {
-    if (inToken) tokens.push(token)
-    token = ""
-    inToken = false
-  }
-  const endSegment = (): void => {
-    endToken()
-    segments.push(tokens)
-    tokens = []
-  }
+  const state = createShellSegmentParseState()
   for (let index = 0; index < command.length; index++) {
-    const char = command[index]!
-    const next = command[index + 1]
-    if (quote === "'") {
-      if (char === "'") quote = undefined
-      else {
-        token += char
-        inToken = true
-      }
-      continue
-    }
-    if (quote === '"') {
-      if (char === '"') quote = undefined
-      else if (char === "\\" && next !== undefined) {
-        token += next
-        index++
-        inToken = true
-      } else if (char === "`" || (char === "$" && next === "(")) return undefined
-      else {
-        token += char
-        inToken = true
-      }
-      continue
-    }
-    if (char === "'" || char === '"') {
-      quote = char
-      inToken = true
-    } else if (char === "`" || (char === "$" && next === "(") || char === ">" || char === "<") return undefined
-    else if (char === "&" || char === "|") {
-      if (next === char) index++
-      endSegment()
-    } else if (char === ";" || char === "\n") endSegment()
-    else if (/\s/.test(char)) endToken()
-    else {
-      token += char
-      inToken = true
-    }
+    const extra = advanceShellParser(state, command[index]!, command[index + 1])
+    if (extra === undefined) return undefined
+    index += extra
   }
-  if (quote !== undefined) return undefined
-  endSegment()
-  const nonEmpty = segments.filter((segment) => segment.length > 0)
+  if (state.quote !== undefined) return undefined
+  endShellSegment(state)
+  const nonEmpty = state.segments.filter((segment) => segment.length > 0)
   return nonEmpty.length > 0 ? nonEmpty : undefined
 }
 
