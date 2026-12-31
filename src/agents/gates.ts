@@ -1,8 +1,11 @@
 import { basename, dirname, isAbsolute, resolve } from "node:path"
 import {
+  AUTO_REVIEW_HEADER_PATTERN,
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
   GROUP_TOOL_NAMES,
+  REVIEW_VERDICT_APPROVE_LINE,
+  REVIEW_VERDICT_CHANGES_LINE,
   fullToolName,
 } from "../constants"
 import type { SessionContext } from "./context"
@@ -112,6 +115,9 @@ export function getGroupEditDenial(input: GroupEditGateInput): string | undefine
   if (group.state === GROUP_STATE_FINISHED) {
     return `task group '${group.title}' is finished: draft a new group before editing files`
   }
+  if (group.replanRequest) {
+    return `task group '${group.title}' awaits the owner's replan decision: report the replan to the owner and record their decision with ${fullToolName(GROUP_TOOL_NAMES.groupDecideReplan)} before editing files`
+  }
   const worktreePath = context.worktreePath
   if (!worktreePath) {
     return `no verified worktree is recorded for task group '${group.title}': start the group in build mode to allocate one before editing files`
@@ -127,4 +133,195 @@ export function getGroupEditDenial(input: GroupEditGateInput): string | undefine
     }
   }
   return undefined
+}
+
+/** Mutable progress of `parseShellSegments`: finished segments, the current token, and the open quote mode. */
+interface ShellSegmentParseState {
+  segments: string[][]
+  tokens: string[]
+  token: string
+  inToken: boolean
+  quote: string | undefined
+}
+
+/** Creates the empty parse state `parseShellSegments` accumulates into. */
+function createShellSegmentParseState(): ShellSegmentParseState {
+  return { segments: [], tokens: [], token: "", inToken: false, quote: undefined }
+}
+
+/** Finishes the current token, if the parser is inside one. */
+function endShellToken(state: ShellSegmentParseState): void {
+  if (state.inToken) state.tokens.push(state.token)
+  state.token = ""
+  state.inToken = false
+}
+
+/** Finishes the current segment and starts a fresh token list. */
+function endShellSegment(state: ShellSegmentParseState): void {
+  endShellToken(state)
+  state.segments.push(state.tokens)
+  state.tokens = []
+}
+
+/** Appends one literal character to the current token. */
+function appendShellChar(state: ShellSegmentParseState, char: string): void {
+  state.token += char
+  state.inToken = true
+}
+
+/** Advances the parser by one character inside single quotes, where everything is literal. */
+function advanceSingleQuoted(state: ShellSegmentParseState, char: string): void {
+  if (char === "'") {
+    state.quote = undefined
+    return
+  }
+  appendShellChar(state, char)
+}
+
+/**
+ * Advances the parser by one character inside double quotes. Returns how many
+ * extra characters the escape consumed, or undefined to reject the command.
+ */
+function advanceDoubleQuoted(state: ShellSegmentParseState, char: string, next: string | undefined): number | undefined {
+  if (char === '"') {
+    state.quote = undefined
+    return 0
+  }
+  if (char === "\\" && next !== undefined) {
+    appendShellChar(state, next)
+    return 1
+  }
+  if (char === "`" || (char === "$" && next === "(")) return undefined
+  appendShellChar(state, char)
+  return 0
+}
+
+/**
+ * Advances the parser by one unquoted character. Returns how many extra
+ * characters a doubled separator consumed, or undefined to reject the command.
+ */
+function advanceUnquoted(state: ShellSegmentParseState, char: string, next: string | undefined): number | undefined {
+  if (char === "'" || char === '"') {
+    state.quote = char
+    state.inToken = true
+    return 0
+  }
+  if (char === "`" || (char === "$" && next === "(") || char === ">" || char === "<") return undefined
+  if (char === "&" || char === "|") {
+    endShellSegment(state)
+    return next === char ? 1 : 0
+  }
+  if (char === ";" || char === "\n") {
+    endShellSegment(state)
+    return 0
+  }
+  if (/\s/.test(char)) {
+    endShellToken(state)
+    return 0
+  }
+  appendShellChar(state, char)
+  return 0
+}
+
+/** Advances the parser by one character in whichever quote mode is open. */
+function advanceShellParser(state: ShellSegmentParseState, char: string, next: string | undefined): number | undefined {
+  if (state.quote === "'") {
+    advanceSingleQuoted(state, char)
+    return 0
+  }
+  if (state.quote === '"') return advanceDoubleQuoted(state, char, next)
+  return advanceUnquoted(state, char, next)
+}
+
+/** Splits a shell command into per-segment token lists, honoring quotes and rejecting substitution or redirection. */
+function parseShellSegments(command: string): string[][] | undefined {
+  const state = createShellSegmentParseState()
+  for (let index = 0; index < command.length; index++) {
+    const extra = advanceShellParser(state, command[index]!, command[index + 1])
+    if (extra === undefined) return undefined
+    index += extra
+  }
+  if (state.quote !== undefined) return undefined
+  endShellSegment(state)
+  const nonEmpty = state.segments.filter((segment) => segment.length > 0)
+  return nonEmpty.length > 0 ? nonEmpty : undefined
+}
+
+/** Drops leading environment assignments from one segment's tokens. */
+function stripLeadingAssignments(tokens: readonly string[]): readonly string[] {
+  let start = 0
+  while (start < tokens.length && ENVIRONMENT_ASSIGNMENT.test(tokens[start]!)) start++
+  return tokens.slice(start)
+}
+
+/** Reports whether one tokenized segment is a read-only local command. */
+function isReadOnlySegmentTokens(tokens: readonly string[]): boolean {
+  const stripped = stripLeadingAssignments(tokens)
+  const name = stripped[0]?.split("/").pop()
+  if (name === undefined) return false
+  if (name === "git") {
+    if (!READ_ONLY_GIT_SUBCOMMANDS.has(stripped[1] ?? "")) return false
+    if (stripped.slice(2).some((token) => MUTATING_GIT_OPTIONS.test(token))) return false
+    if (stripped[1] === "branch" && !isReadOnlyBranchArguments(stripped.slice(2))) return false
+    return true
+  }
+  if (name === "find") return !stripped.some((token) => MUTATING_FIND_PREDICATES.has(token))
+  return READ_ONLY_COMMANDS.has(name)
+}
+
+/** Forge read subcommands a pr reviewer may run to inspect pull requests and issues. */
+const READ_ONLY_FORGE_VERBS = new Set(["view", "diff", "list", "checks", "status"])
+
+/** Reports whether one tokenized segment only reads forge state through `gt` or `gh`. */
+function isReadOnlyForgeSegment(tokens: readonly string[]): boolean {
+  const stripped = stripLeadingAssignments(tokens)
+  const name = stripped[0]?.split("/").pop()
+  if (name !== "gt" && name !== "gh") return false
+  const [resource, verb, subverb] = [stripped[1], stripped[2], stripped[3]]
+  if (resource !== "pr" && resource !== "issue") return false
+  if (verb !== undefined && READ_ONLY_FORGE_VERBS.has(verb)) return true
+  return resource === "issue" && verb === "comment" && subverb === "list"
+}
+
+/** Extracts the comment body from `gt`/`gh` comment tokens, positional or behind a body flag. */
+function readForgeCommentBody(name: string, tokens: readonly string[]): string | undefined {
+  const bodyFlagIndex = tokens.findIndex(
+    (token) => token === "--body" || token === "-m" || token === "-b" || token.startsWith("--body="),
+  )
+  if (bodyFlagIndex >= 0) {
+    const flag = tokens[bodyFlagIndex]!
+    if (flag.startsWith("--body=")) return flag.slice("--body=".length)
+    return tokens[bodyFlagIndex + 1]
+  }
+  if (name === "gt") return tokens.slice(4).join(" ")
+  return undefined
+}
+
+/** Reports whether one tokenized segment posts a well-formed Auto-Review verdict comment. */
+function isReviewCommentSegment(tokens: readonly string[]): boolean {
+  const stripped = stripLeadingAssignments(tokens)
+  const name = stripped[0]?.split("/").pop()
+  if (name !== "gt" && name !== "gh") return false
+  if (stripped[1] !== "pr" || stripped[2] !== "comment") return false
+  const ref = stripped[3]
+  if (ref === undefined || ref.startsWith("-")) return false
+  const body = readForgeCommentBody(name, stripped)
+  if (body === undefined) return false
+  const lines = body.split("\n").map((line) => line.trim()).filter((line) => line.length > 0)
+  if (lines.length < 3) return false
+  if (!AUTO_REVIEW_HEADER_PATTERN.test(lines[0]!)) return false
+  const lastLine = lines.at(-1)
+  return lastLine === REVIEW_VERDICT_APPROVE_LINE || lastLine === REVIEW_VERDICT_CHANGES_LINE
+}
+
+/**
+ * Reports whether every segment of a shell command is read-only locally, reads forge
+ * state, or posts an Auto-Review verdict — the full shell allowance of a pr reviewer.
+ */
+export function isForgeReviewShellCommand(command: string): boolean {
+  const segments = parseShellSegments(command)
+  if (segments === undefined) return false
+  return segments.every(
+    (tokens) => isReadOnlySegmentTokens(tokens) || isReadOnlyForgeSegment(tokens) || isReviewCommentSegment(tokens),
+  )
 }

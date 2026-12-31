@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test"
 import {
+  GROUP_REPLAN_DECISION_CLOSE_GROUP,
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
   GROUP_STATE_LOCKED,
+  GROUP_TASK_KIND_PR_DELIVERY,
   GROUP_TASK_STATE_CLOSED,
   GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
@@ -19,7 +21,13 @@ import {
   loadBehaviourGuidelines,
 } from "../src/agents/format"
 import { loadCodingRulesInstructions } from "../src/task/instructions"
-import { applyGroupTaskReview, requestGroupTaskFinish } from "../src/agents/group"
+import {
+  applyGroupTaskReview,
+  decideGroupReplan,
+  requestGroupReplan,
+  requestGroupTaskFinish,
+  setGroupManualMerge,
+} from "../src/agents/group"
 import {
   TEST_BEHAVIOUR_GUIDELINES,
   TEST_CODING_GUIDELINES,
@@ -31,10 +39,12 @@ import {
   TEST_GROUP_TITLE,
   TEST_LATER,
   TEST_NOW,
+  TEST_PR_REFERENCE,
+  TEST_REPLAN_REASON,
   TEST_TODO_ID_1,
   TEST_TODO_ID_2,
 } from "./constants"
-import { buildDraftGroup, buildLockedGroup, buildReviewerReview } from "./helpers"
+import { buildDraftGroup, buildLockedGroup, buildLockedPrDeliveryGroup, buildReviewerReview } from "./helpers"
 
 describe("Context truncation formatting", () => {
   test("summarizes an empty Context without a group", () => {
@@ -57,8 +67,10 @@ describe("Context truncation formatting", () => {
     const context = applyContextGroup(createSessionContext(TEST_NOW), buildLockedGroup(), TEST_NOW)
     const summary = formatContextTruncation(context)
     expect(summary).toContain(
-      "Next: implement the pending task until its definition of done is met, then request finish; only the reviewer closes tasks",
+      "Next: implement the pending task until its definition of done is met, then request finish; only the task reviewer closes tasks",
     )
+    expect(summary).toContain("manual merge: off")
+    expect(summary).toContain(`(operation)`)
   })
 
   test("summarizes a locked group with task states, definitions of done, and notes", () => {
@@ -76,7 +88,7 @@ describe("Context truncation formatting", () => {
     expect(summary).toContain(`[${GROUP_TASK_STATE_PENDING}] ${TEST_TODO_ID_2} ${TEST_GROUP_TASK_TITLE_B}`)
     expect(summary).toContain(`definition of done: ${TEST_DEFINITION_OF_DONE}`)
     expect(summary).toContain(TEST_CONTEXT_NOTE)
-    expect(summary).toContain(`task ${TEST_TODO_ID_1} awaits a reviewer verdict`)
+    expect(summary).toContain(`task ${TEST_TODO_ID_1} awaits a task reviewer verdict`)
   })
 
   test("reports a draft group as awaiting build-mode start", () => {
@@ -98,6 +110,28 @@ describe("Context truncation formatting", () => {
     expect(summary).toContain(`state: ${GROUP_STATE_FINISHED} | tasks: 2 (2 closed, 0 open)`)
     expect(summary).toContain(`[${GROUP_TASK_STATE_CLOSED}] ${TEST_TODO_ID_1}`)
     expect(summary).toContain("Next: all tasks are closed; the group is finished")
+  })
+
+  test("routes a pending pr-delivery task through PR review and the merge actor", () => {
+    const locked = buildLockedPrDeliveryGroup(TEST_PR_REFERENCE)
+    const summary = formatContextTruncation(applyContextGroup(createSessionContext(TEST_NOW), locked, TEST_NOW))
+    expect(summary).toContain(`(pr-delivery, PR ${TEST_PR_REFERENCE}, unmerged)`)
+    expect(summary).toContain("have a pr reviewer (separate session) post its Auto-Review; merge it yourself after approval")
+    const manual = formatContextTruncation(
+      applyContextGroup(createSessionContext(TEST_NOW), setGroupManualMerge(locked, true, TEST_LATER), TEST_NOW),
+    )
+    expect(manual).toContain("manual merge: on")
+    expect(manual).toContain("the human merges (/manual on); do not merge it yourself")
+  })
+
+  test("reports a replan awaiting the owner and a group closed by replan permit", () => {
+    const requested = requestGroupReplan(buildLockedGroup(), TEST_REPLAN_REASON, TEST_LATER)
+    const awaiting = formatContextTruncation(applyContextGroup(createSessionContext(TEST_NOW), requested, TEST_NOW))
+    expect(awaiting).toContain(`Replan requested: ${TEST_REPLAN_REASON} (at ${TEST_LATER}); awaiting the owner's decision`)
+    expect(awaiting).toContain(`Next: replan requested: ${TEST_REPLAN_REASON}; report it to the owner`)
+    const closed = decideGroupReplan(requested, GROUP_REPLAN_DECISION_CLOSE_GROUP, TEST_LATER)
+    const summary = formatContextTruncation(applyContextGroup(createSessionContext(TEST_NOW), closed, TEST_NOW))
+    expect(summary).toContain("Next: group closed by owner-permitted replan; draft a revised group if the owner wants one")
   })
 })
 

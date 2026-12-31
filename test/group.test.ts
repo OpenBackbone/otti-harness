@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import {
+  GROUP_REPLAN_DECISION_CLOSE_GROUP,
+  GROUP_REPLAN_DECISION_DENY,
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
   GROUP_STATE_LOCKED,
+  GROUP_TASK_KIND_OPERATION,
+  GROUP_TASK_KIND_PR_DELIVERY,
   GROUP_TASK_STATE_CLOSED,
   GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
@@ -14,8 +18,13 @@ import {
 import {
   addGroupTask,
   applyGroupTaskReview,
+  assertGroupInvariants,
   createTaskGroup,
+  decideGroupReplan,
+  markGroupTaskPrMerged,
+  requestGroupReplan,
   requestGroupTaskFinish,
+  setGroupManualMerge,
   startTaskGroup,
   type GroupTask,
   type TaskGroup,
@@ -30,12 +39,14 @@ import {
   TEST_GROUP_TITLE,
   TEST_LATER,
   TEST_NOW,
+  TEST_PR_REFERENCE,
+  TEST_REPLAN_REASON,
   TEST_REVIEWER_AGENT,
   TEST_TODO_ID_1,
   TEST_TODO_ID_2,
   TEST_UNKNOWN_GROUP_TASK_ID,
 } from "./constants"
-import { buildDraftGroup, buildLockedGroup, buildReviewerReview } from "./helpers"
+import { buildDraftGroup, buildLockedGroup, buildLockedPrDeliveryGroup, buildReviewerReview } from "./helpers"
 
 /** Builds a locked group whose first task awaits reviewer verification. */
 function createVerifyingGroup(): TaskGroup {
@@ -52,14 +63,20 @@ describe("task group state machine", () => {
         title: TEST_GROUP_TASK_TITLE,
         definitionOfDone: TEST_DEFINITION_OF_DONE,
         state: GROUP_TASK_STATE_PENDING,
+        kind: GROUP_TASK_KIND_OPERATION,
+        prMerged: false,
       },
       {
         id: TEST_TODO_ID_2,
         title: TEST_GROUP_TASK_TITLE_B,
         definitionOfDone: TEST_DEFINITION_OF_DONE,
         state: GROUP_TASK_STATE_PENDING,
+        kind: GROUP_TASK_KIND_OPERATION,
+        prMerged: false,
       },
     ])
+    expect(group.manualMerge).toBe(false)
+    expect(group.closedViaOwnerReplan).toBe(false)
     expect(group.createdAt).toBe(TEST_NOW)
     expect(group.updatedAt).toBe(TEST_NOW)
   })
@@ -100,6 +117,8 @@ describe("task group state machine", () => {
       title: TEST_GROUP_TASK_TITLE,
       definitionOfDone: TEST_DEFINITION_OF_DONE,
       state: GROUP_TASK_STATE_PENDING,
+      kind: GROUP_TASK_KIND_OPERATION,
+      prMerged: false,
     })
     expect(() =>
       addGroupTask(appended, { title: TEST_GROUP_TASK_TITLE, definitionOfDone: " " }, TEST_LATER),
@@ -222,5 +241,128 @@ describe("task group state machine", () => {
     mutableClosedTask.definitionOfDone = "mutated definition"
     expect(verifying.tasks[0]?.definitionOfDone).toBe(TEST_DEFINITION_OF_DONE)
     expect(verifying.tasks[0]?.state).toBe(GROUP_TASK_STATE_VERIFYING)
+  })
+})
+
+/** Builds a locked group whose only task delivers through a pull request. */
+function buildLockedPrGroup(prRef?: string): TaskGroup {
+  return buildLockedPrDeliveryGroup(prRef)
+}
+
+describe("task delivery kinds", () => {
+  test("defaults tasks to operation delivery and rejects PR references and unknown kinds there", () => {
+    expect(buildDraftGroup().tasks[0]?.kind).toBe(GROUP_TASK_KIND_OPERATION)
+    expect(() =>
+      createTaskGroup(
+        {
+          title: TEST_GROUP_TITLE,
+          tasks: [
+            {
+              title: TEST_GROUP_TASK_TITLE,
+              definitionOfDone: TEST_DEFINITION_OF_DONE,
+              kind: GROUP_TASK_KIND_OPERATION,
+              prRef: TEST_PR_REFERENCE,
+            },
+          ],
+        },
+        TEST_NOW,
+      ),
+    ).toThrow("cannot carry a PR reference")
+    expect(() =>
+      createTaskGroup(
+        {
+          title: TEST_GROUP_TITLE,
+          tasks: [
+            {
+              title: TEST_GROUP_TASK_TITLE,
+              definitionOfDone: TEST_DEFINITION_OF_DONE,
+              kind: "magic" as never,
+            },
+          ],
+        },
+        TEST_NOW,
+      ),
+    ).toThrow("has unknown kind 'magic'")
+  })
+
+  test("refuses finish requests and approvals for a pr-delivery task until its PR merged", () => {
+    const locked = buildLockedPrGroup(TEST_PR_REFERENCE)
+    expect(locked.tasks[0]?.prMerged).toBe(false)
+    expect(() => requestGroupTaskFinish(locked, TEST_TODO_ID_1, TEST_LATER)).toThrow(
+      `delivers PR ${TEST_PR_REFERENCE} which has not merged`,
+    )
+    const merged = markGroupTaskPrMerged(locked, TEST_TODO_ID_1, {}, TEST_LATER)
+    expect(merged.tasks[0]?.prMerged).toBe(true)
+    expect(merged.tasks[0]?.prRef).toBe(TEST_PR_REFERENCE)
+    const verifying = requestGroupTaskFinish(merged, TEST_TODO_ID_1, TEST_LATER)
+    const unmergedVerifying: TaskGroup = {
+      ...verifying,
+      tasks: verifying.tasks.map((task) => ({ ...task, prMerged: false })),
+    }
+    expect(() =>
+      applyGroupTaskReview(unmergedVerifying, TEST_TODO_ID_1, buildReviewerReview(VERDICT_APPROVE), TEST_FAMILY_A, TEST_LATER),
+    ).toThrow("has not merged")
+    const closed = applyGroupTaskReview(verifying, TEST_TODO_ID_1, buildReviewerReview(VERDICT_APPROVE), TEST_FAMILY_A, TEST_LATER)
+    expect(closed.tasks[0]?.state).toBe(GROUP_TASK_STATE_CLOSED)
+    expect(closed.state).toBe(GROUP_STATE_FINISHED)
+  })
+
+  test("records the merged PR reference once and refuses changes or operation tasks", () => {
+    const locked = buildLockedPrGroup()
+    const merged = markGroupTaskPrMerged(locked, TEST_TODO_ID_1, { prRef: TEST_PR_REFERENCE }, TEST_LATER)
+    expect(merged.tasks[0]?.prRef).toBe(TEST_PR_REFERENCE)
+    expect(markGroupTaskPrMerged(merged, TEST_TODO_ID_1, { prRef: TEST_PR_REFERENCE }, TEST_LATER).tasks[0]?.prMerged).toBe(true)
+    expect(() => markGroupTaskPrMerged(merged, TEST_TODO_ID_1, { prRef: TEST_PR_REFERENCE.replace("#7", "#8") }, TEST_LATER)).toThrow(
+      "already records PR",
+    )
+    expect(() => markGroupTaskPrMerged(buildLockedGroup(), TEST_TODO_ID_1, {}, TEST_LATER)).toThrow(
+      "only pr-delivery tasks track a merged PR",
+    )
+    expect(() => assertGroupInvariants({ ...merged, tasks: merged.tasks.map((task) => ({ ...task, prMerged: false, state: GROUP_TASK_STATE_VERIFYING })) })).toThrow(
+      "but its PR has not merged",
+    )
+  })
+})
+
+describe("owner-gated replan and manual merge", () => {
+  test("blocks progress while a replan awaits the owner, then resumes on deny", () => {
+    const locked = buildLockedGroup()
+    expect(() => requestGroupReplan(buildDraftGroup(), TEST_REPLAN_REASON, TEST_LATER)).toThrow("expected locked")
+    const requested = requestGroupReplan(locked, TEST_REPLAN_REASON, TEST_LATER)
+    expect(requested.replanRequest).toEqual({ reason: TEST_REPLAN_REASON, requestedAt: TEST_LATER })
+    expect(() => requestGroupReplan(requested, TEST_REPLAN_REASON, TEST_LATER)).toThrow("already awaits")
+    expect(() => requestGroupTaskFinish(requested, TEST_TODO_ID_1, TEST_LATER)).toThrow("awaits the owner's replan decision")
+    expect(() =>
+      addGroupTask(requested, { title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE }, TEST_LATER),
+    ).toThrow("awaits the owner's replan decision")
+    expect(() => decideGroupReplan(requested, "maybe" as never, TEST_LATER)).toThrow("unknown replan decision: maybe")
+    const denied = decideGroupReplan(requested, GROUP_REPLAN_DECISION_DENY, TEST_LATER)
+    expect(denied.state).toBe(GROUP_STATE_LOCKED)
+    expect(denied.replanRequest).toBeUndefined()
+    expect(requestGroupTaskFinish(denied, TEST_TODO_ID_1, TEST_LATER).tasks[0]?.state).toBe(GROUP_TASK_STATE_VERIFYING)
+    expect(() => decideGroupReplan(denied, GROUP_REPLAN_DECISION_DENY, TEST_LATER)).toThrow("has no replan request")
+  })
+
+  test("closes the group with open tasks only on the owner's close-group permit", () => {
+    const requested = requestGroupReplan(buildLockedGroup(), TEST_REPLAN_REASON, TEST_LATER)
+    const closed = decideGroupReplan(requested, GROUP_REPLAN_DECISION_CLOSE_GROUP, TEST_LATER)
+    expect(closed.state).toBe(GROUP_STATE_FINISHED)
+    expect(closed.closedViaOwnerReplan).toBe(true)
+    expect(closed.replanRequest).toBeUndefined()
+    expect(closed.tasks.every((task) => task.state === GROUP_TASK_STATE_PENDING)).toBe(true)
+    expect(() => assertGroupInvariants(closed)).not.toThrow()
+    expect(() => assertGroupInvariants({ ...closed, closedViaOwnerReplan: false })).toThrow("expected closed")
+    expect(() => addGroupTask(closed, { title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE }, TEST_LATER)).toThrow(
+      "cannot add a task to a finished task group",
+    )
+  })
+
+  test("toggles manual merge on draft and locked groups only", () => {
+    const locked = buildLockedGroup()
+    expect(setGroupManualMerge(locked, true, TEST_LATER).manualMerge).toBe(true)
+    expect(setGroupManualMerge(buildDraftGroup(), true, TEST_LATER).manualMerge).toBe(true)
+    const requested = requestGroupReplan(locked, TEST_REPLAN_REASON, TEST_LATER)
+    const closed = decideGroupReplan(requested, GROUP_REPLAN_DECISION_CLOSE_GROUP, TEST_LATER)
+    expect(() => setGroupManualMerge(closed, true, TEST_LATER)).toThrow("cannot change manual merge on a finished task group")
   })
 })

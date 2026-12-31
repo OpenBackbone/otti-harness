@@ -3,6 +3,8 @@ import {
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
   GROUP_STATE_LOCKED,
+  GROUP_TASK_KIND_OPERATION,
+  GROUP_TASK_KIND_PR_DELIVERY,
   GROUP_TASK_STATE_CLOSED,
   GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
@@ -31,6 +33,7 @@ import {
   TEST_GROUP_TITLE,
   TEST_LATER,
   TEST_NOW,
+  TEST_PR_REFERENCE,
   TEST_SESSION_ID,
   TEST_SESSION_ID_A,
   TEST_TODO_ID_1,
@@ -180,8 +183,12 @@ describe("session Context", () => {
           title: TEST_GROUP_TASK_TITLE,
           definitionOfDone: TEST_DEFINITION_OF_DONE,
           state: GROUP_TASK_STATE_CLOSED,
+          kind: GROUP_TASK_KIND_OPERATION,
+          prMerged: false,
         },
       ],
+      manualMerge: false,
+      closedViaOwnerReplan: false,
       createdAt: TEST_NOW,
       updatedAt: TEST_NOW,
     }
@@ -201,6 +208,8 @@ describe("session Context", () => {
           title: TEST_GROUP_TASK_TITLE_B,
           definitionOfDone: TEST_DEFINITION_OF_DONE,
           state: GROUP_TASK_STATE_CLOSED,
+          kind: GROUP_TASK_KIND_OPERATION,
+          prMerged: false,
         },
       ],
     }
@@ -214,6 +223,32 @@ describe("session Context", () => {
     const parsed = parseSessionContext(JSON.parse(JSON.stringify(context)) as unknown)
     expect(parsed).toEqual(context)
     expect(parsed.group?.tasks[0]?.state).toBe(GROUP_TASK_STATE_PENDING)
+  })
+
+  test("reads legacy stored groups without delivery fields as operation tasks", () => {
+    const parsed = parseSessionContext(
+      storedContextWithGroup(storedGroup([storedGroupTask({ state: GROUP_TASK_STATE_PENDING })], GROUP_STATE_LOCKED)),
+    )
+    expect(parsed.group?.tasks[0]?.kind).toBe(GROUP_TASK_KIND_OPERATION)
+    expect(parsed.group?.tasks[0]?.prMerged).toBe(false)
+    expect(parsed.group?.manualMerge).toBe(false)
+    expect(parsed.group?.closedViaOwnerReplan).toBe(false)
+    expect(() =>
+      parseSessionContext(
+        storedContextWithGroup(
+          storedGroup(
+            [
+              storedGroupTask({
+                kind: GROUP_TASK_KIND_PR_DELIVERY,
+                prRef: TEST_PR_REFERENCE,
+                state: GROUP_TASK_STATE_VERIFYING,
+              }),
+            ],
+            GROUP_STATE_LOCKED,
+          ),
+        ),
+      ),
+    ).toThrow("but its PR has not merged")
   })
 
   test("rejects malformed stored Contexts", () => {

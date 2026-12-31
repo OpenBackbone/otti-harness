@@ -15,7 +15,6 @@ import {
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_SYNC,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
-  DEFAULT_IDLE_GUARD,
   DEFAULT_LOOP_GUARD_CORRECT_AT,
   DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
   DEFAULT_LOOP_GUARD_MESSAGES,
@@ -56,12 +55,13 @@ export interface TaskOptions {
   needsHumanLabels: string[]
   discussionAgents: string[]
   deterministicTruncation: boolean
-  idleGuard: boolean
 }
 
 export interface ReviewersOptions {
-  /** Maps an agent ID to a fallback model family when the session does not report one. */
+  /** Maps a task reviewer agent ID to a fallback model family when the session does not report one. */
   agents: Record<string, string>
+  /** Maps a pr reviewer agent ID to its fallback model family; pr reviewers approve PRs and never close tasks. */
+  prReviewerAgents: Record<string, string>
   /** Maps a provider ID to its model family; an unmapped provider is its own family. */
   providerFamilies: Record<string, string>
 }
@@ -300,7 +300,6 @@ function parseTaskOptions(raw: unknown): TaskOptions {
       "task.deterministicTruncation",
       DEFAULT_DETERMINISTIC_TRUNCATION,
     ),
-    idleGuard: readBoolean(options.idleGuard, "task.idleGuard", DEFAULT_IDLE_GUARD),
   }
   rejectUnknownOptionKeys(options, parsed, "task")
   return parsed
@@ -310,6 +309,7 @@ function parseReviewersOptions(raw: unknown): ReviewersOptions {
   const options = readRecord(raw, "reviewers")
   const parsed = {
     agents: readStringMap(options.agents, "reviewers.agents"),
+    prReviewerAgents: readStringMap(options.prReviewerAgents, "reviewers.prReviewerAgents"),
     providerFamilies: readStringMap(options.providerFamilies, "reviewers.providerFamilies"),
   }
   rejectUnknownOptionKeys(options, parsed, "reviewers")

@@ -1,8 +1,9 @@
 import type { CommandResult, CommandRunner } from "../src/command"
-import { SUBAGENT_ROLE_REVIEWER, fullToolName } from "../src/constants"
+import { GROUP_TASK_KIND_PR_DELIVERY, SUBAGENT_ROLE_REVIEWER, fullToolName } from "../src/constants"
 import {
   createTaskGroup,
   startTaskGroup,
+  type CreateTaskGroupInput,
   type GroupTaskReview,
   type TaskGroup,
 } from "../src/agents/group"
@@ -123,6 +124,26 @@ export function buildDraftGroup(): TaskGroup {
 /** Builds a locked two-task group for agents core tests. */
 export function buildLockedGroup(): TaskGroup {
   return startTaskGroup(buildDraftGroup(), TEST_NOW)
+}
+
+/** Builds a one-task pr-delivery group input for tests. */
+export function buildPrDeliveryGroupInput(prRef?: string): CreateTaskGroupInput {
+  return {
+    title: TEST_GROUP_TITLE,
+    tasks: [
+      {
+        title: TEST_GROUP_TASK_TITLE,
+        definitionOfDone: TEST_DEFINITION_OF_DONE,
+        kind: GROUP_TASK_KIND_PR_DELIVERY,
+        ...(prRef !== undefined ? { prRef } : {}),
+      },
+    ],
+  }
+}
+
+/** Builds a locked one-task pr-delivery group for tests. */
+export function buildLockedPrDeliveryGroup(prRef?: string): TaskGroup {
+  return startTaskGroup(createTaskGroup(buildPrDeliveryGroupInput(prRef), TEST_NOW), TEST_NOW)
 }
 
 /** Builds an independent reviewer verdict for group lifecycle tests. */

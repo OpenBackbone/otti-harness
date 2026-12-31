@@ -2,7 +2,9 @@ import {
   BEHAVIOUR_GUIDELINES_RELATIVE_PATH,
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
+  GROUP_TASK_KIND_PR_DELIVERY,
   GROUP_TASK_STATE_CLOSED,
+  GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
   LINE_SEPARATOR,
   LIST_BULLET_PREFIX,
@@ -25,12 +27,28 @@ function formatGroupNextStep(group: TaskGroup | undefined): string {
     return "no task group recorded; a group is optional, so proceed directly or draft one in plan mode and start it in build mode when the work needs tracked tasks"
   }
   if (group.state === GROUP_STATE_DRAFT) return "group is drafted; start it in build mode to lock it"
-  if (group.state === GROUP_STATE_FINISHED) return "all tasks are closed; the group is finished"
+  if (group.state === GROUP_STATE_FINISHED) {
+    return group.closedViaOwnerReplan
+      ? "group closed by owner-permitted replan; draft a revised group if the owner wants one"
+      : "all tasks are closed; the group is finished"
+  }
+  if (group.replanRequest) {
+    return `replan requested: ${group.replanRequest.reason}; report it to the owner and wait for their permit, then record the decision before editing`
+  }
   const verifying = group.tasks.find((task) => task.state === GROUP_TASK_STATE_VERIFYING)
   if (verifying) {
-    return `task ${verifying.id} awaits a reviewer verdict; only the reviewer closes or sends it back`
+    return `task ${verifying.id} awaits a task reviewer verdict; only the task reviewer closes or sends it back`
   }
-  return "implement the pending task until its definition of done is met, then request finish; only the reviewer closes tasks"
+  const pendingPrDelivery = group.tasks.find(
+    (task) => task.state === GROUP_TASK_STATE_PENDING && task.kind === GROUP_TASK_KIND_PR_DELIVERY && !task.prMerged,
+  )
+  if (pendingPrDelivery) {
+    const mergeActor = group.manualMerge
+      ? "the human merges (/manual on); do not merge it yourself"
+      : "merge it yourself after approval"
+    return `implement ${pendingPrDelivery.id}, open its PR, and have a pr reviewer (separate session) post its Auto-Review; ${mergeActor}, then record the PR merged and request finish`
+  }
+  return "implement the pending task until its definition of done is met, then request finish; only the task reviewer closes tasks"
 }
 
 /** Formats the deterministic Context summary re-injected after truncation, in either mode. */
@@ -42,13 +60,22 @@ export function formatContextTruncation(context: SessionContext): string {
   } else {
     const closedCount = group.tasks.filter((task) => task.state === GROUP_TASK_STATE_CLOSED).length
     lines.push(
-      `Task group: ${group.title} | state: ${group.state} | tasks: ${group.tasks.length} (${closedCount} closed, ${group.tasks.length - closedCount} open)`,
+      `Task group: ${group.title} | state: ${group.state} | tasks: ${group.tasks.length} (${closedCount} closed, ${group.tasks.length - closedCount} open) | manual merge: ${group.manualMerge ? "on" : "off"}`,
     )
     if (context.worktreePath) lines.push(`Worktree: ${context.worktreePath}`)
+    if (group.replanRequest) {
+      lines.push(
+        `Replan requested: ${group.replanRequest.reason} (at ${group.replanRequest.requestedAt}); awaiting the owner's decision`,
+      )
+    }
     lines.push("Tasks:")
     for (const task of group.tasks) {
+      const delivery =
+        task.kind === GROUP_TASK_KIND_PR_DELIVERY
+          ? ` (${task.kind}, PR ${task.prRef ?? "not opened"}, ${task.prMerged ? "merged" : "unmerged"})`
+          : ` (${task.kind})`
       lines.push(
-        `${LIST_BULLET_PREFIX} [${task.state}] ${task.id} ${task.title}`,
+        `${LIST_BULLET_PREFIX} [${task.state}] ${task.id} ${task.title}${delivery}`,
         `definition of done: ${task.definitionOfDone}`,
       )
     }

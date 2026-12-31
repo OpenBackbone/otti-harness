@@ -3,19 +3,20 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
-  BRANCH_SLUG_MAX_LENGTH, DEFAULT_DISCUSSION_AGENTS, DEFAULT_WORKTREE_ROOT, GROUP_STATE_FINISHED, GROUP_TASK_STATE_CLOSED, IDLE_NUDGE_DESCRIPTION,
+  BRANCH_SLUG_MAX_LENGTH, DEFAULT_DISCUSSION_AGENTS, DEFAULT_WORKTREE_ROOT, GROUP_STATE_FINISHED, GROUP_TASK_STATE_CLOSED,
   PERMISSION_ACTION_EDIT, PERMISSION_ACTION_SHELL, PERMISSION_EFFECT_DENY, PERMISSION_EVALUATE_HOOK,
-  SESSION_COMPACTION_HOOK, SESSION_IDLE_HOOK, SESSION_PROMPT_HOOK, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_WORKER, TOOL_EXECUTE_AFTER_HOOK,
+  SESSION_COMPACTION_HOOK, SESSION_PROMPT_HOOK, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_PR_REVIEWER, SUBAGENT_ROLE_WORKER,
 } from "../src/constants"
 import agentsPlugin from "../src/agents/index"
 import { ContextStore, applyContextGroup, createSessionContext, type SessionContext } from "../src/agents/context"
-import { getGroupEditDenial, isReadOnlyShellCommand } from "../src/agents/gates"
+import { getGroupEditDenial, isForgeReviewShellCommand, isReadOnlyShellCommand } from "../src/agents/gates"
+import { requestGroupReplan } from "../src/agents/group"
 import { GroupService } from "../src/agents/service"
 import { allocateGroupBranch, createGroupWorktree, deriveGroupBranch, getGroupWorktreePath } from "../src/agents/worktree"
 import { binaries, buildDraftGroup, buildLockedGroup, createFakeContext, createMapStorage, makeRunner, ok } from "./helpers"
 import {
   TEST_BEHAVIOUR_GUIDELINES, TEST_CHILD_SESSION_ID, TEST_DEFINITION_OF_DONE, TEST_GRANDCHILD_SESSION_ID, TEST_GROUP_TASK_TITLE, TEST_GROUP_TITLE,
-  TEST_NOW, TEST_REVIEWER_AGENT, TEST_SESSION_ID, TEST_SESSION_ID_A, TEST_SESSION_ID_B, TEST_WORKSPACE,
+  TEST_HEAD_SHA, TEST_NOW, TEST_PR_NUMBER, TEST_REPLAN_REASON, TEST_REVIEWER_AGENT, TEST_SESSION_ID, TEST_SESSION_ID_A, TEST_SESSION_ID_B, TEST_WORKSPACE,
 } from "./constants"
 
 const SLUG_PATH = join(TEST_WORKSPACE, DEFAULT_WORKTREE_ROOT, "ship-the-widget")
@@ -83,6 +84,8 @@ describe("group worktrees and editing gate", () => {
     const finished: SessionContext = { ...locked, group: { ...locked.group!, state: GROUP_STATE_FINISHED, tasks: locked.group!.tasks.map((task) => ({ ...task, state: GROUP_TASK_STATE_CLOSED })) } }
     expect(getGroupEditDenial({ ...base, context: finished, agent: "build", resources: [INSIDE_PATH] })).toContain("finished")
     expect(getGroupEditDenial({ ...base, context: applyContextGroup(createSessionContext(TEST_NOW), buildDraftGroup(), TEST_NOW), agent: "build", resources: [INSIDE_PATH] })).toContain("not started")
+    const replanContext = applyContextGroup(createSessionContext(TEST_NOW), requestGroupReplan(buildLockedGroup(), TEST_REPLAN_REASON, TEST_NOW), TEST_NOW)
+    expect(getGroupEditDenial({ ...base, context: { ...replanContext, worktreePath: SLUG_PATH }, agent: "build", resources: [INSIDE_PATH] })).toContain("awaits the owner's replan decision")
     expect(getGroupEditDenial({ ...base, context: locked, agent: "build", resources: [INSIDE_PATH] })).toBeUndefined()
     expect(getGroupEditDenial({ ...base, context: locked, agent: "build", resources: [join(SLUG_PATH, "src/not-created/yet.ts")] })).toBeUndefined()
     expect(getGroupEditDenial({ ...base, context: locked, agent: "build", resources: [join(TEST_WORKSPACE, "src/widget.ts")] })).toContain("outside")
@@ -110,10 +113,38 @@ describe("read-only shell classification", () => {
   })
 })
 
+describe("pr reviewer shell classification", () => {
+  const approveBody = `Auto-Review: ${TEST_HEAD_SHA}\nDiff inspected and checks run.\nVERDICT: APPROVE`
+  const changesBody = `Auto-Review: ${TEST_HEAD_SHA}\nDiff drops a required case.\nVERDICT: CHANGES`
+
+  test("allows read-only forge inspection and well-formed Auto-Review posts", () => {
+    expect(isForgeReviewShellCommand("gt pr view 7")).toBe(true)
+    expect(isForgeReviewShellCommand("gh pr diff 7")).toBe(true)
+    expect(isForgeReviewShellCommand("gt issue view 42 --json title")).toBe(true)
+    expect(isForgeReviewShellCommand("git status --porcelain")).toBe(true)
+    expect(isForgeReviewShellCommand(`gt pr comment ${TEST_PR_NUMBER} '${approveBody}'`)).toBe(true)
+    expect(isForgeReviewShellCommand(`gh pr comment ${TEST_PR_NUMBER} --body '${changesBody}'`)).toBe(true)
+    expect(isForgeReviewShellCommand(`gt pr view ${TEST_PR_NUMBER} && gt pr comment ${TEST_PR_NUMBER} '${approveBody}'`)).toBe(true)
+  })
+
+  test("refuses merges, malformed verdicts, and shell escape hatches", () => {
+    expect(isForgeReviewShellCommand("gt pr merge 7")).toBe(false)
+    expect(isForgeReviewShellCommand("gh pr merge 7")).toBe(false)
+    expect(isForgeReviewShellCommand("gt pr comment 7 'looks fine'")).toBe(false)
+    expect(isForgeReviewShellCommand(`gt pr comment 7 'Auto-Review: ${TEST_HEAD_SHA}\nVERDICT: APPROVE'`)).toBe(false)
+    expect(isForgeReviewShellCommand(`gt pr comment 7 'Auto-Review: abc123\nFindings here.\nVERDICT: APPROVE'`)).toBe(false)
+    expect(isForgeReviewShellCommand("rm -rf build")).toBe(false)
+    expect(isForgeReviewShellCommand("gt pr comment 7 \"$(touch hacked)\"")).toBe(false)
+    expect(isForgeReviewShellCommand(`gt pr comment 7 '${approveBody}' > verdict.txt`)).toBe(false)
+    expect(isForgeReviewShellCommand(`gt pr comment 7 '${approveBody}' && rm -rf build`)).toBe(false)
+  })
+})
+
 describe("otti-agents entrypoint hooks", () => {
   test("injects briefs and both guidelines for every subagent role, forge-free for reviewers", async () => {
     const roles: Array<[string, string]> = [
       [TEST_REVIEWER_AGENT, "You verify task completion against its definition of done."],
+      [SUBAGENT_ROLE_PR_REVIEWER, "You are the cross-family reviewer of one pull request."],
       [SUBAGENT_ROLE_WORKER, "You implement one briefed subtask."],
       [SUBAGENT_ROLE_ERRAND_RUNNER, "You run one read-only shell errand."],
     ]
@@ -126,6 +157,7 @@ describe("otti-agents entrypoint hooks", () => {
       expect(value).toContain("## Behaviour guidelines")
       expect(value).toContain("## Coding guidelines")
       if (agent === TEST_REVIEWER_AGENT) expect(value).not.toContain("Auto-Review")
+      if (agent === SUBAGENT_ROLE_PR_REVIEWER) expect(value).toContain("gt pr comment")
     }
     const root = createFakeContext({ sessions: { [TEST_SESSION_ID]: { agent: "build" } } })
     await agentsPlugin.setup(root.context as never)
@@ -160,6 +192,36 @@ describe("otti-agents entrypoint hooks", () => {
     expect((await firePermission(fake, { action: PERMISSION_ACTION_SHELL, resources: ["git status --porcelain"], sessionID: TEST_GRANDCHILD_SESSION_ID })).effect).toBeUndefined()
   })
 
+  test("lets the pr reviewer post Auto-Review verdicts but never merge or edit", async () => {
+    const fake = createFakeContext({
+      sessions: {
+        [TEST_SESSION_ID]: { agent: "build" },
+        [TEST_SESSION_ID_B]: { agent: SUBAGENT_ROLE_PR_REVIEWER, parentID: TEST_SESSION_ID },
+      },
+    })
+    await agentsPlugin.setup(fake.context as never)
+    const approveBody = `Auto-Review: ${TEST_HEAD_SHA}\nDiff inspected and checks run.\nVERDICT: APPROVE`
+    const posted = await firePermission(fake, {
+      action: PERMISSION_ACTION_SHELL,
+      resources: [`gt pr comment ${TEST_PR_NUMBER} '${approveBody}'`],
+      sessionID: TEST_SESSION_ID_B,
+    })
+    expect(posted.effect).toBeUndefined()
+    const merging = await firePermission(fake, {
+      action: PERMISSION_ACTION_SHELL,
+      resources: [`gt pr merge ${TEST_PR_NUMBER}`],
+      sessionID: TEST_SESSION_ID_B,
+    })
+    expect(merging.effect).toBe(PERMISSION_EFFECT_DENY)
+    expect(String(merging.message)).toContain("Auto-Review")
+    const editing = await firePermission(fake, {
+      action: PERMISSION_ACTION_EDIT,
+      resources: [INSIDE_PATH],
+      sessionID: TEST_SESSION_ID_B,
+    })
+    expect(editing.effect).toBe(PERMISSION_EFFECT_DENY)
+  })
+
 })
 
 describe("symlinked worktree root", () => {
@@ -179,9 +241,9 @@ describe("symlinked worktree root", () => {
   })
 })
 
-describe("role agent configuration and idle nudges", () => {
-  test("configures role agents as subagents and bounds idle nudges", async () => {
-    const roleIds = [TEST_REVIEWER_AGENT, SUBAGENT_ROLE_WORKER, SUBAGENT_ROLE_ERRAND_RUNNER]
+describe("role agent configuration", () => {
+  test("configures role agents as subagents", async () => {
+    const roleIds = [TEST_REVIEWER_AGENT, SUBAGENT_ROLE_PR_REVIEWER, SUBAGENT_ROLE_WORKER, SUBAGENT_ROLE_ERRAND_RUNNER]
     const fake = createFakeContext({
       sessions: {
         [TEST_SESSION_ID]: { agent: "build" },
@@ -197,24 +259,11 @@ describe("role agent configuration and idle nudges", () => {
     expect(agentById(fake, SUBAGENT_ROLE_WORKER)?.mode).toBe("subagent")
     expect(agentById(fake, SUBAGENT_ROLE_WORKER)?.permissions).toHaveLength(0)
     expect(agentById(fake, TEST_REVIEWER_AGENT)?.permissions).toEqual(editDeny)
+    expect(agentById(fake, SUBAGENT_ROLE_PR_REVIEWER)?.permissions).toEqual(editDeny)
     expect(agentById(fake, SUBAGENT_ROLE_ERRAND_RUNNER)?.permissions).toEqual(editDeny)
     expect((await firePermission(fake, { action: PERMISSION_ACTION_EDIT, resources: [INSIDE_PATH], sessionID: TEST_SESSION_ID })).effect).toBeUndefined()
     const outside = await firePermission(fake, { action: PERMISSION_ACTION_EDIT, resources: [join(TEST_WORKSPACE, "src/widget.ts")], sessionID: TEST_SESSION_ID })
     expect(outside.effect).toBe(PERMISSION_EFFECT_DENY)
     expect(String(outside.message)).toContain("outside the task-group worktree")
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [{ id: "bg" }] })
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID_A, background: [] })
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID_B, background: [] })
-    expect(fake.syntheticCalls).toHaveLength(0)
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
-    expect(fake.syntheticCalls).toHaveLength(1)
-    expect(fake.syntheticCalls[0]?.description).toBe(IDLE_NUDGE_DESCRIPTION)
-    await fake.hooks[SESSION_PROMPT_HOOK]!({ sessionID: TEST_SESSION_ID })
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
-    expect(fake.syntheticCalls).toHaveLength(2)
-    await fake.hooks[TOOL_EXECUTE_AFTER_HOOK]!({ sessionID: TEST_SESSION_ID, tool: "read", status: "completed" })
-    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
-    expect(fake.syntheticCalls).toHaveLength(3)
   })
 })
