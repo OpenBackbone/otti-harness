@@ -1,9 +1,8 @@
-import { Plugin } from "@opencode/plugin"
 import { existsSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { resolve } from "node:path"
 import { LOG_PREFIX, SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
 import { InvalidOptionsError, expandHomeDirectory, parseOptions, type HarnessOptions } from "../options"
+import type { PluginContext } from "../plugin-root"
 import { getWrapperDirectory } from "./config"
 import {
   applyIdentityShellEnvironment,
@@ -14,9 +13,6 @@ import {
   isMainCheckout,
   WorkspaceSync,
 } from "./runtime"
-
-/** The OpenCode plugin context type for the promise API. */
-export type PluginContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0]
 
 /**
  * Registers wrapper PATH injection, identity environment, and throttled workspace sync.
@@ -52,11 +48,6 @@ export async function registerIdentity(
     applyIdentityShellEnvironment(event.env, bin, wrapperNames, environment)
   })
   return createIdentityCommandEnvironment(environment, bin, wrapperNames)
-}
-
-/** Returns the package root containing the plugin sources. */
-export function getPluginRoot(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 }
 
 /** Parses plugin options, warning and disabling the plugin on invalid input. */

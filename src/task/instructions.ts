@@ -20,10 +20,10 @@ import {
   fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
-import { getPluginRoot } from "../identity/register"
+import { getPluginRoot } from "../plugin-root"
 import { getNextStep, hasPendingStubTodos, type TaskState } from "./workflow"
 
-export { getPluginRoot } from "../identity/register"
+export { getPluginRoot } from "../plugin-root"
 
 const TRUNCATION_HEADING = "Deterministic task-state compaction (harness-generated; no model summary)."
 const TODO_LINE_PREFIX = "-"

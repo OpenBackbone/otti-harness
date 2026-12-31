@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin"
-import { getPluginRoot, loadPluginOptions, registerIdentity } from "./register"
+import { loadPluginOptions, registerIdentity } from "./register"
+import { getPluginRoot } from "../plugin-root"
 
 export default Plugin.define({
   id: "otti-identity",
