@@ -18,6 +18,7 @@ import {
   SESSION_PROMPT_HOOK,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_REVIEWER,
+  TOOL_EXECUTE_AFTER_HOOK,
   fullToolName,
 } from "../constants"
 import { registerGuards } from "../index"
@@ -126,8 +127,14 @@ async function registerGroupHooks(
   options: HarnessOptions,
   hooks: AgentsHooks,
 ): Promise<void> {
+  const idleNudges = new Map<string, number>()
   await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
+    idleNudges.delete(event.sessionID)
     await syncGuidelineInstruction(ctx, options, hooks, event.sessionID)
+  })
+
+  await ctx.tool.hook(TOOL_EXECUTE_AFTER_HOOK, async (event) => {
+    idleNudges.delete(event.sessionID)
   })
 
   if (options.task.deterministicTruncation) {
@@ -139,7 +146,6 @@ async function registerGroupHooks(
   }
 
   if (options.task.idleGuard) {
-    const idleNudges = new Map<string, number>()
     await ctx.session.hook(SESSION_IDLE_HOOK, async (event) => {
       if (event.background?.length || (await getParentSessionID(ctx, event.sessionID))) return
       const agent = await getSessionAgent(ctx, event.sessionID)
