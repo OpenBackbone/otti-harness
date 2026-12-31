@@ -1,7 +1,12 @@
 import { Plugin } from "@opencode/plugin"
+import { loadPluginOptions, registerIdentity } from "./register"
+import { getPluginRoot } from "../plugin-root"
 
-/** Placeholder entrypoint for the otti-identity plugin; behaviour lands in follow-up PRs under #366. */
 export default Plugin.define({
   id: "otti-identity",
-  async setup() {},
+  async setup(ctx) {
+    const options = loadPluginOptions(ctx)
+    if (!options) return
+    await registerIdentity(ctx, options, getPluginRoot())
+  },
 })

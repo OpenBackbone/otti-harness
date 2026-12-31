@@ -1,5 +1,6 @@
 import type { CommandResult, CommandRunner } from "../src/command"
-import { FORGE_GITHUB, STAGE_PLANNED } from "../src/constants"
+import { FORGE_GITHUB, STAGE_PLANNED, fullToolName } from "../src/constants"
+import { getSessionTaskStorageKey } from "../src/task/store"
 import type { ToolResultValue } from "../src/guards/loop-guard/request"
 import type { TaskState } from "../src/task/workflow"
 import {
@@ -7,6 +8,7 @@ import {
   TEST_FAMILY_A,
   TEST_NOW,
   TEST_REPO_LABEL,
+  TEST_SESSION_ID,
   TEST_SOURCE_REPO,
   TEST_TASK_REF,
   TEST_WORKTREE_PATH,
@@ -106,5 +108,164 @@ export function buildTaskState(overrides: Partial<TaskState> = {}): TaskState {
     createdAt: TEST_NOW,
     updatedAt: TEST_NOW,
     ...overrides,
+  }
+}
+
+export type Hook = (event: Record<string, unknown>) => Promise<void> | void
+
+export interface FakeContextOptions {
+  rawOptions?: Record<string, unknown>
+  initialState?: TaskState
+  locationDirectory?: string
+  sessions?: Record<string, { agent?: string; parentID?: string }>
+}
+
+export function createFakeContext(input: FakeContextOptions = {}) {
+  const skills: unknown[] = []
+  const models = [
+    { providerID: "p", id: "m", limit: { input: 500_000, context: 500_000 } },
+    { providerID: "p", id: "small", limit: { input: 10_000, context: 10_000 } },
+  ]
+  const namespaces: Array<{ name: string; description: string }> = []
+  const tools = new Map<string, { description: string; execute: Function; options: { namespace: string } }>()
+  const hooks: Record<string, Hook> = {}
+  const storage = new Map<string, unknown>()
+  const instructionPuts: Array<Record<string, unknown>> = []
+  const instructionRemoves: Array<Record<string, unknown>> = []
+  const compactionCalls: string[] = []
+  const commands = new Map<string, { name: string; description?: string; execute: Function }>()
+  const syntheticCalls: Array<Record<string, unknown>> = []
+  if (input.initialState) storage.set(getSessionTaskStorageKey(TEST_SESSION_ID), input.initialState)
+
+  const registerHook = (name: string, callback: Hook) => {
+    const previous = hooks[name]
+    hooks[name] = previous
+      ? async (event) => {
+          await previous(event)
+          await callback(event)
+        }
+      : callback
+  }
+  const context = {
+    options: input.rawOptions ?? {},
+    location: { directory: input.locationDirectory ?? "/workspace" },
+    skill: {
+      transform: async (callback: (editor: { add: (skill: unknown) => void }) => void) => {
+        callback({ add: (skill) => skills.push(skill) })
+      },
+    },
+    command: {
+      transform: async (
+        callback: (editor: { add: (definition: { name: string; description?: string; execute: Function }) => void }) => void,
+      ) => {
+        callback({ add: (definition) => commands.set(definition.name, definition) })
+      },
+    },
+    model: {
+      transform: async (
+        callback: (editor: {
+          list: () => unknown[]
+          update: (
+            providerID: string,
+            modelID: string,
+            update: (model: (typeof models)[number]) => void,
+          ) => void
+        }) => void,
+      ) => {
+        callback({
+          list: () => models.map((model) => ({ ...model, limit: { ...model.limit } })),
+          update: (providerID, modelID, update) => {
+            const model = models.find(
+              (candidate) => candidate.providerID === providerID && candidate.id === modelID,
+            )
+            if (model) update(model)
+          },
+        })
+      },
+    },
+    tool: {
+      transform: async (
+        callback: (editor: {
+          namespace: (namespace: { name: string; description: string }) => void
+          add: (tool: {
+            name: string
+            description: string
+            options: { namespace: string }
+            execute: Function
+          }) => void
+        }) => void,
+      ) => {
+        callback({
+          namespace: (namespace) => namespaces.push(namespace),
+          add: (tool) => tools.set(fullToolName(tool.name), tool),
+        })
+      },
+      hook: async (name: string, callback: Hook) => {
+        registerHook(name, callback)
+      },
+    },
+    shell: {
+      hook: async (name: string, callback: Hook) => {
+        registerHook(name, callback)
+      },
+    },
+    permission: {
+      hook: async (name: string, callback: Hook) => {
+        registerHook(name, callback)
+      },
+    },
+    session: {
+      hook: async (name: string, callback: Hook) => {
+        registerHook(name, callback)
+      },
+      get: async ({ sessionID }: { sessionID: string }) => {
+        const fakeSession = input.sessions?.[sessionID]
+        return {
+          model: { providerID: "p", id: "m" },
+          agent: fakeSession?.agent ?? "build",
+          ...(fakeSession?.parentID ? { parentID: fakeSession.parentID } : {}),
+        }
+      },
+      compact: async ({ sessionID }: { sessionID: string }) => {
+        compactionCalls.push(sessionID)
+      },
+      synthetic: async (syntheticInput: Record<string, unknown>) => {
+        syntheticCalls.push(syntheticInput)
+        return {}
+      },
+      instructions: {
+        entry: {
+          put: async (entry: Record<string, unknown>) => {
+            instructionPuts.push(entry)
+          },
+          remove: async (entry: Record<string, unknown>) => {
+            instructionRemoves.push(entry)
+          },
+        },
+      },
+    },
+    storage: {
+      get: async (key: string) => storage.get(key),
+      set: async (key: string, value: unknown) => {
+        storage.set(key, value)
+      },
+      remove: async (key: string) => {
+        storage.delete(key)
+      },
+    },
+  }
+  return {
+    context,
+    skills,
+    models,
+    namespaces,
+    tools,
+    hooks,
+    storage,
+    instructionPuts,
+    instructionRemoves,
+    compactionCalls,
+    commands,
+    syntheticCalls,
   }
 }

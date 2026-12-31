@@ -887,6 +887,8 @@ export const HOME_DIRECTORY_SYMBOL = "~";
 
 /** Plugin package root, exported to workspace wrappers. */
 export const PLUGIN_ROOT_ENV = "OTTI_HARNESS_ROOT";
+/** Plugin package root for otti-identity wrappers; PLUGIN_ROOT_ENV stays as the legacy alias. */
+export const IDENTITY_ROOT_ENV = "OTTI_IDENTITY_ROOT";
 /** Environment overrides for workspace-specific identity paths. */
 export const WORKSPACE_LAYOUT_PATH_ENV = "OTTI_IDENTITY_WORKSPACE_LAYOUT";
 export const INGRESS_ROUTES_PATH_ENV = "OTTI_IDENTITY_INGRESS_ROUTES";

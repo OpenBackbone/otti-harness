@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs"
-import { dirname, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
+import { resolve } from "node:path"
 import {
   CODING_RULES_PROMPT_RELATIVE_PATH,
   CODING_RULES_RUST_RELATIVE_PATH,
@@ -21,7 +20,10 @@ import {
   fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
+import { getPluginRoot } from "../plugin-root"
 import { getNextStep, hasPendingStubTodos, type TaskState } from "./workflow"
+
+export { getPluginRoot } from "../plugin-root"
 
 const TRUNCATION_HEADING = "Deterministic task-state compaction (harness-generated; no model summary)."
 const TODO_LINE_PREFIX = "-"
@@ -255,11 +257,6 @@ export function findCrossFamilyReviewers(
     reviewers.push(candidate)
   }
   return reviewers
-}
-
-/** Returns the plugin package root directory. */
-export function getPluginRoot(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..")
 }
 
 /** Reads one bundled prompt asset from the plugin package, naming the file on failure. */
