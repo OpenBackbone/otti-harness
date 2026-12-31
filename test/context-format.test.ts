@@ -116,12 +116,12 @@ describe("Context truncation formatting", () => {
     const locked = buildLockedPrDeliveryGroup(TEST_PR_REFERENCE)
     const summary = formatContextTruncation(applyContextGroup(createSessionContext(TEST_NOW), locked, TEST_NOW))
     expect(summary).toContain(`(pr-delivery, PR ${TEST_PR_REFERENCE}, unmerged)`)
-    expect(summary).toContain("have a pr reviewer (separate session) post its Auto-Review; merge it yourself after approval")
+    expect(summary).toContain("have a separate pr reviewer post its Auto-Review on the exact head before asking for a merge; merge it yourself after approval")
     const manual = formatContextTruncation(
       applyContextGroup(createSessionContext(TEST_NOW), setGroupManualMerge(locked, true, TEST_LATER), TEST_NOW),
     )
     expect(manual).toContain("manual merge: on")
-    expect(manual).toContain("the human merges (/manual on); do not merge it yourself")
+    expect(manual).toContain("the human merges (manual merge on); do not merge it yourself")
   })
 
   test("reports a replan awaiting the owner and a group closed by replan permit", () => {
@@ -161,8 +161,12 @@ describe("guideline instruction formatting", () => {
     expect(instruction).toContain("user declines the search")
     expect(instruction).toContain("## Task groups")
     expect(instruction).toContain("append a new task first")
-    expect(instruction).toContain("pr-delivery task is not done until its PR has merged")
+    expect(instruction).toContain("Auto-Plan comment on the group's linked issue")
+    expect(instruction).toContain("separate pr-reviewer session to post its review verdict on the exact")
+    expect(instruction).toContain("never reviews its own PR")
+    expect(instruction).toContain("task is not done until its PR has merged")
     expect(instruction).toContain("owner's explicit")
+    expect(instruction).not.toContain("/manual")
     expect(instruction).toContain("# Coding rules")
   })
 

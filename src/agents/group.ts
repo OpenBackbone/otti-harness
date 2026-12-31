@@ -63,7 +63,7 @@ export interface TaskGroup {
   readonly title: string
   readonly state: GroupState
   readonly tasks: readonly GroupTask[]
-  /** Owner-set /manual relay: when true the human merges pull requests and the root agent must not. */
+  /** Owner manual-merge relay: when true the human merges pull requests and the root agent must not. */
   readonly manualMerge: boolean
   /** Replan report awaiting the owner's permit; present only on a locked group. */
   readonly replanRequest?: GroupReplanRequest
@@ -548,7 +548,7 @@ export function decideGroupReplan(group: TaskGroup, decision: GroupReplanDecisio
   }
 }
 
-/** Relays the owner's /manual instruction: while enabled the human merges pull requests, not the root agent. */
+/** Relays the owner's manual-merge instruction: while enabled the human merges pull requests, not the root agent. */
 export function setGroupManualMerge(group: TaskGroup, enabled: boolean, now: string): TaskGroup {
   if (group.state === GROUP_STATE_FINISHED) {
     throw new HarnessError("cannot change manual merge on a finished task group")

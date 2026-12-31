@@ -105,7 +105,7 @@ const DECIDE_REPLAN_INPUT_SCHEMA = {
 const SET_MANUAL_MERGE_INPUT_SCHEMA = {
   type: "object",
   properties: {
-    enabled: { type: "boolean", description: "True for the owner's /manual, false for /manual off" },
+    enabled: { type: "boolean", description: "True when the owner instructed manual merge on in plain language, false when off" },
   },
   required: ["enabled"],
   additionalProperties: false,

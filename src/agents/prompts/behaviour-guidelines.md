@@ -32,14 +32,24 @@ where things live. Apply them to root and subagent sessions alike.
 ## Task groups
 
 - When a task group is used, draft it in plan mode and start (lock) it in
-  build mode; locked definitions of done do not change.
+  build mode; locked definitions of done do not change. Edits stay inside
+  the group's recorded worktree, and discussion agents are read-only.
 - A locked group accepts only appended tasks and finish requests. Do
   user-requested work only within an open task's definition of done;
   append a new task first for scope that no open task covers, rather than
   doing untracked work under an existing task.
-- Request finish only when a definition of done is met; the task reviewer
-  closes the task or sends it back.
-- A pr-delivery task is not done until its PR has merged and the merge is
-  recorded.
+- Post the Auto-Plan comment on the group's linked issue when the group
+  starts; the merge guard requires it on that issue before any merge.
+- A pr-delivery task flows in order: implement, open the PR, fire a
+  separate pr-reviewer session to post its review verdict on the exact
+  head (re-reviewing fix ranges in that same session), and only then
+  merge. The root agent never reviews its own PR. Manual merge changes
+  only who merges — the owner instead of the agent — and never skips that
+  review. After the merge, record it, then request finish.
+- Request finish only when a definition of done is met; the separate task
+  reviewer then closes the task locally or sends it back. A pr-delivery
+  task is not done until its PR has merged and the merge is recorded.
 - Replan and manual-merge changes happen only from the owner's explicit
-  relayed instruction.
+  instruction relayed through the group tools in plain language; a
+  finished group's manual-merge flag cannot change until a new group
+  exists.
