@@ -5,7 +5,7 @@ import { join } from "node:path"
 import {
   BRANCH_SLUG_MAX_LENGTH, DEFAULT_DISCUSSION_AGENTS, DEFAULT_WORKTREE_ROOT, GROUP_STATE_FINISHED, GROUP_TASK_STATE_CLOSED, IDLE_NUDGE_DESCRIPTION,
   PERMISSION_ACTION_EDIT, PERMISSION_ACTION_SHELL, PERMISSION_EFFECT_DENY, PERMISSION_EVALUATE_HOOK,
-  SESSION_COMPACTION_HOOK, SESSION_IDLE_HOOK, SESSION_PROMPT_HOOK, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_WORKER,
+  SESSION_COMPACTION_HOOK, SESSION_IDLE_HOOK, SESSION_PROMPT_HOOK, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_WORKER, TOOL_EXECUTE_AFTER_HOOK,
 } from "../src/constants"
 import agentsPlugin from "../src/agents/index"
 import { ContextStore, applyContextGroup, createSessionContext, type SessionContext } from "../src/agents/context"
@@ -176,8 +176,16 @@ describe("symlinked worktree root", () => {
 describe("role agent configuration and idle nudges", () => {
   test("configures role agents as subagents and bounds idle nudges", async () => {
     const roleIds = [TEST_REVIEWER_AGENT, SUBAGENT_ROLE_WORKER, SUBAGENT_ROLE_ERRAND_RUNNER]
-    const fake = createFakeContext({ sessions: { [TEST_SESSION_ID]: { agent: "build" } }, agents: roleIds.map((id) => ({ id, name: id })) })
+    const fake = createFakeContext({
+      sessions: {
+        [TEST_SESSION_ID]: { agent: "build" },
+        [TEST_SESSION_ID_A]: { agent: "plan" },
+        [TEST_SESSION_ID_B]: { agent: SUBAGENT_ROLE_WORKER, parentID: TEST_SESSION_ID },
+      },
+      agents: roleIds.map((id) => ({ id, name: id })),
+    })
     await new ContextStore(fake.context.storage).save(lockedContext(), TEST_SESSION_ID)
+    await new ContextStore(fake.context.storage).save(lockedContext(), TEST_SESSION_ID_A)
     await agentsPlugin.setup(fake.context as never)
     const editDeny = [{ action: PERMISSION_ACTION_EDIT, resource: "*", effect: PERMISSION_EFFECT_DENY }]
     expect(agentById(fake, SUBAGENT_ROLE_WORKER)?.mode).toBe("subagent")
@@ -188,9 +196,19 @@ describe("role agent configuration and idle nudges", () => {
     const outside = await firePermission(fake, { action: PERMISSION_ACTION_EDIT, resources: [join(TEST_WORKSPACE, "src/widget.ts")], sessionID: TEST_SESSION_ID })
     expect(outside.effect).toBe(PERMISSION_EFFECT_DENY)
     expect(String(outside.message)).toContain("outside the task-group worktree")
+    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [{ id: "bg" }] })
+    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID_A, background: [] })
+    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID_B, background: [] })
+    expect(fake.syntheticCalls).toHaveLength(0)
     await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
     await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
     expect(fake.syntheticCalls).toHaveLength(1)
     expect(fake.syntheticCalls[0]?.description).toBe(IDLE_NUDGE_DESCRIPTION)
+    await fake.hooks[SESSION_PROMPT_HOOK]!({ sessionID: TEST_SESSION_ID })
+    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
+    expect(fake.syntheticCalls).toHaveLength(2)
+    await fake.hooks[TOOL_EXECUTE_AFTER_HOOK]!({ sessionID: TEST_SESSION_ID, tool: "read", status: "completed" })
+    await fake.hooks[SESSION_IDLE_HOOK]!({ sessionID: TEST_SESSION_ID, background: [] })
+    expect(fake.syntheticCalls).toHaveLength(3)
   })
 })

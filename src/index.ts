@@ -1,26 +1,10 @@
 import { Plugin } from "@opencode/plugin"
-import { createBunCommandRunner } from "./command"
 import {
-  DEFAULT_MAX_IDLE_NUDGES,
-  FORGE_LOCAL,
-  IDLE_NUDGE_DESCRIPTION,
-  INSTRUCTION_ENTRY_KEY,
-  MANUAL_COMMAND_ARG_OFF,
-  MANUAL_COMMAND_ARG_ON,
-  MANUAL_COMMAND_ARG_STATUS,
   LOG_PREFIX,
-  MANUAL_COMMAND_DESCRIPTION,
-  MANUAL_COMMAND_NAME,
-  NOTE_SEPARATOR,
-  PERMISSION_ACTION_EDIT,
-  PERMISSION_EFFECT_DENY,
-  PERMISSION_EVALUATE_HOOK,
-  SESSION_COMPACTION_HOOK,
-  SESSION_IDLE_HOOK,
-  SESSION_PROMPT_HOOK,
-  STAGE_FINISHED,
-  SUBAGENT_ROLE_ERRAND_RUNNER,
-  TOOL_EXECUTE_AFTER_HOOK,  MODEL_REFERENCE_SEPARATOR,  SESSION_CONTEXT_HOOK,  SHELL_TOOL,  TOOL_EXECUTE_BEFORE_HOOK,
+  MODEL_REFERENCE_SEPARATOR,
+  SESSION_CONTEXT_HOOK,
+  SHELL_TOOL,
+  TOOL_EXECUTE_BEFORE_HOOK,
 } from "./constants"
 import type { CompactionCapOptions, HarnessOptions, LoopGuardOptions } from "./options"
 import { moveToBackground } from "./guards/background"
@@ -28,28 +12,7 @@ import { shouldCapModel, type ModelDraft } from "./guards/compaction-cap"
 import { isGuardedModel, reviewRequest, type RequestMessage } from "./guards/loop-guard/request"
 import { VerdictLog } from "./guards/loop-guard/verdict-log"
 import { loadPluginOptions, registerIdentity } from "./identity/register"
-import {
-  getParentSessionID,
-  getPluginRoot,
-  getSessionAgent,
-  getSessionFamily,
-  type PluginContext,
-} from "./plugin-root"
-import { getEditDenial, isEditTool } from "./task/policy"
-import { createForge } from "./task/forge"
-import {
-  formatRootInstruction,
-  formatSubagentBrief,
-  formatTruncationContext,
-  createCodingRulesLoader,
-  resolveSubagentRole,
-  type ReviewerCandidate,
-} from "./task/instructions"
-import { TaskService, isDiscussionAgent } from "./task/service"
-import { TaskStore, type ResolvedTask } from "./task/store"
-import { registerTaskTools } from "./task/tools"
-import type { TaskToolEditor } from "./tool-registrar"
-
+import { getPluginRoot, type PluginContext } from "./plugin-root"
 function registerCompactionCap(ctx: PluginContext, options: CompactionCapOptions): Promise<unknown> {
   if (!options.enabled) return Promise.resolve()
   const excluded = new Set(options.exclude)
@@ -111,216 +74,12 @@ export async function registerGuards(ctx: PluginContext, guards: HarnessOptions[
   await registerLoopGuard(ctx, guards.loopGuard)
 }
 
-/** Builds reviewer candidates from the configured reviewer-agent families, possibly empty. */
-function buildReviewerCandidates(options: HarnessOptions): ReviewerCandidate[] {
-  return Object.entries(options.reviewers.agents).map(([id, family]) => ({ id, family }))
-}
-
-/** Whether manual oversight is on: the session override first, then the recorded task state. */
-async function isManualModeEnabled(
-  store: TaskStore,
-  fallbackSessionID: string,
-  resolved: ResolvedTask,
-): Promise<boolean> {
-  const stored = await store.loadManualMode(resolved.sessionID ?? fallbackSessionID)
-  return stored ?? resolved.state.manualMode ?? false
-}
-
-async function syncSessionInstruction(
-  ctx: PluginContext,
-  options: HarnessOptions,
-  store: TaskStore,
-  sessionID: string,
-  getCodingRules: () => string,
-): Promise<void> {
-  const parentBySessionID = new Map<string, Promise<string | undefined>>()
-  const lookupParentSessionID = (id: string): Promise<string | undefined> => {
-    const cached = parentBySessionID.get(id)
-    if (cached !== undefined) return cached
-    const lookup = getParentSessionID(ctx, id)
-    parentBySessionID.set(id, lookup)
-    return lookup
-  }
-  const resolved = await store.resolve(sessionID, lookupParentSessionID)
-  if (!resolved) return
-  const state = resolved.state
-  const session = { sessionID: sessionID as never, key: INSTRUCTION_ENTRY_KEY }
-  if (state.stage === STAGE_FINISHED) {
-    await ctx.session.instructions.entry.remove(session)
-    return
-  }
-  const agent = await getSessionAgent(ctx, sessionID)
-  const parentID = await lookupParentSessionID(sessionID)
-  const role = parentID ? resolveSubagentRole(agent, options.reviewers.agents) : undefined
-  let value: string
-  if (role) {
-    value = formatSubagentBrief(role, state)
-    if (options.codingRules.enabled && role !== SUBAGENT_ROLE_ERRAND_RUNNER) {
-      value += NOTE_SEPARATOR + getCodingRules()
-    }
-  } else {
-    const isDiscussionMode = isDiscussionAgent(agent, options.task.discussionAgents)
-    const manualMode = await isManualModeEnabled(store, sessionID, resolved)
-    value = formatRootInstruction({
-      state,
-      agent,
-      isDiscussionMode,
-      manualMode,
-      reviewers: buildReviewerCandidates(options),
-    })
-    if (!isDiscussionMode && options.codingRules.enabled) {
-      value += NOTE_SEPARATOR + getCodingRules()
-    }
-  }
-  await ctx.session.instructions.entry.put({ ...session, value })
-}
-
-async function registerTaskWorkflow(
-  ctx: PluginContext,
-  options: HarnessOptions,
-  identityEnvironment?: Record<string, string>,
-): Promise<void> {
-  if (!options.task.enabled) return
-  const store = new TaskStore(ctx.storage)
-  const runner = createBunCommandRunner(identityEnvironment)
-  const getCodingRules = createCodingRulesLoader()
-  const service = new TaskService({
-    options,
-    runner,
-    store,
-    workspaceRoot: ctx.location.directory,
-    getSessionFamily: (sessionID) => getSessionFamily(ctx, options.reviewers.providerFamilies, sessionID),
-    getParentSessionID: (sessionID) => getParentSessionID(ctx, sessionID),
-    compactSession: async (sessionID) => {
-      await ctx.session.compact({ sessionID: sessionID as never })
-    },
-  })
-
-  await ctx.tool.transform((editor) => {
-    registerTaskTools(editor as unknown as TaskToolEditor, service, (context) =>
-      syncSessionInstruction(ctx, options, store, context.sessionID, getCodingRules),
-    )
-  })
-
-  await ctx.command.transform((editor) => {
-    editor.add({
-      name: MANUAL_COMMAND_NAME,
-      description: MANUAL_COMMAND_DESCRIPTION,
-      execute: async (invocation) => {
-        const arg = invocation.prompt.text.trim().toLowerCase()
-        let report: string
-        switch (arg) {
-          case MANUAL_COMMAND_ARG_ON:
-            report = await service.setManualMode(true, invocation.sessionID)
-            break
-          case MANUAL_COMMAND_ARG_OFF:
-            report = await service.setManualMode(false, invocation.sessionID)
-            break
-          case MANUAL_COMMAND_ARG_STATUS:
-            report = `Manual oversight mode is ${(await service.isManualMode(invocation.sessionID)) ? "on" : "off"}.`
-            break
-          case "":
-            report = await service.setManualMode(
-              !(await service.isManualMode(invocation.sessionID)),
-              invocation.sessionID,
-            )
-            break
-          default:
-            report =
-              `Unknown argument "${arg}" for /manual; usage: /manual [on|off|status] with no argument to toggle. ` +
-              `Manual oversight mode is currently ${(await service.isManualMode(invocation.sessionID)) ? "on" : "off"}.`
-            break
-        }
-        await ctx.session.synthetic({ sessionID: invocation.sessionID, text: report })
-        await syncSessionInstruction(ctx, options, store, invocation.sessionID, getCodingRules)
-      },
-    })
-  })
-
-  if (options.task.deterministicTruncation) {
-    await ctx.session.hook(SESSION_COMPACTION_HOOK, async (event) => {
-      const resolved = await store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
-      if (!resolved || resolved.state.stage === STAGE_FINISHED) return
-      const state = resolved.state
-      let liveIssue: { title: string; body: string } | undefined
-      if (state.issueForge !== FORGE_LOCAL) {
-        try {
-          liveIssue = await createForge(state.issueForge, runner).viewIssue(state.taskRef, {
-            cwd: state.issueCwd,
-            binaries: options.binaries,
-          })
-        } catch {
-          // The stored task state is the durable fallback when the live issue cannot be read.
-          liveIssue = undefined
-        }
-      }
-      event.result = { summary: formatTruncationContext(state, liveIssue) }
-    })
-  }
-
-  const idleNudges = new Map<string, number>()
-  if (options.task.idleGuard) {
-    await ctx.session.hook(SESSION_IDLE_HOOK, async (event) => {
-      if (event.background.length > 0) return
-      const resolved = await store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
-      if (!resolved || resolved.state.stage === STAGE_FINISHED) return
-      // Only the root build session gets nudged: discussion is read-only and subagents inherit the root task.
-      if (await getParentSessionID(ctx, event.sessionID)) return
-      const agent = await getSessionAgent(ctx, event.sessionID)
-      if (isDiscussionAgent(agent, options.task.discussionAgents)) return
-      const nudges = idleNudges.get(event.sessionID) ?? 0
-      if (nudges >= DEFAULT_MAX_IDLE_NUDGES) return
-      idleNudges.set(event.sessionID, nudges + 1)
-      const state = resolved.state
-      const manualMode = await isManualModeEnabled(store, event.sessionID, resolved)
-      await ctx.session.synthetic({
-        sessionID: event.sessionID,
-        text: formatRootInstruction({
-          state,
-          agent,
-          isDiscussionMode: false,
-          manualMode,
-          reviewers: buildReviewerCandidates(options),
-        }),
-        description: IDLE_NUDGE_DESCRIPTION,
-      })
-    })
-  }
-
-  await ctx.permission.hook(PERMISSION_EVALUATE_HOOK, async (event) => {
-    if (event.action === PERMISSION_ACTION_EDIT) {
-      const resolved = await store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
-      const denial = getEditDenial({
-        state: resolved?.state,
-        resources: event.resources,
-        locationDirectory: ctx.location.directory,
-      })
-      if (denial === undefined) return
-      event.effect = PERMISSION_EFFECT_DENY
-      event.message = denial
-      return
-    }
-  })
-
-  await ctx.tool.hook(TOOL_EXECUTE_AFTER_HOOK, async (event) => {
-    idleNudges.delete(event.sessionID)
-    if (event.status !== "completed" || !isEditTool(event.tool)) return
-    await service.invalidateApprovalOnEdit(event.sessionID)
-  })
-
-  await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
-    idleNudges.delete(event.sessionID)
-    await syncSessionInstruction(ctx, options, store, event.sessionID, getCodingRules)
-  })
-}
-
 export default Plugin.define({
   id: "otti-harness",
   async setup(ctx) {
     const options = loadPluginOptions(ctx)
     if (!options) return
     await registerGuards(ctx, options.guards)
-    const identityEnvironment = await registerIdentity(ctx, options, getPluginRoot())
-    await registerTaskWorkflow(ctx, options, identityEnvironment)
+    await registerIdentity(ctx, options, getPluginRoot())
   },
 })
