@@ -1,5 +1,5 @@
 import type { CommandResult, CommandRunner } from "../src/command"
-import { FORGE_GITHUB, STAGE_PLANNED, SUBAGENT_ROLE_REVIEWER, fullToolName } from "../src/constants"
+import { SUBAGENT_ROLE_REVIEWER, fullToolName } from "../src/constants"
 import {
   createTaskGroup,
   startTaskGroup,
@@ -7,24 +7,15 @@ import {
   type TaskGroup,
 } from "../src/agents/group"
 import type { KeyValueStorage } from "../src/storage"
-import { getSessionTaskStorageKey } from "../src/task/store"
 import type { ToolResultValue } from "../src/guards/loop-guard/request"
-import type { TaskState } from "../src/task/workflow"
 import {
-  TEST_BRANCH,
   TEST_DEFINITION_OF_DONE,
-  TEST_FAMILY_A,
   TEST_FAMILY_B,
   TEST_GROUP_TASK_TITLE,
   TEST_GROUP_TASK_TITLE_B,
   TEST_GROUP_TITLE,
   TEST_NOW,
-  TEST_REPO_LABEL,
   TEST_REVIEWER_AGENT,
-  TEST_SESSION_ID,
-  TEST_SOURCE_REPO,
-  TEST_TASK_REF,
-  TEST_WORKTREE_PATH,
 } from "./constants"
 
 export interface RecordedCommand {
@@ -143,34 +134,10 @@ export function buildReviewerReview(
   return { agentID: TEST_REVIEWER_AGENT, family, role, verdict }
 }
 
-export function buildTaskState(overrides: Partial<TaskState> = {}): TaskState {
-  return {
-    taskRef: TEST_TASK_REF,
-    issueForge: FORGE_GITHUB,
-    issueCwd: TEST_SOURCE_REPO,
-    branch: TEST_BRANCH,
-    stage: STAGE_PLANNED,
-    worktrees: [
-      {
-        repo: TEST_REPO_LABEL,
-        path: TEST_WORKTREE_PATH,
-        sourceRepo: TEST_SOURCE_REPO,
-        forge: FORGE_GITHUB,
-      },
-    ],
-    pullRequests: [],
-    implementerFamily: TEST_FAMILY_A,
-    createdAt: TEST_NOW,
-    updatedAt: TEST_NOW,
-    ...overrides,
-  }
-}
-
 export type Hook = (event: Record<string, unknown>) => Promise<void> | void
 
 export interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
-  initialState?: TaskState
   locationDirectory?: string
   sessions?: Record<string, { agent?: string; parentID?: string }>
   agents?: Array<{ id: string; name?: string; mode?: string; permissions?: Array<Record<string, string>> }>
@@ -192,7 +159,6 @@ export function createFakeContext(input: FakeContextOptions = {}) {
   const commands = new Map<string, { name: string; description?: string; execute: Function }>()
   const agents = (input.agents ?? [{ id: "build" }, { id: "plan" }]).map((agent) => ({ name: agent.id, mode: "primary", permissions: [] as Array<Record<string, string>>, ...agent }))
   const syntheticCalls: Array<Record<string, unknown>> = []
-  if (input.initialState) storage.set(getSessionTaskStorageKey(TEST_SESSION_ID), input.initialState)
 
   const registerHook = (name: string, callback: Hook) => {
     const previous = hooks[name]

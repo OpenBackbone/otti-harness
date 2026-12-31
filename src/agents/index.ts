@@ -68,7 +68,7 @@ function loadRoleBrief(role: SubagentRole, context: SessionContext | undefined):
   const taskLine = group ? `Group: '${group.title}' (${group.state}); worktree: ${context?.worktreePath ?? "not created"}; tasks: ${tasks || "none"}.` : "Task: (none recorded)."
   const template =
     role === SUBAGENT_ROLE_REVIEWER ? readPromptAsset(getPluginRoot(), GROUP_REVIEWER_BRIEF_RELATIVE_PATH) : undefined
-  return formatSubagentBrief(role, undefined, {
+  return formatSubagentBrief(role, {
     template,
     taskLine,
     statusTool: fullToolName(GROUP_TOOL_NAMES.groupStatus),
