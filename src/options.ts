@@ -5,11 +5,9 @@ import {
   DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
   DEFAULT_BASE_BRANCH,
   DEFAULT_BINARIES,
-  DEFAULT_CLOSE_ISSUE_ON_FINISH,
   DEFAULT_COMPACTION_INPUT_LIMIT,
   DEFAULT_DETERMINISTIC_TRUNCATION,
   DEFAULT_DISCUSSION_AGENTS,
-  DEFAULT_FORGE,
   DEFAULT_GENERATED_PATHS,
   DEFAULT_IDENTITY_ENABLED,
   DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
@@ -28,25 +26,20 @@ import {
   DEFAULT_LOOP_GUARD_WARN_AT,
   LOG_PREFIX,
   DEFAULT_MAX_CHANGED_LINES,
-  DEFAULT_MERGE_METHOD,
   DEFAULT_NEEDS_HUMAN_LABELS,
   DEFAULT_PRIOR_ART_HEADING,
   DEFAULT_PROTECTED_PATHS,
   DEFAULT_REQUIRE_BRANCH_PROTECTION,
   DEFAULT_WORKTREE_ROOT,
   FIRST_REPEAT_COUNT,
-  FORGE_NAMES,
   HOME_DIRECTORY_PREFIX,
   LOOP_GUARD_MODEL_FLAGS,
-  MERGE_METHODS,
   MIN_RETENTION_DAYS,
 } from "./constants"
 import type { PluginContext } from "./plugin-root"
 
 export interface TaskOptions {
   enabled: boolean
-  forge: string
-  giteaHosts: string[]
   baseBranch: string
   worktreeRoot: string
   requirePlan: boolean
@@ -55,20 +48,14 @@ export interface TaskOptions {
   requiredChecks: string[]
   requireBranchProtection: boolean
   priorArtHeading: string
-  mergeMethod: string
-  deleteBranchOnMerge: boolean
   protectedPaths: string[]
   repositoryProtectedPaths: Record<string, string[]>
   generatedPaths: string[]
   maxChangedLines: number
   protectTests: boolean
   needsHumanLabels: string[]
-  requireCleanFinish: boolean
-  deleteLocalBranchOnFinish: boolean
-  autoCompact: boolean
   discussionAgents: string[]
   deterministicTruncation: boolean
-  closeIssueOnFinish: boolean
   idleGuard: boolean
 }
 
@@ -267,18 +254,8 @@ export function expandHomeDirectory(directory: string): string {
 
 function parseTaskOptions(raw: unknown): TaskOptions {
   const options = readRecord(raw, "task")
-  const forge = readString(options.forge, "task.forge", DEFAULT_FORGE)
-  if (!FORGE_NAMES.includes(forge as (typeof FORGE_NAMES)[number])) {
-    throw new InvalidOptionsError(`task.forge must be one of ${FORGE_NAMES.join(", ")}`)
-  }
-  const mergeMethod = readString(options.mergeMethod, "task.mergeMethod", DEFAULT_MERGE_METHOD)
-  if (!MERGE_METHODS.includes(mergeMethod as (typeof MERGE_METHODS)[number])) {
-    throw new InvalidOptionsError(`task.mergeMethod must be one of ${MERGE_METHODS.join(", ")}`)
-  }
   const parsed = {
     enabled: readBoolean(options.enabled, "task.enabled", true),
-    forge,
-    giteaHosts: readStringArray(options.giteaHosts, "task.giteaHosts", []),
     baseBranch: readString(options.baseBranch, "task.baseBranch", DEFAULT_BASE_BRANCH),
     worktreeRoot: readString(options.worktreeRoot, "task.worktreeRoot", DEFAULT_WORKTREE_ROOT),
     requirePlan: readBoolean(options.requirePlan, "task.requirePlan", true),
@@ -295,8 +272,6 @@ function parseTaskOptions(raw: unknown): TaskOptions {
       "task.priorArtHeading",
       DEFAULT_PRIOR_ART_HEADING,
     ),
-    mergeMethod,
-    deleteBranchOnMerge: readBoolean(options.deleteBranchOnMerge, "task.deleteBranchOnMerge", false),
     protectedPaths: readStringArray(options.protectedPaths, "task.protectedPaths", DEFAULT_PROTECTED_PATHS),
     repositoryProtectedPaths: readStringListMap(
       options.repositoryProtectedPaths,
@@ -315,13 +290,6 @@ function parseTaskOptions(raw: unknown): TaskOptions {
       "task.needsHumanLabels",
       DEFAULT_NEEDS_HUMAN_LABELS,
     ),
-    requireCleanFinish: readBoolean(options.requireCleanFinish, "task.requireCleanFinish", true),
-    deleteLocalBranchOnFinish: readBoolean(
-      options.deleteLocalBranchOnFinish,
-      "task.deleteLocalBranchOnFinish",
-      true,
-    ),
-    autoCompact: readBoolean(options.autoCompact, "task.autoCompact", false),
     discussionAgents: readStringArray(
       options.discussionAgents,
       "task.discussionAgents",
@@ -331,11 +299,6 @@ function parseTaskOptions(raw: unknown): TaskOptions {
       options.deterministicTruncation,
       "task.deterministicTruncation",
       DEFAULT_DETERMINISTIC_TRUNCATION,
-    ),
-    closeIssueOnFinish: readBoolean(
-      options.closeIssueOnFinish,
-      "task.closeIssueOnFinish",
-      DEFAULT_CLOSE_ISSUE_ON_FINISH,
     ),
     idleGuard: readBoolean(options.idleGuard, "task.idleGuard", DEFAULT_IDLE_GUARD),
   }
