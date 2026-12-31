@@ -1,0 +1,142 @@
+import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import {
+  DEFAULT_DISCUSSION_AGENTS, DEFAULT_WORKTREE_ROOT,
+  PERMISSION_ACTION_EDIT, PERMISSION_ACTION_SHELL, PERMISSION_EFFECT_DENY, PERMISSION_EVALUATE_HOOK,
+  SESSION_COMPACTION_HOOK, SESSION_PROMPT_HOOK, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_WORKER,
+} from "../src/constants"
+import agentsPlugin from "../src/agents/index"
+import { ContextStore, applyContextGroup, createSessionContext, type SessionContext } from "../src/agents/context"
+import { getGroupEditDenial, isReadOnlyShellCommand } from "../src/agents/gates"
+import { GroupService } from "../src/agents/service"
+import { allocateGroupBranch, createGroupWorktree } from "../src/agents/worktree"
+import { binaries, buildLockedGroup, createFakeContext, createMapStorage, makeRunner, ok } from "./helpers"
+import {
+  TEST_CHILD_SESSION_ID, TEST_DEFINITION_OF_DONE, TEST_GRANDCHILD_SESSION_ID, TEST_GROUP_TASK_TITLE, TEST_GROUP_TITLE,
+  TEST_NOW, TEST_REVIEWER_AGENT, TEST_SESSION_ID, TEST_SESSION_ID_A, TEST_SESSION_ID_B, TEST_WORKSPACE,
+} from "./constants"
+
+const SLUG_PATH = join(TEST_WORKSPACE, DEFAULT_WORKTREE_ROOT, "ship-the-widget")
+const INSIDE_PATH = join(SLUG_PATH, "src", "widget.ts")
+
+/** Builds a locked-group Context with a recorded verified worktree path. */
+function lockedContext(): SessionContext {
+  return { ...applyContextGroup(createSessionContext(TEST_NOW), buildLockedGroup(), TEST_NOW), worktreePath: SLUG_PATH }
+}
+
+/** Fires one permission event through the fake and returns the mutated event. */
+async function firePermission(fake: ReturnType<typeof createFakeContext>, event: Record<string, unknown>) {
+  await fake.hooks[PERMISSION_EVALUATE_HOOK]!(event)
+  return event
+}
+
+describe("group worktrees and editing gate", () => {
+  test("allocates per session, creates, persists, verifies reuse, and refuses unverified paths", async () => {
+    const group = buildLockedGroup()
+    expect(allocateGroupBranch(group, TEST_SESSION_ID_B)).not.toBe(allocateGroupBranch(group, TEST_SESSION_ID))
+    const branch = allocateGroupBranch(group, TEST_SESSION_ID)
+    const created = makeRunner(async () => ok(""))
+    const createdPath = await createGroupWorktree(created.runner, binaries, TEST_WORKSPACE, DEFAULT_WORKTREE_ROOT, "main", group, TEST_SESSION_ID)
+    expect(created.commands[0]?.args).toEqual(["worktree", "add", createdPath, "-b", branch, "main"])
+    const store = new ContextStore(createMapStorage().storage)
+    const service = new GroupService({ store, discussionAgents: DEFAULT_DISCUSSION_AGENTS, reviewerAgents: {}, createGroupWorktree: async () => createdPath, now: () => TEST_NOW })
+    const build = { sessionID: TEST_SESSION_ID, agent: "build" }
+    await service.draftGroup({ title: TEST_GROUP_TITLE, tasks: [{ title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE }] }, build)
+    await service.startGroup(build)
+    expect((await store.load(TEST_SESSION_ID))?.worktreePath).toBe(createdPath)
+    const workspace = mkdtempSync(join(tmpdir(), "otti-agents-workspace-"))
+    const outside = mkdtempSync(join(tmpdir(), "otti-agents-outside-"))
+    const path = join(workspace, DEFAULT_WORKTREE_ROOT, branch)
+    mkdirSync(path, { recursive: true })
+    const matching = makeRunner(async (_command, args) => ok(args.includes("list") ? `worktree ${path}\nbranch refs/heads/${branch}\n\nworktree ${workspace}\n` : ""))
+    const foreign = makeRunner(async () => ok(""))
+    const create = (runner: typeof matching.runner) => createGroupWorktree(runner, binaries, workspace, DEFAULT_WORKTREE_ROOT, "main", group, TEST_SESSION_ID)
+    try {
+      await expect(create(matching.runner)).resolves.toBe(path)
+      await expect(create(foreign.runner)).rejects.toThrow("refusing to reuse")
+      rmSync(path, { recursive: true, force: true })
+      symlinkSync(outside, path)
+      await expect(create(foreign.runner)).rejects.toThrow("outside the group worktree root")
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    }
+    const base = { discussionAgents: DEFAULT_DISCUSSION_AGENTS, locationDirectory: TEST_WORKSPACE, worktreeRoot: DEFAULT_WORKTREE_ROOT }
+    const locked = lockedContext()
+    const unverified = applyContextGroup(createSessionContext(TEST_NOW), buildLockedGroup(), TEST_NOW)
+    expect(getGroupEditDenial({ ...base, context: unverified, agent: "build", resources: [INSIDE_PATH] })).toContain("no verified worktree")
+    expect(getGroupEditDenial({ ...base, context: locked, agent: "build", resources: [INSIDE_PATH] })).toBeUndefined()
+    expect(getGroupEditDenial({ ...base, context: { ...locked, worktreePath: join(TEST_WORKSPACE, DEFAULT_WORKTREE_ROOT) }, agent: "build", resources: [INSIDE_PATH] })).toContain("not verified")
+  })
+})
+
+describe("read-only shell classification", () => {
+  test("allows only validated read-only forms", () => {
+    expect(isReadOnlyShellCommand("git status --porcelain")).toBe(true)
+    expect(isReadOnlyShellCommand("git branch new-name")).toBe(false)
+    expect(isReadOnlyShellCommand("git diff --output=report.txt")).toBe(false)
+    expect(isReadOnlyShellCommand(`git diff "--output=report.txt"`)).toBe(false)
+    expect(isReadOnlyShellCommand("bun test")).toBe(false)
+  })
+})
+
+describe("otti-agents entrypoint hooks", () => {
+  test("injects briefs and both guidelines for every subagent role, forge-free for reviewers", async () => {
+    const roles: Array<[string, string]> = [
+      [TEST_REVIEWER_AGENT, "You verify task completion against its definition of done."],
+      [SUBAGENT_ROLE_WORKER, "You implement one briefed subtask."],
+      [SUBAGENT_ROLE_ERRAND_RUNNER, "You run one read-only shell errand."],
+    ]
+    for (const [agent, briefLine] of roles) {
+      const fake = createFakeContext({ sessions: { [TEST_SESSION_ID]: { agent: "build" }, [TEST_SESSION_ID_B]: { agent, parentID: TEST_SESSION_ID } } })
+      await agentsPlugin.setup(fake.context as never)
+      await fake.hooks[SESSION_PROMPT_HOOK]!({ sessionID: TEST_SESSION_ID_B })
+      const value = String(fake.instructionPuts.at(-1)?.value ?? "")
+      expect(value).toContain(briefLine)
+      expect(value).toContain("## Behaviour guidelines")
+      expect(value).toContain("## Coding guidelines")
+      if (agent === TEST_REVIEWER_AGENT) expect(value).not.toContain("Auto-Review")
+    }
+  })
+
+  test("compacts fresh sessions, inherits Context, and denies discussion ancestry and mutating errand shell", async () => {
+    const fake = createFakeContext({
+      sessions: {
+        [TEST_SESSION_ID]: { agent: "plan" },
+        [TEST_SESSION_ID_B]: { agent: SUBAGENT_ROLE_WORKER, parentID: TEST_SESSION_ID },
+        [TEST_CHILD_SESSION_ID]: { agent: SUBAGENT_ROLE_WORKER, parentID: TEST_SESSION_ID_B },
+        [TEST_SESSION_ID_A]: { agent: "build" },
+        [TEST_GRANDCHILD_SESSION_ID]: { agent: SUBAGENT_ROLE_ERRAND_RUNNER, parentID: TEST_SESSION_ID_A },
+      },
+    })
+    await agentsPlugin.setup(fake.context as never)
+    const fresh: Record<string, unknown> = { sessionID: TEST_SESSION_ID }
+    await fake.hooks[SESSION_COMPACTION_HOOK]!(fresh)
+    expect(String((fresh.result as { summary: string }).summary)).toContain("Task group: none")
+    expect((await firePermission(fake, { action: PERMISSION_ACTION_SHELL, resources: ["touch x"], sessionID: TEST_CHILD_SESSION_ID })).effect).toBe(PERMISSION_EFFECT_DENY)
+    expect((await firePermission(fake, { action: PERMISSION_ACTION_EDIT, resources: [INSIDE_PATH], sessionID: TEST_SESSION_ID_B })).effect).toBe(PERMISSION_EFFECT_DENY)
+    const mutating = await firePermission(fake, { action: PERMISSION_ACTION_SHELL, resources: ["rm -rf build"], sessionID: TEST_GRANDCHILD_SESSION_ID })
+    expect(mutating.effect).toBe(PERMISSION_EFFECT_DENY)
+    expect((await firePermission(fake, { action: PERMISSION_ACTION_SHELL, resources: ["git status --porcelain"], sessionID: TEST_GRANDCHILD_SESSION_ID })).effect).toBeUndefined()
+  })
+
+})
+
+describe("symlinked worktree root", () => {
+  test("refuses creation through a symlinked root before running any command", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "otti-agents-root-"))
+    const outside = mkdtempSync(join(tmpdir(), "otti-agents-root-outside-"))
+    const { runner, commands } = makeRunner(async () => ok(""))
+    try {
+      symlinkSync(outside, join(workspace, DEFAULT_WORKTREE_ROOT))
+      await expect(createGroupWorktree(runner, binaries, workspace, DEFAULT_WORKTREE_ROOT, "main", buildLockedGroup(), TEST_SESSION_ID)).rejects.toThrow("refusing to create worktrees")
+      await expect(createGroupWorktree(runner, binaries, workspace, "../absent-root-x", "main", buildLockedGroup(), TEST_SESSION_ID)).rejects.toThrow("refusing to create worktrees")
+      expect(commands).toHaveLength(0)
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+})

@@ -35,6 +35,8 @@ const INVALID_PREFIX = "stored session context is invalid"
 export interface SessionContext {
   readonly notes: readonly ContextNote[]
   readonly group?: TaskGroup
+  /** Actual local worktree allocated when the group started; the editing gate is scoped to it. */
+  readonly worktreePath?: string
   readonly createdAt: string
   readonly updatedAt: string
 }
@@ -124,9 +126,11 @@ function parseStoredTaskGroup(value: unknown): TaskGroup {
 export function parseSessionContext(value: unknown): SessionContext {
   if (!isRecord(value)) throw new HarnessError(`${INVALID_PREFIX}: expected an object`)
   const group = value.group === undefined ? undefined : parseStoredTaskGroup(value.group)
+  const worktreePath = value.worktreePath === undefined ? undefined : requireStoredString(value.worktreePath, INVALID_PREFIX, "worktreePath")
   return {
     notes: parseContextNotes(value.notes),
     ...(group ? { group } : {}),
+    ...(worktreePath ? { worktreePath } : {}),
     createdAt: requireStoredString(value.createdAt, INVALID_PREFIX, "createdAt"),
     updatedAt: requireStoredString(value.updatedAt, INVALID_PREFIX, "updatedAt"),
   }

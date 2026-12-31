@@ -82,6 +82,7 @@ export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
 
 /** Keys of per-session instruction entries managed by the plugin. */
 export const INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.task`
+export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
 export const CODING_RULES_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.coding-rules`
 
 /** Placeholder error message for stubbed signatures prior to build PRs. */
@@ -220,6 +221,7 @@ export const GIT_GET_URL = "get-url"
 export const GIT_FETCH = "fetch"
 export const ORIGIN_REMOTE = "origin"
 export const GIT_WORKTREE = "worktree"
+export const GIT_LIST = "list"
 export const GIT_ADD = "add"
 export const GIT_REMOVE = "remove"
 export const GIT_BRANCH = "branch"
@@ -658,6 +660,7 @@ export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
 export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
 export const WORKER_BRIEF_RELATIVE_PATH = "src/task/prompts/worker.md"
 export const ERRAND_RUNNER_BRIEF_RELATIVE_PATH = "src/task/prompts/errand-runner.md"
+export const GROUP_REVIEWER_BRIEF_RELATIVE_PATH = "src/agents/prompts/reviewer-brief.md"
 export const FILE_ENCODING = "utf8"
 
 /** Command binaries configured by the user; defaults resolve through PATH. */

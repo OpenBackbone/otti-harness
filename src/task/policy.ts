@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { isAbsolute, resolve, sep } from "node:path"
+import { lstatSync, realpathSync } from "node:fs"
+import { basename, dirname, isAbsolute, resolve, sep } from "node:path"
 import {
   AUTO_PLAN_HEADER,
   AUTO_REVIEW_PREFIX,
@@ -79,15 +80,54 @@ export function isValidBranchName(branch: string): boolean {
   return BRANCH_NAME_PATTERN.test(branch) && !branch.endsWith("/") && !branch.startsWith("/")
 }
 
+/** Slugifies a title into branch-safe lowercase words joined by the slug separator. */
+export function slugifyTitle(title: string): string {
+  return title.toLowerCase().replace(BRANCH_SLUG_INVALID, BRANCH_SLUG_SEPARATOR).replace(/^-+|-+$/g, "").slice(0, BRANCH_SLUG_MAX_LENGTH).replace(/-+$/g, "")
+}
+
 /** Builds `<number>-<slug>` from an issue number and title. */
 export function deriveBranchName(number: number, title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(BRANCH_SLUG_INVALID, BRANCH_SLUG_SEPARATOR)
-    .replace(/^-+|-+$/g, "")
-    .slice(0, BRANCH_SLUG_MAX_LENGTH)
-    .replace(/-+$/g, "")
+  const slug = slugifyTitle(title)
   return slug.length > 0 ? `${number}${BRANCH_SLUG_SEPARATOR}${slug}` : `${number}`
+}
+
+/** Canonicalizes a path by resolving symlinks in its existing prefix; the missing tail stays lexical. */
+export function canonicalizePath(path: string): string {
+  const tail: string[] = []
+  let current = resolve(path)
+  for (;;) {
+    try {
+      const real = realpathSync(current)
+      return tail.length > 0 ? resolve(real, ...tail.reverse()) : real
+    } catch {
+      if (dirname(current) === current) return resolve(path)
+      tail.push(basename(current))
+      current = dirname(current)
+    }
+  }
+}
+
+/** Reports whether a candidate path lies inside a directory after canonicalizing both sides. */
+export function isPathInsideDirectory(candidate: string, directory: string): boolean {
+  const canonicalCandidate = canonicalizePath(candidate)
+  const canonicalDirectory = canonicalizePath(directory)
+  return canonicalCandidate === canonicalDirectory || canonicalCandidate.startsWith(`${canonicalDirectory}${sep}`)
+}
+
+/** Reports whether a candidate is strictly below a directory (never the directory itself). */
+export function isStrictlyInsideDirectory(candidate: string, directory: string): boolean {
+  const canonicalCandidate = canonicalizePath(candidate)
+  const canonicalDirectory = canonicalizePath(directory)
+  return canonicalCandidate.startsWith(`${canonicalDirectory}${sep}`)
+}
+
+/** Reports whether a path is a symbolic link, or cannot be verified because inspection failed otherwise than missing. */
+export function isSymlinkOrUnverifiablePath(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT"
+  }
 }
 
 
@@ -237,7 +277,7 @@ export function getEditDenial(input: {
   const worktrees = state.worktrees.map((worktree) => worktree.path)
   for (const resource of resources) {
     const candidate = isAbsolute(resource) ? resolve(resource) : resolve(locationDirectory, resource)
-    const inside = worktrees.some((root) => candidate === root || candidate.startsWith(`${root}${sep}`))
+    const inside = worktrees.some((root) => isPathInsideDirectory(candidate, root))
     if (!inside) {
       return `path ${resource} is outside the active task worktrees (${worktrees.join(", ")}); edit inside a task worktree or start a task there`
     }

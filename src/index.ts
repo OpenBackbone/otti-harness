@@ -6,34 +6,30 @@ import {
   FORGE_LOCAL,
   IDLE_NUDGE_DESCRIPTION,
   INSTRUCTION_ENTRY_KEY,
-  LOG_PREFIX,
   MANUAL_COMMAND_ARG_OFF,
   MANUAL_COMMAND_ARG_ON,
   MANUAL_COMMAND_ARG_STATUS,
+  LOG_PREFIX,
   MANUAL_COMMAND_DESCRIPTION,
   MANUAL_COMMAND_NAME,
-  MODEL_REFERENCE_SEPARATOR,
   NOTE_SEPARATOR,
   PERMISSION_ACTION_EDIT,
   PERMISSION_ACTION_SHELL,
   PERMISSION_EFFECT_DENY,
   PERMISSION_EVALUATE_HOOK,
   SESSION_COMPACTION_HOOK,
-  SESSION_CONTEXT_HOOK,
   SESSION_IDLE_HOOK,
   SESSION_PROMPT_HOOK,
-  SHELL_TOOL,
   STAGE_FINISHED,
   SUBAGENT_ROLE_ERRAND_RUNNER,
-  TOOL_EXECUTE_AFTER_HOOK,
-  TOOL_EXECUTE_BEFORE_HOOK,
+  TOOL_EXECUTE_AFTER_HOOK,  MODEL_REFERENCE_SEPARATOR,  SESSION_CONTEXT_HOOK,  SHELL_TOOL,  TOOL_EXECUTE_BEFORE_HOOK,
 } from "./constants"
+import { containsDirectForgeMerge } from "./guards/direct-merge"
+import type { CompactionCapOptions, HarnessOptions, LoopGuardOptions } from "./options"
 import { moveToBackground } from "./guards/background"
 import { shouldCapModel, type ModelDraft } from "./guards/compaction-cap"
-import { containsDirectForgeMerge } from "./guards/direct-merge"
 import { isGuardedModel, reviewRequest, type RequestMessage } from "./guards/loop-guard/request"
 import { VerdictLog } from "./guards/loop-guard/verdict-log"
-import type { CompactionCapOptions, HarnessOptions, LoopGuardOptions } from "./options"
 import { loadPluginOptions, registerIdentity } from "./identity/register"
 import {
   getParentSessionID,
@@ -48,7 +44,7 @@ import {
   formatRootInstruction,
   formatSubagentBrief,
   formatTruncationContext,
-  loadCodingRulesInstructions,
+  createCodingRulesLoader,
   resolveSubagentRole,
   type ReviewerCandidate,
 } from "./task/instructions"
@@ -107,6 +103,14 @@ function registerLoopGuard(ctx: PluginContext, options: LoopGuardOptions): Promi
       console.warn(`${LOG_PREFIX} verdict log write failed (${(error as Error).message})`)
     }
   })
+}
+
+
+/** Registers every shared guard hook (compaction cap, background shell, loop guard). */
+export async function registerGuards(ctx: PluginContext, guards: HarnessOptions["guards"]): Promise<void> {
+  await registerCompactionCap(ctx, guards.compactionCap)
+  await registerBackgroundShell(ctx, guards.backgroundShell)
+  await registerLoopGuard(ctx, guards.loopGuard)
 }
 
 /** Builds reviewer candidates from the configured reviewer-agent families, possibly empty. */
@@ -181,24 +185,7 @@ async function registerTaskWorkflow(
   if (!options.task.enabled) return
   const store = new TaskStore(ctx.storage)
   const runner = createBunCommandRunner(identityEnvironment)
-  let codingRulesCache: string | undefined
-  let codingRulesUnavailable = false
-  const getCodingRules = (): string => {
-    if (codingRulesCache !== undefined) return codingRulesCache
-    if (codingRulesUnavailable) return ""
-    try {
-      codingRulesCache = loadCodingRulesInstructions()
-    } catch (error) {
-      // Bundled assets ship with the package; warn once and continue without the injected
-      // rules instead of failing every prompt in the session.
-      codingRulesUnavailable = true
-      console.warn(
-        `${LOG_PREFIX} bundled coding rules unavailable (${error instanceof Error ? error.message : String(error)}); continuing without them`,
-      )
-      return ""
-    }
-    return codingRulesCache
-  }
+  const getCodingRules = createCodingRulesLoader()
   const service = new TaskService({
     options,
     runner,
@@ -338,9 +325,7 @@ export default Plugin.define({
   async setup(ctx) {
     const options = loadPluginOptions(ctx)
     if (!options) return
-    await registerCompactionCap(ctx, options.guards.compactionCap)
-    await registerBackgroundShell(ctx, options.guards.backgroundShell)
-    await registerLoopGuard(ctx, options.guards.loopGuard)
+    await registerGuards(ctx, options.guards)
     const identityEnvironment = await registerIdentity(ctx, options, getPluginRoot())
     await registerTaskWorkflow(ctx, options, identityEnvironment)
   },
