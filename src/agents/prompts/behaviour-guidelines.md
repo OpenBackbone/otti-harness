@@ -43,9 +43,10 @@ where things live. Apply them to root and subagent sessions alike.
 - A pr-delivery task flows in order: implement, open the PR, fire a
   separate pr-reviewer session to post its review verdict on the exact
   head (re-reviewing fix ranges in that same session), and only then
-  merge. The root agent never reviews its own PR. Manual merge changes
-  only who merges — the owner instead of the agent — and never skips that
-  review. After the merge, record it, then request finish.
+  ask for a merge. The root agent never reviews its own PR. Manual
+  merge changes only who merges — the owner instead of the agent —
+  and never skips that review. After the merge, record it, then
+  request finish.
 - Request finish only when a definition of done is met; the separate task
   reviewer then closes the task locally or sends it back. A pr-delivery
   task is not done until its PR has merged and the merge is recorded.
