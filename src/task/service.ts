@@ -24,13 +24,13 @@ import {
   TODO_SOURCE_ISSUE,
   TODO_SOURCE_PLAN,
   TODO_SOURCE_REVIEW,
-  TODO_STATUS_DONE,
   TODO_STATUS_PENDING,
   TOOL_NAMES,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
   fullToolName,
 } from "../constants"
+import { assertReviewerIndependent } from "../agents/group"
 import { HarnessError } from "../errors"
 import type { HarnessOptions } from "../options"
 import {
@@ -584,28 +584,6 @@ function assertCanStart(input: StartInput, existing: TaskState | undefined): voi
   if (existing && existing.stage !== STAGE_FINISHED) {
     throw new HarnessError(
       `task ${existing.taskRef} is still active in stage ${existing.stage}; call ${fullToolName(TOOL_NAMES.taskFinish)} before starting another`,
-    )
-  }
-}
-
-/** Rejects a review whose family cannot be proven different from the implementer's. */
-function assertReviewerIndependent(
-  requireReview: boolean,
-  implementerFamily: string | undefined,
-  reviewerFamily: string | undefined,
-): void {
-  if (requireReview && (reviewerFamily === undefined || implementerFamily === undefined)) {
-    throw new HarnessError(
-      `cannot verify reviewer independence: implementer family is '${implementerFamily ?? "unknown"}' and reviewer family is '${reviewerFamily ?? "unknown"}'`,
-    )
-  }
-  if (
-    reviewerFamily !== undefined &&
-    implementerFamily !== undefined &&
-    reviewerFamily === implementerFamily
-  ) {
-    throw new HarnessError(
-      `reviewer family '${reviewerFamily}' matches implementer family '${implementerFamily}'; use a reviewer from another model family`,
     )
   }
 }

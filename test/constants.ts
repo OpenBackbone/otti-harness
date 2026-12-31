@@ -179,6 +179,12 @@ export const TEST_LEAK_DIRECTORY_NAME = "target";
 /** Custom discussion agent list used by options tests. */
 export const TEST_CUSTOM_DISCUSSION_AGENTS = [...DEFAULT_DISCUSSION_AGENTS, "architect"];
 /** Shared todo IDs and secondary PR metadata for workflow and store tests. */
+export const TEST_GROUP_TITLE = "Ship the widget";
+export const TEST_GROUP_TASK_TITLE = "Add the widget";
+export const TEST_GROUP_TASK_TITLE_B = "Document the widget";
+export const TEST_DEFINITION_OF_DONE = "Widget renders in the app and its tests pass";
+export const TEST_GROUP_TASK_ID_3 = "T3";
+export const TEST_UNKNOWN_GROUP_TASK_ID = "T99";
 export const TEST_TODO_ID_1 = "T1";
 export const TEST_TODO_ID_2 = "T2";
 export const TEST_SECOND_PR_NUMBER = 8;

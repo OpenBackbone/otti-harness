@@ -51,6 +51,7 @@ export function fullToolName(name: string): string {
 /** Storage keys; each task record is one JSON value. */
 export const STORAGE_KEY_TASK = `${PLUGIN_ID}.task`
 export const STORAGE_KEY_MANUAL_MODE = `${PLUGIN_ID}.manual`
+export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
 
 /** Keys of per-session instruction entries managed by the plugin. */
 export const INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.task`
@@ -119,6 +120,22 @@ export const TODO_KINDS = [TODO_KIND_STUB, TODO_KIND_IMPL] as const
 export const TODO_ACTION_ADD = "add"
 export const TODO_ACTION_UPDATE = "update"
 export const TODO_ACTIONS = [TODO_ACTION_ADD, TODO_ACTION_UPDATE] as const
+
+/** Task-group lifecycle states for the otti-agents group machine. */
+export const GROUP_STATE_DRAFT = "draft"
+export const GROUP_STATE_LOCKED = "locked"
+export const GROUP_STATE_FINISHED = STAGE_FINISHED
+export const GROUP_STATES = [GROUP_STATE_DRAFT, GROUP_STATE_LOCKED, GROUP_STATE_FINISHED] as const
+
+/** Per-task states inside a task group. */
+export const GROUP_TASK_STATE_PENDING = TODO_STATUS_PENDING
+export const GROUP_TASK_STATE_VERIFYING = "verifying"
+export const GROUP_TASK_STATE_CLOSED = "closed"
+export const GROUP_TASK_STATES = [
+  GROUP_TASK_STATE_PENDING,
+  GROUP_TASK_STATE_VERIFYING,
+  GROUP_TASK_STATE_CLOSED,
+] as const
 
 /** Subagent roles recognized when injecting harness briefs. */
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
