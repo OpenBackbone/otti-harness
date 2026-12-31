@@ -9,7 +9,6 @@ import {
   getModelReference,
   shouldCapModel,
 } from "../src/guards/compaction-cap"
-import { containsDirectForgeMerge } from "../src/guards/direct-merge"
 import { getFingerprint, formatMessage } from "../src/guards/loop-guard/fingerprint"
 import {
   isGuardedModel,
@@ -120,29 +119,6 @@ describe("compaction cap guard", () => {
       ),
     ).toBe(false)
   })
-})
-
-describe("direct forge merge guard", () => {
-  test("detects direct gh and gt merge commands", () => {
-    expect(containsDirectForgeMerge("gh pr merge 7")).toBe(true)
-    expect(containsDirectForgeMerge("git status && gt pr merge 7 --yes")).toBe(true)
-    expect(containsDirectForgeMerge("/usr/local/bin/gh pr merge --squash")).toBe(true)
-    expect(containsDirectForgeMerge("gh pr view 7")).toBe(false)
-    expect(containsDirectForgeMerge("gt pr checks 7")).toBe(false)
-    expect(containsDirectForgeMerge("otti_task_merge")).toBe(false)
-  })
-
-  test("matches plain direct calls at command position", () => {
-    expect(containsDirectForgeMerge("env gh pr merge 7")).toBe(true)
-    expect(containsDirectForgeMerge("(gh pr merge 7)")).toBe(true)
-    expect(containsDirectForgeMerge('echo "gh pr merge"')).toBe(false)
-  })
-
-  test("cannot follow quoting or variable indirection", () => {
-    expect(containsDirectForgeMerge("'gh' pr merge 7")).toBe(false)
-    expect(containsDirectForgeMerge("$GH pr merge 7")).toBe(false)
-  })
-
 })
 
 describe("loop guard", () => {

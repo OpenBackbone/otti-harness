@@ -9,10 +9,17 @@ import {
   TOOL_NAMESPACE_DESCRIPTION,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
-  fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
 import { isRecord } from "../validation"
+import {
+  EMPTY_INPUT_SCHEMA,
+  createToolRegistrar,
+  getOptionalString,
+  getRequiredString,
+  type TaskToolCompletedHook,
+  type TaskToolEditor,
+} from "../tool-registrar"
 import type { CreateIssueInput } from "./forge"
 import type {
   CheckpointInput,
@@ -26,39 +33,6 @@ import type {
   TodoInput,
 } from "./service"
 import type { AddTodoInput, TodoKind, TodoSource, TodoStatus } from "./workflow"
-
-/** The subset of the OpenCode tool editor the task tools need. */
-export interface TaskToolEditor {
-  namespace(namespace: { name: string; description: string }): void
-  add(tool: TaskToolDefinition): void
-}
-
-/** The context fields a task tool reads from OpenCode. */
-export interface TaskToolCallContext {
-  sessionID: string
-  agent: string
-}
-
-/** The result shape a task tool returns. */
-export interface TaskToolResult {
-  content: string
-  metadata?: Record<string, unknown>
-}
-
-/** One tool definition registered by the plugin. */
-export interface TaskToolDefinition {
-  name: string
-  description: string
-  input: Record<string, unknown>
-  options: { namespace: string }
-  execute: (input: unknown, context: TaskToolCallContext) => Promise<TaskToolResult>
-}
-
-export const EMPTY_INPUT_SCHEMA = {
-  type: "object",
-  properties: {},
-  additionalProperties: false,
-}
 
 const START_INPUT_SCHEMA = {
   type: "object",
@@ -263,25 +237,6 @@ const FINISH_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-/** Reads a raw tool input as a record, failing on non-object input. */
-export function readInputObject(input: unknown): Record<string, unknown> {
-  if (!isRecord(input)) throw new HarnessError("tool input must be an object")
-  return input
-}
-
-export function getOptionalString(input: Record<string, unknown>, field: string): string | undefined {
-  const value = input[field]
-  if (value === undefined) return undefined
-  if (typeof value !== "string") throw new HarnessError(`${field} must be a string`)
-  return value
-}
-
-export function getRequiredString(input: Record<string, unknown>, field: string): string {
-  const value = getOptionalString(input, field)
-  if (value === undefined) throw new HarnessError(`${field} is required`)
-  return value
-}
-
 function getOptionalStringArray(input: Record<string, unknown>, field: string): string[] | undefined {
   const value = input[field]
   if (value === undefined) return undefined
@@ -378,34 +333,6 @@ function readReviewInput(input: Record<string, unknown>): ReviewInput {
 
 function readFinishInput(input: Record<string, unknown>): FinishInput {
   return { report: getOptionalString(input, "report") }
-}
-
-/** Called after a task tool succeeds, so the host can refresh session instructions. */
-export type TaskToolCompletedHook = (context: TaskToolCallContext) => Promise<void> | void
-
-/** Builds the shared add-tool closure used by every otti tool registrar. */
-export function createToolRegistrar(
-  editor: TaskToolEditor,
-  onCompleted?: TaskToolCompletedHook,
-): (
-  name: string,
-  description: string,
-  input: Record<string, unknown>,
-  handler: (rawInput: Record<string, unknown>, context: TaskToolCallContext) => Promise<string>,
-) => void {
-  return (name, description, input, handler) => {
-    editor.add({
-      name,
-      description,
-      input,
-      options: { namespace: TOOL_NAMESPACE },
-      execute: async (rawInput, context) => {
-        const content = await handler(readInputObject(rawInput), context)
-        await onCompleted?.(context)
-        return { content, metadata: { tool: fullToolName(name) } }
-      },
-    })
-  }
 }
 
 /** Registers the deterministic task workflow tools under the `otti` namespace. */
