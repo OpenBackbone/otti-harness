@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs"
-import { resolve } from "node:path"
+import { delimiter, resolve } from "node:path"
 import { registerSharedCommandEnvironment } from "../command"
-import { SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
+import { BIN_DIR_LIST_ENV, SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
 import { expandHomeDirectory, type IdentityPluginOptions } from "../options"
 import type { PluginContext } from "../plugin-root"
 import { getWrapperDirectory } from "./config"
+import { splitBinDirectoryList } from "./git"
 import {
   applyIdentityShellEnvironment,
   createIdentityCommandEnvironment,
@@ -17,8 +18,9 @@ import {
 
 /**
  * Registers wrapper PATH injection, identity environment, and throttled workspace sync.
- * Publishes the command environment to the shared runner and returns it for
- * plugin-spawned commands, when registered.
+ * Publishes the command environment to the shared runner and the process
+ * environment (plugin modules may load isolated copies of the runner) and
+ * returns it for plugin-spawned commands, when registered.
  */
 export async function registerIdentity(
   ctx: PluginContext,
@@ -51,6 +53,8 @@ export async function registerIdentity(
   })
   const commandEnvironment = createIdentityCommandEnvironment(environment, bin, wrapperNames)
   registerSharedCommandEnvironment(commandEnvironment)
+  Object.assign(process.env, environment)
+  process.env[BIN_DIR_LIST_ENV] = [...new Set([bin, ...splitBinDirectoryList(process.env[BIN_DIR_LIST_ENV])])].join(delimiter)
   return commandEnvironment
 }
 
