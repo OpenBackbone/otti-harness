@@ -26,6 +26,7 @@ import {
   DEFAULT_LOOP_GUARD_RETENTION_DAYS,
   DEFAULT_LOOP_GUARD_VERDICT_DIRECTORY,
   DEFAULT_LOOP_GUARD_WARN_AT,
+  LOG_PREFIX,
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_MERGE_METHOD,
   DEFAULT_NEEDS_HUMAN_LABELS,
@@ -40,6 +41,7 @@ import {
   MERGE_METHODS,
   MIN_RETENTION_DAYS,
 } from "./constants"
+import type { PluginContext } from "./plugin-root"
 
 export interface TaskOptions {
   enabled: boolean
@@ -539,4 +541,17 @@ export function parseOptions(raw: unknown): HarnessOptions {
   rejectUnknownOptionKeys(options, parsed, "options")
   rejectUnknownOptionKeys(codingRules, parsed.codingRules, "codingRules")
   return parsed
+}
+
+/** Parses plugin options, warning and disabling the plugin on invalid input. */
+export function loadPluginOptions(ctx: PluginContext): HarnessOptions | undefined {
+  try {
+    return parseOptions(ctx.options)
+  } catch (error) {
+    if (error instanceof InvalidOptionsError) {
+      console.warn(`${LOG_PREFIX} invalid options (${error.message}); plugin inactive`)
+      return undefined
+    }
+    throw error
+  }
 }

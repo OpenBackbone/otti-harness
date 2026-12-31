@@ -31,6 +31,8 @@ export interface GroupTask {
   readonly title: string
   readonly definitionOfDone: string
   readonly state: GroupTaskState
+  /** Model family recorded when this task's finish was requested; reviewer independence is judged against it. */
+  readonly implementerFamily?: string
 }
 
 /** A locked collection of tasks defined as a whole when the group starts. */
@@ -197,6 +199,9 @@ export function assertGroupInvariants(group: TaskGroup): void {
     if (task.definitionOfDone.trim().length === 0) {
       throw new HarnessError(`group task ${task.id} definition of done must not be blank`)
     }
+    if (task.implementerFamily !== undefined && task.implementerFamily.trim().length === 0) {
+      throw new HarnessError(`group task ${task.id} implementer family must not be blank`)
+    }
     if (seenIds.has(task.id)) throw new HarnessError(`duplicate group task id ${task.id}`)
     seenIds.add(task.id)
     if (group.state === GROUP_STATE_DRAFT && task.state !== GROUP_TASK_STATE_PENDING) {
@@ -250,6 +255,16 @@ export function assertGroupSuccessor(previous: TaskGroup, next: TaskGroup): void
     if (nextTask.definitionOfDone !== previousTask.definitionOfDone) {
       throw new HarnessError(`group task ${previousTask.id} definition of done cannot change once stored`)
     }
+    if (nextTask.state === GROUP_TASK_STATE_PENDING && nextTask.implementerFamily !== undefined) {
+      throw new HarnessError(`group task ${previousTask.id} implementer family must clear when it returns to pending`)
+    }
+    if (
+      nextTask.state !== GROUP_TASK_STATE_PENDING &&
+      previousTask.implementerFamily !== undefined &&
+      nextTask.implementerFamily !== previousTask.implementerFamily
+    ) {
+      throw new HarnessError(`group task ${previousTask.id} implementer family cannot change once recorded`)
+    }
     assertGroupTaskProgress(previousTask, nextTask)
   }
   if (previous.state === GROUP_STATE_FINISHED && next.tasks.length > previous.tasks.length) {
@@ -289,7 +304,12 @@ export function addGroupTask(group: TaskGroup, input: CreateGroupTaskInput, now:
 }
 
 /** Requests reviewer verification of one pending task in a locked group. */
-export function requestGroupTaskFinish(group: TaskGroup, taskID: string, now: string): TaskGroup {
+export function requestGroupTaskFinish(
+  group: TaskGroup,
+  taskID: string,
+  now: string,
+  implementerFamily?: string,
+): TaskGroup {
   if (group.state !== GROUP_STATE_LOCKED) {
     throw new HarnessError(
       `cannot request task finish in group state ${group.state}; expected ${GROUP_STATE_LOCKED}`,
@@ -299,7 +319,14 @@ export function requestGroupTaskFinish(group: TaskGroup, taskID: string, now: st
   if (task.state !== GROUP_TASK_STATE_PENDING) {
     throw new HarnessError(`group task ${task.id} is ${task.state}; expected ${GROUP_TASK_STATE_PENDING}`)
   }
-  return withGroupTaskState(group, taskID, GROUP_TASK_STATE_VERIFYING, now)
+  const verifying = withGroupTaskState(group, taskID, GROUP_TASK_STATE_VERIFYING, now)
+  if (implementerFamily === undefined) return verifying
+  return {
+    ...verifying,
+    tasks: verifying.tasks.map((candidate) =>
+      candidate.id === taskID ? { ...candidate, implementerFamily } : candidate,
+    ),
+  }
 }
 
 /**
@@ -318,7 +345,13 @@ export function applyGroupTaskReview(
   }
   requireVerifyingGroupTaskForReviewer(group, taskID, review, implementerFamily)
   if (review.verdict === VERDICT_CHANGES) {
-    return withGroupTaskState(group, taskID, GROUP_TASK_STATE_PENDING, now)
+    const returned = withGroupTaskState(group, taskID, GROUP_TASK_STATE_PENDING, now)
+    return {
+      ...returned,
+      tasks: returned.tasks.map((candidate) =>
+        candidate.id === taskID ? { ...candidate, implementerFamily: undefined } : candidate,
+      ),
+    }
   }
   const closed = withGroupTaskState(group, taskID, GROUP_TASK_STATE_CLOSED, now)
   const allClosed = closed.tasks.every((candidate) => candidate.state === GROUP_TASK_STATE_CLOSED)
