@@ -159,6 +159,10 @@ describe("guideline instruction formatting", () => {
     expect(instruction).toContain("search prior")
     expect(instruction).toContain("knowledge-base")
     expect(instruction).toContain("user declines the search")
+    expect(instruction).toContain("## Task groups")
+    expect(instruction).toContain("append a new task first")
+    expect(instruction).toContain("pr-delivery task is not done until its PR has merged")
+    expect(instruction).toContain("owner's explicit")
     expect(instruction).toContain("# Coding rules")
   })
 
