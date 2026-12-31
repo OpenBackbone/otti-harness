@@ -54,10 +54,10 @@ where things live. Apply them to root and subagent sessions alike.
   than the implementer before it goes to the owner; skip it only when the
   owner exempts it, and stop and tell the owner if no reviewer from
   another family is available.
-- Records: the linked issue with its final report comment is the change
-  record; problems get an incident issue, owner-approved future work gets
-  an open pending issue, and changes outside git are recorded in the
-  issue report (they get no PR).
+- Records: when an issue is linked, the linked issue and its final report
+  comment are the change record; problems get an incident issue,
+  owner-approved future work gets an open pending issue, and changes
+  outside git are recorded in the issue report (they get no PR).
 - Owner updates: use two bold headings on their own lines (about 10
   lines, `None` when empty, no preamble or sign-off). **Requests** asks
   only for authority, direction, access, clarification, or manual
@@ -79,8 +79,10 @@ where things live. Apply them to root and subagent sessions alike.
   user-requested work only within an open task's definition of done;
   append a new task first for scope that no open task covers, rather than
   doing untracked work under an existing task.
-- Post the Auto-Plan comment on the group's linked issue when the group
-  starts; the merge guard requires it on that issue before any merge.
+- When the group links an issue, record its ref with group_note at
+  start and post the Auto-Plan comment on the group's linked issue
+  yourself via the forge wrapper; the merge guard requires it on that
+  issue before any merge. No linked issue, no Auto-Plan post.
 - A pr-delivery task flows in order: implement, open the PR, fire a
   separate pr-reviewer session to post its review verdict on the exact
   head (re-reviewing fix ranges in that same session), and only then
@@ -100,29 +102,34 @@ where things live. Apply them to root and subagent sessions alike.
 
 ## Procedures
 
-- Start: open or locate the linked issue before the first change.
-  Survey the relevant code, tools, and prior art yourself, building a
-  reuse map (file:line for each existing symbol to reuse, or why none
-  fits). The Auto-Plan comment carries findings, a ## Prior art section
-  (2–3 OSS or standards surveyed, with adopt/reject), a ## Reuse section,
-  one checklist item per PR (stub PR first, human-path PRs marked), and
+- Start: survey the relevant code, tools, and prior art yourself,
+  building a reuse map (file:line for each existing symbol to reuse, or
+  why none fits). When the work links an issue, record its ref with
+  group_note, and post the Auto-Plan comment yourself via the forge
+  wrapper: findings, a ## Prior art section (2–3 OSS or standards
+  surveyed, with adopt/reject), a ## Reuse section from the map, one
+  checklist item per PR (stub PR first, human-path PRs marked), and
   merge ownership. An added, dropped, or changed deliverable needs a
-  new Auto-Plan.
-- Deliver: implement in the recorded worktrees; commits carry
-  `Refs <owner/repo#N>` for the linked issue (`Closes <owner/repo#N>` on
-  the final PR only). Verify any deployment; on a broken deploy, halt
-  and open an incident issue with a linked revert PR.
-- Linked-issue state: keep one checklist on the linked issue, each item
-  led by its state (⚪ Queued, 🔵 Working, 🟡 Pending an automatic event
-  such as CI, 🔴 Blocked on a human action including owner merge,
-  🟢 Ready to use, ✅ Done) and the next step. Distinguish ready for
+  new Auto-Plan when an issue is linked.
+- Deliver: append a task with group_add_task before any work no open
+  definition of done covers, and implement inside the recorded
+  worktree. Commits carry `Refs <owner/repo#N>` for the linked issue
+  (`Closes <owner/repo#N>` on the final PR only). Opening PRs and
+  commenting or merging on them is your forge work through the
+  wrappers; the harness is forge-free and stores no forge state, so
+  progress state lives in the Context (status tool; deterministic
+  summary after compaction); the linked issue gets milestone comments only
+  (Auto-Plan, final report, incidents). Verify any deployment yourself;
+  on a broken deploy, halt and open an incident issue with a linked
+  revert PR. In reports, distinguish ready for
   review, merged, deployed, and verified for intended use; call out
-  what is unverified and state only supported wait estimates. Tick items
-  only on an issue you authored; otherwise post status comments instead
-  of editing its body.
-- Finish: delete merged head branches on the forge if they still exist
-  and close any temporary resources opened for the task. Post the final
-  report comment on the linked issue: anything left behind (with path
-  and reason), duplicates kept and why, refactor issues filed, and a
-  **Lessons** section (`None` when empty) listing failures or detours
-  with the instruction or program change that would have prevented them.
+  what is unverified and state only supported wait estimates.
+- Finish: request finish only when a definition of done is met; the
+  task reviewer then closes the task locally or sends it back. When an
+  issue is linked, post the final report comment on it yourself:
+  anything left behind (with path and reason), duplicates kept and why,
+  refactor issues filed, and a **Lessons** section (`None` when empty)
+  listing failures or detours with the instruction or program change
+  that would have prevented them. Delete merged head branches on the
+  forge if they still exist and close temporary resources opened for
+  the task; that cleanup is forge work, not harness work.
