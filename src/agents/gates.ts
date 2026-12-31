@@ -275,6 +275,14 @@ const READ_ONLY_FORGE_VERBS = new Set(["view", "diff", "list", "checks", "status
 /** Forge comment options that rewrite an existing comment instead of posting a fresh one. */
 const COMMENT_REWRITE_OPTIONS = new Set(["--edit-last", "--edit", "--delete"])
 
+/** Reports whether a token is a comment rewrite option, including its `--option=value` form. */
+function isCommentRewriteOption(token: string): boolean {
+  for (const option of COMMENT_REWRITE_OPTIONS) {
+    if (token === option || token.startsWith(`${option}=`)) return true
+  }
+  return false
+}
+
 /** Reports whether one tokenized segment only reads forge state through `gt` or `gh`. */
 function isReadOnlyForgeSegment(tokens: readonly string[]): boolean {
   const stripped = stripLeadingAssignments(tokens)
@@ -308,7 +316,7 @@ function isReviewCommentSegment(tokens: readonly string[]): boolean {
   if (stripped[1] !== "pr" || stripped[2] !== "comment") return false
   const ref = stripped[3]
   if (ref === undefined || ref.startsWith("-")) return false
-  if (stripped.some((token) => COMMENT_REWRITE_OPTIONS.has(token))) return false
+  if (stripped.some(isCommentRewriteOption)) return false
   const body = readForgeCommentBody(name, stripped)
   if (body === undefined) return false
   const lines = body.split("\n").map((line) => line.trim()).filter((line) => line.length > 0)
