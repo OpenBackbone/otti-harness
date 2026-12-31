@@ -47,8 +47,16 @@ export function createBunCommandRunner(
 /** Runs commands through Bun on the host's PATH, inheriting the server environment. */
 export const bunCommandRunner: CommandRunner = createBunCommandRunner()
 
+/** Environment values a plugin publishes for every command the shared runner spawns. */
+let sharedCommandEnvironment: Record<string, string> = {}
+
+/** Publishes environment values for plugin-spawned commands; later registrations merge over earlier ones. */
+export function registerSharedCommandEnvironment(values: Record<string, string>): void {
+  sharedCommandEnvironment = { ...sharedCommandEnvironment, ...values }
+}
+
 function processEnv(environment: Record<string, string | undefined>): Record<string, string | undefined> {
-  return { ...process.env, ...environment }
+  return { ...process.env, ...sharedCommandEnvironment, ...environment }
 }
 
 /** Joins the useful part of a failed command's output, preferring stderr. */

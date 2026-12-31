@@ -16,7 +16,7 @@ import {
   WORKSPACE_LAYOUT_PATH_ENV,
   fullToolName,
 } from "../src/constants"
-import { createBunCommandRunner } from "../src/command"
+import { createBunCommandRunner, registerSharedCommandEnvironment } from "../src/command"
 import agentsPlugin from "../src/agents/index"
 import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
@@ -150,6 +150,24 @@ describe("plugin setup", () => {
       const result = await runner("git", ["status"], { cwd: workspace })
       expect(result.exitCode).toBe(0)
       expect(result.stdout.trim()).toBe("wrapper-executed")
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test("shared command environment reaches plugin-spawned commands and explicit overrides win", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "otti-shared-env-"))
+    try {
+      const sharedRoot = join(workspace, "shared")
+      const explicitRoot = join(workspace, "explicit")
+      registerSharedCommandEnvironment({ [PLUGIN_ROOT_ENV]: sharedRoot })
+      const printPluginRoot = `printf %s "$${PLUGIN_ROOT_ENV}"`
+      const shared = await createBunCommandRunner()("sh", ["-c", printPluginRoot])
+      expect(shared.exitCode).toBe(0)
+      expect(shared.stdout).toBe(sharedRoot)
+      const explicit = await createBunCommandRunner({ [PLUGIN_ROOT_ENV]: explicitRoot })("sh", ["-c", printPluginRoot])
+      expect(explicit.exitCode).toBe(0)
+      expect(explicit.stdout).toBe(explicitRoot)
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }
