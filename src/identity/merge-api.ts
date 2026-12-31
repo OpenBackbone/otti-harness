@@ -4,8 +4,8 @@ import {
   GT_TOOL,
   MERGE_GUARD_FAILED_PREFIX,
 } from "../constants";
-import { hasBlockingLabel, normalizePath } from "../task/policy";
-import { isNonNegativeInteger, type ForgeComment, type PullRequestFile } from "../task/preflight";
+import { hasBlockingLabel, normalizePath } from "./diff-policy";
+import { isNonNegativeInteger, type ForgeComment, type PullRequestFile } from "./preflight";
 import type { runCommand } from "./git";
 import { LayerError } from "./types";
 

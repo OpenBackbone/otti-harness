@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { extname, isAbsolute, resolve, sep } from "node:path"
+import { isAbsolute, resolve, sep } from "node:path"
 import {
   AUTO_PLAN_HEADER,
   AUTO_REVIEW_PREFIX,
@@ -43,15 +43,19 @@ import {
 import { HarnessError } from "../errors"
 import type { IssueSnapshot, TaskState } from "./workflow"
 import { splitLines, walkMarkdownContent } from "../identity/markdown"
-import { matchesAnyGlob, normalizePath } from "../identity/diff-policy"
 
 export { splitLines, walkMarkdownContent, matchOpeningFence, isClosingFence } from "../identity/markdown"
+export type { MarkdownContentLine } from "../identity/markdown"
 export {
+  checkSourceDiffCoverage,
+  checkSkipMarkers,
   evaluateMergePolicy,
+  getAddedDiffLines,
   getChangePaths,
   getNumstatTargetPath,
   getProtectedPathsForRepo,
   getRepositoryShortName,
+  hasBlockingLabel,
   isTestPath,
   matchesAnyGlob,
   matchesGlob,
@@ -59,15 +63,8 @@ export {
   parseNameStatus,
   parseNumstat,
 } from "../identity/diff-policy"
-export type { ChangeFile, NumstatEntry } from "../identity/diff-policy"
-export {
-  checkSkipMarkers,
-  checkSourceDiffCoverage,
-  getAddedDiffLines,
-  hasBlockingLabel,
-} from "../identity/diff-policy"
-export type { AddedLine } from "../identity/diff-policy"
-export type { MarkdownContentLine } from "../identity/markdown"
+export type { AddedLine, ChangeFile, NumstatEntry } from "../identity/diff-policy"
+export { checkPullRequestBody } from "../identity/preflight"
 
 /** The parts of a git remote URL the workflow uses. */
 export interface RemoteRepo {
@@ -212,14 +209,6 @@ export function formatPullRequestBody(
   const trimmed = formatted.trimEnd()
   const separator = trimmed.endsWith(marker) ? "\n" : NOTE_SEPARATOR
   return `${trimmed}${separator}${ISSUE_REF_PREFIX}: ${missing.join(", ")}`
-}
-
-/** Reports why a PR body lacks the single expected task marker line, or undefined when it is valid. */
-export function checkPullRequestBody(body: string, taskRef: string): string | undefined {
-  const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
-  const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
-  if (markers.length === 1 && markers[0] === marker) return undefined
-  return `pull request body needs exactly one line '${marker}'`
 }
 
 /**

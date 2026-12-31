@@ -1,5 +1,6 @@
 import {
   ATX_HEADING_PATTERN,
+  AUTO_TASK_PREFIX,
   AUTO_PLAN_HEADER,
   AUTO_REVIEW_HEADER_PATTERN,
   AUTO_REVIEW_PREFIX,
@@ -11,15 +12,13 @@ import {
   VALID_PULL_FILE_STATUSES,
 } from "../constants"
 import {
-  checkPullRequestBody,
   evaluateMergePolicy,
   hasBlockingLabel,
   isTestPath,
-  splitLines,
-  walkMarkdownContent,
   type ChangeFile,
   type NumstatEntry,
-} from "./policy"
+} from "./diff-policy"
+import { splitLines, walkMarkdownContent } from "./markdown"
 
 /** Minimal comment fields returned by the forge API. */
 export interface ForgeComment {
@@ -301,4 +300,12 @@ export function checkPullRequestFiles(
     protectTests: options.protectTests,
   })
   return violations[0]
+}
+
+/** Reports why a PR body lacks the single expected task marker line, or undefined when it is valid. */
+export function checkPullRequestBody(body: string, taskRef: string): string | undefined {
+  const marker = `${AUTO_TASK_PREFIX}: ${taskRef}`
+  const markers = splitLines(body).filter((line) => line.startsWith(`${AUTO_TASK_PREFIX}:`))
+  if (markers.length === 1 && markers[0] === marker) return undefined
+  return `pull request body needs exactly one line '${marker}'`
 }

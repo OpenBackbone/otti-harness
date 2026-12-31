@@ -27,8 +27,8 @@ import {
   checkSkipMarkers,
   checkSourceDiffCoverage,
   getProtectedPathsForRepo,
-  splitLines,
-} from "../task/policy";
+} from "./diff-policy";
+import { splitLines } from "./markdown";
 import {
   checkBranchProtection,
   checkCommitStatus,
@@ -39,7 +39,7 @@ import {
   type BranchProtection,
   type CommitStatus,
   type PullRequestShape,
-} from "../task/preflight";
+} from "./preflight";
 import type { MergePolicy } from "./config";
 import type { runCommand } from "./git";
 import {
