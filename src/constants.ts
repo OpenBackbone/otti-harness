@@ -6,7 +6,6 @@ export const LOG_PREFIX = `${PLUGIN_ID}:`
 
 /** Namespace of the task workflow tools: effective tool IDs are `otti_<name>`. */
 export const TOOL_NAMESPACE = "otti"
-export const TOOL_NAMESPACE_DESCRIPTION = "otti-harness deterministic task workflow tools"
 export const TOOL_NAMES = {
   taskStart: "task_start",
   taskPlan: "task_plan",
@@ -18,29 +17,6 @@ export const TOOL_NAMES = {
   taskMerge: "task_merge",
   taskFinish: "task_finish",
   taskStatus: "task_status",
-} as const
-
-/** Tool descriptions shown to the model; each names its place in the workflow. */
-export const TOOL_DESCRIPTIONS = {
-  taskStart:
-    "Start or resume a task: verify or create the issue(s), hydrate durable state if present, and record the task. Call before any edit in a new task.",
-  taskPlan:
-    "Record the implementation plan as an Auto-Plan comment on the task issue, create task worktrees, seed plan/stub todos, and unlock edits.",
-  taskTodo:
-    "Add a task todo or update an existing todo's status while enforcing completion evidence and stub-first ordering.",
-  taskNote:
-    "Save a durable note into task state and sync the issue state comment so key findings survive truncation.",
-  taskCheckpoint:
-    "Save an optional durable note, sync task state, and trigger deterministic context truncation.",
-  taskOpenPr:
-    "Push the task branch, validate todos and stub-PR ordering, check the diff policy, open the pull request, and move the task to reviewing.",
-  taskReview:
-    "Record a reviewer verdict and optional follow-up todos for the current pull request head. The reviewer must come from a different model family than the implementer.",
-  taskMerge:
-    "Run the merge preflight (approval at the current head, CI green, policy, labels, manual mode) and merge the approved pull request.",
-  taskFinish:
-    "Verify all todos are done, remove clean task worktrees and local branches, post the final report, close linked issue(s), and mark the task finished.",
-  taskStatus: "Show the active task stage, worktrees, todos, pull requests, and next step.",
 } as const
 
 /** Names of the otti-agents task-group tools: effective IDs are `otti_group_<name>`. */
@@ -75,18 +51,9 @@ export function fullToolName(name: string): string {
   return `${TOOL_NAMESPACE}_${name}`
 }
 
-/** Storage keys; each task record is one JSON value. */
-export const STORAGE_KEY_TASK = `${PLUGIN_ID}.task`
-export const STORAGE_KEY_MANUAL_MODE = `${PLUGIN_ID}.manual`
 export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
 
-/** Keys of per-session instruction entries managed by the plugin. */
-export const INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.task`
 export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
-export const CODING_RULES_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.coding-rules`
-
-/** Placeholder error message for stubbed signatures prior to build PRs. */
-export const NOT_IMPLEMENTED_MESSAGE = "not implemented"
 
 /** Built-in tool names the workflow gates or watches. */
 export const EDIT_TOOL_NAMES = ["write", "edit", "patch"] as const
@@ -100,23 +67,10 @@ export const STAGE_PLANNED = "planned"
 export const STAGE_REVIEWING = "reviewing"
 export const STAGE_APPROVED = "approved"
 export const STAGE_FINISHED = "finished"
-export const STAGES = [
-  STAGE_STARTED,
-  STAGE_PLANNED,
-  STAGE_REVIEWING,
-  STAGE_APPROVED,
-  STAGE_FINISHED,
-] as const
-export const EDITABLE_STAGES: ReadonlySet<string> = new Set([
-  STAGE_PLANNED,
-  STAGE_REVIEWING,
-  STAGE_APPROVED,
-])
 
 /** Review verdicts. */
 export const VERDICT_APPROVE = "approve"
 export const VERDICT_CHANGES = "changes"
-export const VERDICTS = [VERDICT_APPROVE, VERDICT_CHANGES] as const
 
 /** First-class task todo statuses, sources, and ID prefix. */
 export const TODO_STATUS_PENDING = "pending"
@@ -124,30 +78,13 @@ export const TODO_STATUS_IN_PROGRESS = "in_progress"
 export const TODO_STATUS_REVIEWING = "reviewing"
 export const TODO_STATUS_BLOCKED = "blocked"
 export const TODO_STATUS_DONE = "done"
-export const TODO_STATUSES = [
-  TODO_STATUS_PENDING,
-  TODO_STATUS_IN_PROGRESS,
-  TODO_STATUS_REVIEWING,
-  TODO_STATUS_BLOCKED,
-  TODO_STATUS_DONE,
-] as const
 export const TODO_SOURCE_ISSUE = "issue"
 export const TODO_SOURCE_PLAN = "plan"
 export const TODO_SOURCE_FOLLOWUP = "followup"
 export const TODO_SOURCE_REVIEW = "review"
-export const TODO_SOURCES = [
-  TODO_SOURCE_ISSUE,
-  TODO_SOURCE_PLAN,
-  TODO_SOURCE_FOLLOWUP,
-  TODO_SOURCE_REVIEW,
-] as const
 export const TODO_ID_PREFIX = "T"
 export const TODO_KIND_STUB = "stub"
 export const TODO_KIND_IMPL = "impl"
-export const TODO_KINDS = [TODO_KIND_STUB, TODO_KIND_IMPL] as const
-export const TODO_ACTION_ADD = "add"
-export const TODO_ACTION_UPDATE = "update"
-export const TODO_ACTIONS = [TODO_ACTION_ADD, TODO_ACTION_UPDATE] as const
 
 /** Task-group lifecycle states for the otti-agents group machine. */
 export const GROUP_STATE_DRAFT = "draft"
@@ -169,36 +106,9 @@ export const GROUP_TASK_STATES = [
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
 export const SUBAGENT_ROLE_WORKER = "worker"
 export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
-export const SUBAGENT_ROLES = [
-  SUBAGENT_ROLE_REVIEWER,
-  SUBAGENT_ROLE_WORKER,
-  SUBAGENT_ROLE_ERRAND_RUNNER,
-] as const
-
-/** Slash command toggling owner oversight (manual merge) mode. */
-export const MANUAL_COMMAND_NAME = "manual"
-export const MANUAL_COMMAND_DESCRIPTION =
-  "Toggle manual PR oversight mode (on/off/status); blocks autonomous merges while active"
-export const MANUAL_COMMAND_ARG_ON = "on"
-export const MANUAL_COMMAND_ARG_OFF = "off"
-export const MANUAL_COMMAND_ARG_STATUS = "status"
 
 /** Marker and schema version for the harness-managed issue state comment. */
 export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
-export const TASK_STATE_JSON_START = "<!-- otti-task-state-json:start -->"
-export const TASK_STATE_JSON_END = "<!-- otti-task-state-json:end -->"
-export const TASK_STATE_HEADING = "### Otti Task State"
-export const TASK_STATE_TODOS_HEADING = "#### Todos"
-export const TASK_STATE_PRS_HEADING = "#### Pull Requests"
-export const TASK_STATE_NOTES_HEADING = "#### Notes"
-export const TASK_STATE_STUB_BADGE = " `[stub]`"
-export const TASK_STATE_DETAILS_OPEN = "<details>"
-export const TASK_STATE_DETAILS_SUMMARY = "<summary>State data</summary>"
-export const TASK_STATE_DETAILS_CLOSE = "</details>"
-export const TASK_STATE_JSON_FENCE_OPEN = "```json"
-export const TASK_STATE_JSON_FENCE_CLOSE = "```"
-export const TASK_STATE_SCHEMA_VERSION = 1
-export const LOCAL_ISSUE_REF = "local#0"
 
 /** Forge names and forge detection inputs. */
 export const FORGE_AUTO = "auto"
@@ -244,52 +154,15 @@ export const GIT_THREE_DOT = "..."
 
 /** Forge command names and fixed arguments. */
 export const FORGE_ISSUE = "issue"
-export const FORGE_PR = "pr"
 export const FORGE_API = "api"
-export const FORGE_API_USER_ENDPOINT = "user"
-export const FORGE_CREATE = "create"
 export const FORGE_VIEW = "view"
-export const FORGE_COMMENT = "comment"
-export const FORGE_LIST = "list"
-export const FORGE_CLOSE = "close"
-export const FORGE_CHECKS = "checks"
-export const FORGE_MERGE = "merge"
-export const ARG_TITLE = "--title"
-export const ARG_BODY = "--body"
-export const ARG_LABEL = "--label"
-export const ARG_LIMIT = "--limit"
-export const ARG_COMMENT = "--comment"
 export const ARG_METHOD = "-X"
 export const ARG_RAW_FIELD = "-f"
-export const ARG_BASE = "--base"
-export const ARG_HEAD = "--head"
-export const ARG_MATCH_HEAD_COMMIT = "--match-head-commit"
-export const ARG_DELETE_BRANCH = "--delete-branch"
 export const FLAG_JSON = "--json"
-export const FLAG_YES = "--yes"
-export const FLAG_PAGINATE = "--paginate"
-export const FLAG_SLURP = "--slurp"
 export const HTTP_METHOD_PATCH = "PATCH"
 export const GITHUB_API_BODY_FIELD_PREFIX = "body="
-export const GITHUB_ISSUE_COMMENTS_PER_PAGE = 100
 export const GITHUB_COMMENT_PATCH_PATH_PATTERN =
   /^\/?repos\/((?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+)\/issues\/comments\/[1-9][0-9]*$/
-
-/** JSON fields requested from forge CLIs. */
-export const ISSUE_JSON_FIELDS = "state,title,labels,body,author"
-export const GITEA_ISSUE_COMMENTS_JSON_FIELDS = "id,author,body"
-export const GITHUB_PR_JSON_FIELDS = "number,url,headRefOid,state,labels,body,baseRefName"
-export const GITEA_PR_JSON_FIELDS = "number,url,head_sha,state,labels,merged,body,base"
-export const CHECKS_JSON_FIELDS = "name,state"
-
-/** Check states that count as passing. */
-export const FORGE_JSON_SUCCESS_STATES = new Set([
-  "success",
-  "skipped",
-  "skipping",
-  "neutral",
-  "pass",
-])
 
 /** Hook names and effect values the plugin registers on. */
 export const TOOL_EXECUTE_BEFORE_HOOK = "execute.before"
@@ -308,7 +181,6 @@ export const DEFAULT_MAX_CHANGED_LINES = 800
 export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
 export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
-export const DEFAULT_ISSUE_COMMENTS_LIMIT = "1000"
 export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
 export const DEFAULT_DETERMINISTIC_TRUNCATION = true
 export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true
@@ -450,11 +322,6 @@ export const DEFAULT_GENERATED_PATHS = [
 ] as const
 export const MERGE_METHODS = ["merge", "squash", "rebase"] as const
 export const DEFAULT_MERGE_METHOD = "merge"
-export const MERGE_METHOD_FLAGS: Readonly<Record<string, string>> = {
-  merge: "--merge",
-  squash: "--squash",
-  rebase: "--rebase",
-}
 
 /** Branch derivation and validation. */
 export const BRANCH_SLUG_MAX_LENGTH = 40
@@ -463,11 +330,6 @@ export const BRANCH_SLUG_SEPARATOR = "-"
 export const BRANCH_SLUG_INVALID = /[^a-z0-9]+/g
 export const SHA_PATTERN = /^[0-9a-f]{40}$/
 
-/** Task reference and review comment conventions. */
-export const TASK_REF_SEPARATOR = "#"
-export const TASK_REF_PATTERN = /^([^\s#/]+\/[^\s#]+)#(\d+)$/
-export const ISSUE_URL_PATH_PATTERN = /^\/([^/]+)\/([^/]+)\/(?:issues|pull)\/(\d+)\/?$/
-export const PR_URL_NUMBER_PATTERN = /\/(?:pull|pulls)\/(\d+)\/?$/
 export const AUTO_PLAN_HEADER = "Auto-Plan"
 export const AUTO_REVIEW_PREFIX = "Auto-Review"
 export const AUTO_REVIEW_HEADER_PATTERN = /^Auto-Review: ([0-9a-f]{40})$/
