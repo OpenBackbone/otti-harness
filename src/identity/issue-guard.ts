@@ -7,7 +7,7 @@ import {
   FORGE_VIEW,
   ISSUE_GUARD_FAILED_PREFIX,
 } from "../constants";
-import { normalizeIssueAuthor } from "../task/forge";
+import { normalizeIssueAuthor } from "../validation";
 import type { runCommand } from "./git";
 import { commandAndSubcommand } from "./policy";
 import { LayerError, type Identity, type RepoInfo } from "./types";

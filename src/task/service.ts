@@ -35,10 +35,10 @@ import { isDiscussionAgent } from "../agents/service"
 
 export { isDiscussionAgent }
 import { HarnessError } from "../errors"
+import { normalizeIssueAuthor } from "../validation"
 import type { HarnessOptions } from "../options"
 import {
   createForge,
-  normalizeIssueAuthor,
   parseTaskRef,
   type CreateIssueInput,
   type Forge,

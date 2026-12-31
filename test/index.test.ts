@@ -154,8 +154,8 @@ describe("plugin setup", () => {
       effect: "allow",
     }
     await fake.hooks.evaluate!(mergeEvent)
-    expect(mergeEvent.effect).toBe("deny")
-    expect(String(mergeEvent.message)).toContain("otti_task_merge")
+    // The direct-merge text guard was dropped: identity merge guard enforces merges.
+    expect(mergeEvent.effect).toBe("allow")
     const viewEvent: Record<string, unknown> = {
       action: "shell",
       resources: ["gh pr view 7"],

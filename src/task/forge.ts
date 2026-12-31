@@ -50,6 +50,7 @@ import {
 } from "../constants"
 import { HarnessError } from "../errors"
 import type { BinariesOptions } from "../options"
+import { normalizeIssueAuthor } from "../validation"
 import { isStateCommentBody } from "./state-comment"
 
 export interface ForgeCallOptions {
@@ -189,14 +190,6 @@ function normalizeLabels(raw: unknown): string[] {
 }
 
 /** Normalizes an issue author reported as a login string (`gt`) or `{ login }` object (`gh`). */
-export function normalizeIssueAuthor(raw: unknown): string {
-  if (typeof raw === "string") return raw.trim()
-  if (raw && typeof raw === "object" && typeof (raw as { login?: unknown }).login === "string") {
-    return (raw as { login: string }).login.trim()
-  }
-  return ""
-}
-
 function normalizeState(raw: unknown, merged?: unknown): "open" | "merged" | "closed" {
   const state = String(raw ?? "").toLowerCase()
   if (merged === true || state === "merged") return "merged"

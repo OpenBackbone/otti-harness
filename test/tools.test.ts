@@ -10,12 +10,8 @@ import {
   fullToolName,
 } from "../src/constants"
 import type { TaskService } from "../src/task/service"
-import {
-  registerTaskTools,
-  type TaskToolCallContext,
-  type TaskToolDefinition,
-  type TaskToolEditor,
-} from "../src/task/tools"
+import { type TaskToolCallContext, type TaskToolDefinition, type TaskToolEditor } from "../src/tool-registrar"
+import { registerTaskTools } from "../src/task/tools"
 import {
   TEST_IMPLEMENTER_AGENT,
   TEST_ISSUE_URL,

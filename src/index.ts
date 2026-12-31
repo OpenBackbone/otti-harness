@@ -2,7 +2,6 @@ import { Plugin } from "@opencode/plugin"
 import { createBunCommandRunner } from "./command"
 import {
   DEFAULT_MAX_IDLE_NUDGES,
-  DIRECT_FORGE_MERGE_DENIAL,
   FORGE_LOCAL,
   IDLE_NUDGE_DESCRIPTION,
   INSTRUCTION_ENTRY_KEY,
@@ -14,7 +13,6 @@ import {
   MANUAL_COMMAND_NAME,
   NOTE_SEPARATOR,
   PERMISSION_ACTION_EDIT,
-  PERMISSION_ACTION_SHELL,
   PERMISSION_EFFECT_DENY,
   PERMISSION_EVALUATE_HOOK,
   SESSION_COMPACTION_HOOK,
@@ -24,7 +22,6 @@ import {
   SUBAGENT_ROLE_ERRAND_RUNNER,
   TOOL_EXECUTE_AFTER_HOOK,  MODEL_REFERENCE_SEPARATOR,  SESSION_CONTEXT_HOOK,  SHELL_TOOL,  TOOL_EXECUTE_BEFORE_HOOK,
 } from "./constants"
-import { containsDirectForgeMerge } from "./guards/direct-merge"
 import type { CompactionCapOptions, HarnessOptions, LoopGuardOptions } from "./options"
 import { moveToBackground } from "./guards/background"
 import { shouldCapModel, type ModelDraft } from "./guards/compaction-cap"
@@ -50,7 +47,8 @@ import {
 } from "./task/instructions"
 import { TaskService, isDiscussionAgent } from "./task/service"
 import { TaskStore, type ResolvedTask } from "./task/store"
-import { registerTaskTools, type TaskToolEditor } from "./task/tools"
+import { registerTaskTools } from "./task/tools"
+import type { TaskToolEditor } from "./tool-registrar"
 
 function registerCompactionCap(ctx: PluginContext, options: CompactionCapOptions): Promise<unknown> {
   if (!options.enabled) return Promise.resolve()
@@ -302,10 +300,6 @@ async function registerTaskWorkflow(
       event.message = denial
       return
     }
-    if (event.action !== PERMISSION_ACTION_SHELL) return
-    if (!event.resources.some((resource) => containsDirectForgeMerge(resource))) return
-    event.effect = PERMISSION_EFFECT_DENY
-    event.message = DIRECT_FORGE_MERGE_DENIAL
   })
 
   await ctx.tool.hook(TOOL_EXECUTE_AFTER_HOOK, async (event) => {

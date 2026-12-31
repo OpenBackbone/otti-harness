@@ -6,7 +6,7 @@ import {
   getOptionalString,
   getRequiredString,
   type TaskToolEditor,
-} from "../task/tools"
+} from "../tool-registrar"
 import { isRecord } from "../validation"
 import type { GroupService, GroupToolContext } from "./service"
 

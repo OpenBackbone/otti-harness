@@ -22,10 +22,10 @@ import {
 import {
   createForge,
   evaluateChecks,
-  normalizeIssueAuthor,
   parseTaskRef,
   type ForgeCallOptions,
 } from "../src/task/forge"
+import { normalizeIssueAuthor } from "../src/validation"
 import {
   TEST_BOT_AUTHOR,
   TEST_FOREIGN_COMMENT_ID,
