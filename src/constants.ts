@@ -41,7 +41,7 @@ export const GROUP_TOOL_DESCRIPTIONS = {
   groupStart:
     "Start the drafted task group in build mode: lock its tasks and enable the editing gate. Build agents only.",
   groupAddTask:
-    "Append one task with a fixed definition of done to the session task group; appended tasks always start pending.",
+    "Append one task with a fixed definition of done to the session task group; appended tasks always start pending. Call this before starting user-requested scope in a locked group that no open definition of done covers.",
   groupRecordPrMerged:
     "Record that a pr-delivery task's pull request has merged; a pr-delivery task cannot request finish or be approved until this is recorded.",
   groupRequestFinish:
@@ -53,7 +53,7 @@ export const GROUP_TOOL_DESCRIPTIONS = {
   groupDecideReplan:
     "Record the owner's replan decision relayed verbatim: close-group finishes the group with open tasks abandoned, deny clears the request and the group continues locked.",
   groupSetManualMerge:
-    "Relay the owner's /manual instruction: when enabled the human merges PRs and the root agent must not; only call this on the owner's explicit instruction.",
+    "Relay the owner's manual-merge instruction, given in plain language and relayed only through this tool: when enabled the human merges PRs and the root agent must not; only call this on the owner's explicit instruction.",
   groupNote: "Append a durable note to the session Context so it survives compaction.",
   groupStatus: "Show the session Context summary: task group, task states, definitions of done, notes, and next step.",
 } as const

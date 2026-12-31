@@ -324,7 +324,7 @@ export class GroupService {
     })
   }
 
-  /** Relays the owner's /manual instruction: while on, the human merges PRs and the root agent must not. */
+  /** Relays the owner's manual-merge instruction: while on, the human merges PRs and the root agent must not. */
   async setManualMerge(input: { enabled: boolean }, context: GroupToolContext): Promise<string> {
     await this.assertBuildMode(context, "recording manual merge")
     return this.updateContext(context, async (loaded) => {
@@ -333,7 +333,7 @@ export class GroupService {
       return {
         context: applyContextGroup(loaded.context, updated, this.now()),
         report: input.enabled
-          ? `Manual merge on for task group '${group.title}' (owner /manual): the human merges pull requests; do not merge them yourself.`
+          ? `Manual merge on for task group '${group.title}' (owner manual-merge instruction): the human merges pull requests; do not merge them yourself.`
           : `Manual merge off for task group '${group.title}': you may merge pull requests the pr reviewer approved.`,
       }
     })

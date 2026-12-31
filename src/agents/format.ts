@@ -44,9 +44,9 @@ function formatGroupNextStep(group: TaskGroup | undefined): string {
   )
   if (pendingPrDelivery) {
     const mergeActor = group.manualMerge
-      ? "the human merges (/manual on); do not merge it yourself"
+      ? "the human merges (manual merge on); do not merge it yourself"
       : "merge it yourself after approval"
-    return `implement ${pendingPrDelivery.id}, open its PR, and have a pr reviewer (separate session) post its Auto-Review; ${mergeActor}, then record the PR merged and request finish`
+    return `implement ${pendingPrDelivery.id}, open its PR, and have a separate pr reviewer post its Auto-Review on the exact head before asking for a merge; ${mergeActor}, then record the PR merged and request finish`
   }
   return "implement the pending task until its definition of done is met, then request finish; only the task reviewer closes tasks"
 }
