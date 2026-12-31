@@ -77,7 +77,7 @@ describe("plugin options", () => {
       },
     })
     expect(options.codingRules).toEqual({ enabled: true })
-    expect(options.reviewers).toEqual({ agents: {}, providerFamilies: {} })
+    expect(options.reviewers).toEqual({ agents: {}, prReviewerAgents: {}, providerFamilies: {} })
     expect(options.binaries).toEqual({ git: "git", gh: "gh", gt: "gt" })
     expect(parseIdentityPluginOptions({}).identity).toEqual({
       enabled: true,
@@ -139,6 +139,7 @@ describe("plugin options", () => {
       codingRules: { enabled: false },
       reviewers: {
         agents: { "reviewer-astra": "openai" },
+        prReviewerAgents: { "reviewer-pr-astra": "openai" },
         providerFamilies: { "opencode-go": "deepseek" },
       },
       binaries: { git: "/usr/bin/git", gh: "/usr/bin/gh", gt: "/usr/bin/gt" },
@@ -154,6 +155,7 @@ describe("plugin options", () => {
     expect(options.guards.loopGuard.verdictLog.enabled).toBe(true)
     expect(options.codingRules.enabled).toBe(false)
     expect(options.reviewers.agents["reviewer-astra"]).toBe("openai")
+    expect(options.reviewers.prReviewerAgents["reviewer-pr-astra"]).toBe("openai")
     expect(options.binaries.gh).toBe("/usr/bin/gh")
     expect(parseIdentityPluginOptions({ identity: TEST_CUSTOM_IDENTITY_OPTIONS }).identity).toEqual(
       TEST_CUSTOM_IDENTITY_OPTIONS,

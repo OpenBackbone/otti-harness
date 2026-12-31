@@ -1,4 +1,6 @@
 import {
+  GROUP_REPLAN_DECISION_CLOSE_GROUP,
+  GROUP_REPLAN_DECISIONS,
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
   GROUP_TOOL_NAMES,
@@ -24,10 +26,15 @@ import {
   applyGroupTaskReview,
   copyTaskGroup,
   createTaskGroup,
+  decideGroupReplan,
+  markGroupTaskPrMerged,
+  requestGroupReplan,
   requestGroupTaskFinish,
+  setGroupManualMerge,
   startTaskGroup,
   type CreateGroupTaskInput,
   type CreateTaskGroupInput,
+  type GroupReplanDecision,
   type GroupTaskReview,
   type TaskGroup,
 } from "./group"
@@ -50,6 +57,8 @@ export interface GroupServiceDeps {
   store: ContextStore
   discussionAgents: readonly string[]
   reviewerAgents: Readonly<Record<string, string>>
+  /** Maps a pr-reviewer agent ID to its fallback model family; pr reviewers approve PRs and never close tasks. */
+  prReviewerAgents?: Readonly<Record<string, string>>
   getParentSessionID?: (sessionID: string) => Promise<string | undefined>
   getSessionAgent?: (sessionID: string) => Promise<string | undefined>
   getSessionFamily?: (sessionID: string) => Promise<string | undefined>
@@ -63,6 +72,17 @@ export interface GroupReviewInput {
   taskID: string
   verdict: string
   findings?: string
+}
+
+/** Input for recording that a pr-delivery task's pull request merged. */
+export interface GroupRecordPrMergedInput {
+  taskID: string
+  prRef?: string
+}
+
+/** Input for recording the owner's replan decision relayed verbatim by the root agent. */
+export interface GroupDecideReplanInput {
+  decision: string
 }
 
 /** One Context loaded for writing, with the session that owns it. */
@@ -185,7 +205,7 @@ export class GroupService {
       const applied = applyContextGroup(loaded.context, started, this.now())
       return {
         context: worktreePath ? { ...applied, worktreePath } : applied,
-        report: `Started task group '${group.title}'; its tasks are locked with fixed definitions of done.${worktreePath ? ` Worktree: ${worktreePath}.` : ""}`,
+        report: `Started task group '${group.title}'; its tasks are locked with fixed definitions of done.${worktreePath ? ` Worktree: ${worktreePath}.` : ""} Post the Auto-Plan comment on the linked issue before any merge; pr-delivery tasks close only after their PR merged.`,
       }
     })
   }
@@ -227,7 +247,7 @@ export class GroupService {
       throw new HarnessError(`unknown group task verdict: ${input.verdict}`)
     }
     const verdict = input.verdict
-    const role = resolveSubagentRole(context.agent, this.deps.reviewerAgents)
+    const role = resolveSubagentRole(context.agent, this.deps.reviewerAgents, this.deps.prReviewerAgents ?? {})
     if (role !== SUBAGENT_ROLE_REVIEWER) {
       throw new HarnessError(
         `agent '${context.agent}' has role '${role ?? "none"}'; only a reviewer may adjudicate group tasks`,
@@ -254,6 +274,68 @@ export class GroupService {
         report += " Findings saved as a Context note."
       }
       return { context: next, report }
+    })
+  }
+
+  /** Records a delivery PR as merged so its task may request finish and be approved. */
+  async recordPrMerged(input: GroupRecordPrMergedInput, context: GroupToolContext): Promise<string> {
+    await this.assertBuildMode(context, "recording a merged PR")
+    return this.updateContext(context, async (loaded) => {
+      const group = this.requireGroup(loaded.context)
+      const merged = markGroupTaskPrMerged(group, input.taskID, { prRef: input.prRef }, this.now())
+      const task = merged.tasks.find((candidate) => candidate.id === input.taskID)
+      return {
+        context: applyContextGroup(loaded.context, merged, this.now()),
+        report: `Recorded PR ${task?.prRef ?? "(unrecorded reference)"} merged for task ${input.taskID}; it may now request finish.`,
+      }
+    })
+  }
+
+  /** Reports a needed replan to the owner; edits and task progress stay blocked until the owner decides. */
+  async requestReplan(input: { reason: string }, context: GroupToolContext): Promise<string> {
+    await this.assertBuildMode(context, "requesting a replan")
+    return this.updateContext(context, async (loaded) => {
+      const group = this.requireGroup(loaded.context)
+      const requested = requestGroupReplan(group, input.reason, this.now())
+      return {
+        context: applyContextGroup(loaded.context, requested, this.now()),
+        report: `Replan requested for task group '${group.title}': ${requested.replanRequest?.reason}. Report this to the owner and wait for their permit; record it with ${fullToolName(GROUP_TOOL_NAMES.groupDecideReplan)} before editing or progressing tasks.`,
+      }
+    })
+  }
+
+  /** Records the owner's replan decision relayed verbatim: close the group abandoned, or deny and continue. */
+  async decideReplan(input: GroupDecideReplanInput, context: GroupToolContext): Promise<string> {
+    await this.assertBuildMode(context, "recording a replan decision")
+    if (!(GROUP_REPLAN_DECISIONS as readonly string[]).includes(input.decision)) {
+      throw new HarnessError(`unknown replan decision: ${input.decision}`)
+    }
+    const decision = input.decision as GroupReplanDecision
+    return this.updateContext(context, async (loaded) => {
+      const group = this.requireGroup(loaded.context)
+      const decided = decideGroupReplan(group, decision, this.now())
+      return {
+        context: applyContextGroup(loaded.context, decided, this.now()),
+        report:
+          decision === GROUP_REPLAN_DECISION_CLOSE_GROUP
+            ? `Closed task group '${group.title}' per the owner's replan permit; its open tasks are abandoned. Draft a revised group if the owner wants a revision.`
+            : `Owner denied the replan for task group '${group.title}'; the group continues locked.`,
+      }
+    })
+  }
+
+  /** Relays the owner's /manual instruction: while on, the human merges PRs and the root agent must not. */
+  async setManualMerge(input: { enabled: boolean }, context: GroupToolContext): Promise<string> {
+    await this.assertBuildMode(context, "recording manual merge")
+    return this.updateContext(context, async (loaded) => {
+      const group = this.requireGroup(loaded.context)
+      const updated = setGroupManualMerge(group, input.enabled, this.now())
+      return {
+        context: applyContextGroup(loaded.context, updated, this.now()),
+        report: input.enabled
+          ? `Manual merge on for task group '${group.title}' (owner /manual): the human merges pull requests; do not merge them yourself.`
+          : `Manual merge off for task group '${group.title}': you may merge pull requests the pr reviewer approved.`,
+      }
     })
   }
 

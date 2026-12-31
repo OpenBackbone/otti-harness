@@ -191,6 +191,9 @@ export const TEST_GROUP_TASK_ID_3 = "T3";
 export const TEST_UNKNOWN_GROUP_TASK_ID = "T99";
 export const TEST_TODO_ID_1 = "T1";
 export const TEST_TODO_ID_2 = "T2";
+export const TEST_PR_REVIEWER_AGENT = "reviewer-pr-astra";
+export const TEST_PR_REFERENCE = "acme/widget#7";
+export const TEST_REPLAN_REASON = "The widget scope changed with the new spec";
 export const TEST_SECOND_PR_NUMBER = 8;
 export const TEST_SECOND_PR_KEY = `${TEST_REPO_LABEL}#${TEST_SECOND_PR_NUMBER}`;
 /** Shared issue-comment fixtures for forge adapter tests. */

@@ -1,12 +1,17 @@
 import { describe, expect, test } from "bun:test"
 import {
   DEFAULT_DISCUSSION_AGENTS,
+  GROUP_REPLAN_DECISION_CLOSE_GROUP,
+  GROUP_REPLAN_DECISION_DENY,
   GROUP_STATE_DRAFT,
+  GROUP_STATE_FINISHED,
   GROUP_STATE_LOCKED,
+  GROUP_TASK_KIND_PR_DELIVERY,
   GROUP_TASK_STATE_CLOSED,
   GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
   GROUP_TOOL_NAMES,
+  SUBAGENT_ROLE_PR_REVIEWER,
     SUBAGENT_ROLE_WORKER,
   VERDICT_APPROVE,
   VERDICT_CHANGES,
@@ -25,6 +30,9 @@ import {
   TEST_GROUP_TASK_TITLE,
   TEST_GROUP_TITLE,
   TEST_NOW,
+  TEST_PR_REFERENCE,
+  TEST_PR_REVIEWER_AGENT,
+  TEST_REPLAN_REASON,
   TEST_REVIEWER_AGENT,
   TEST_SESSION_ID,
   TEST_SESSION_ID_B,
@@ -55,6 +63,7 @@ function buildService(families: Record<string, string> = {}, agents: Record<stri
     store,
     discussionAgents: DEFAULT_DISCUSSION_AGENTS,
     reviewerAgents: { [TEST_REVIEWER_AGENT]: TEST_FAMILY_B },
+    prReviewerAgents: { [TEST_PR_REVIEWER_AGENT]: TEST_FAMILY_B },
     getParentSessionID: async (id) => parents[id],
     getSessionAgent: async (id) => sessionAgents[id],
     getSessionFamily: async (id) => families[id],
@@ -284,6 +293,79 @@ describe("group service ancestry mode gate", () => {
   })
 })
 
+describe("group service delivery kinds, replan, and manual merge", () => {
+  test("closes a pr-delivery task only after its PR merged is recorded, and never via the pr reviewer", async () => {
+    const { service, store } = buildService(standardFamilies())
+    await service.draftGroup(
+      {
+        title: TEST_GROUP_TITLE,
+        tasks: [
+          {
+            title: TEST_GROUP_TASK_TITLE,
+            definitionOfDone: TEST_DEFINITION_OF_DONE,
+            kind: GROUP_TASK_KIND_PR_DELIVERY,
+            prRef: TEST_PR_REFERENCE,
+          },
+        ],
+      },
+      BUILD_CONTEXT,
+    )
+    await service.startGroup(BUILD_CONTEXT)
+    await expect(service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)).rejects.toThrow("has not merged")
+    await expect(
+      service.recordPrMerged({ taskID: TEST_TODO_ID_1, prRef: TEST_PR_REFERENCE }, PLAN_CONTEXT),
+    ).rejects.toThrow("requires build mode")
+    const mergedReport = await service.recordPrMerged({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
+    expect(mergedReport).toContain("may now request finish")
+    await service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
+    const prReviewerContext = { sessionID: TEST_CHILD_SESSION_ID, agent: TEST_PR_REVIEWER_AGENT }
+    await expect(
+      service.reviewTask({ taskID: TEST_TODO_ID_1, verdict: VERDICT_APPROVE }, prReviewerContext),
+    ).rejects.toThrow(`has role '${SUBAGENT_ROLE_PR_REVIEWER}'; only a reviewer may adjudicate`)
+    await service.reviewTask({ taskID: TEST_TODO_ID_1, verdict: VERDICT_APPROVE }, REVIEWER_CONTEXT)
+    const stored = await store.load(TEST_SESSION_ID)
+    expect(stored?.group?.tasks[0]?.state).toBe(GROUP_TASK_STATE_CLOSED)
+    expect(stored?.group?.tasks[0]?.prMerged).toBe(true)
+    expect(stored?.group?.state).toBe(GROUP_STATE_FINISHED)
+  })
+
+  test("blocks progress during an owner replan, resumes on deny, and closes abandoned on permit", async () => {
+    const { service, store } = buildService(standardFamilies())
+    await draftStandardGroup(service)
+    await service.startGroup(BUILD_CONTEXT)
+    const report = await service.requestReplan({ reason: TEST_REPLAN_REASON }, BUILD_CONTEXT)
+    expect(report).toContain("Report this to the owner")
+    await expect(service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)).rejects.toThrow(
+      "awaits the owner's replan decision",
+    )
+    await expect(service.decideReplan({ decision: "maybe" }, BUILD_CONTEXT)).rejects.toThrow("unknown replan decision: maybe")
+    const denied = await service.decideReplan({ decision: GROUP_REPLAN_DECISION_DENY }, BUILD_CONTEXT)
+    expect(denied).toContain("continues locked")
+    await service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
+    expect((await store.load(TEST_SESSION_ID))?.group?.tasks[0]?.state).toBe(GROUP_TASK_STATE_VERIFYING)
+    await service.requestReplan({ reason: TEST_REPLAN_REASON }, BUILD_CONTEXT)
+    const closed = await service.decideReplan({ decision: GROUP_REPLAN_DECISION_CLOSE_GROUP }, BUILD_CONTEXT)
+    expect(closed).toContain("open tasks are abandoned")
+    const stored = await store.load(TEST_SESSION_ID)
+    expect(stored?.group?.state).toBe(GROUP_STATE_FINISHED)
+    expect(stored?.group?.closedViaOwnerReplan).toBe(true)
+    expect(stored?.group?.manualMerge).toBe(false)
+  })
+
+  test("records the owner manual merge relay in build mode only", async () => {
+    const { service, store } = buildService()
+    await draftStandardGroup(service)
+    await service.startGroup(BUILD_CONTEXT)
+    await expect(service.setManualMerge({ enabled: true }, PLAN_CONTEXT)).rejects.toThrow("requires build mode")
+    const report = await service.setManualMerge({ enabled: true }, BUILD_CONTEXT)
+    expect(report).toContain("the human merges pull requests; do not merge them yourself")
+    expect((await store.load(TEST_SESSION_ID))?.group?.manualMerge).toBe(true)
+    const off = await service.setManualMerge({ enabled: false }, BUILD_CONTEXT)
+    expect(off).toContain("Manual merge off")
+    expect((await store.load(TEST_SESSION_ID))?.group?.manualMerge).toBe(false)
+  })
+})
+
 describe("otti-agents entrypoint", () => {
   test("registers the group tools and drafts a group through the tool surface", async () => {
     const fake = createFakeContext({ sessions: { [TEST_SESSION_ID]: { agent: "build" } } })
@@ -291,6 +373,10 @@ describe("otti-agents entrypoint", () => {
     const draftTool = fake.tools.get(fullToolName(GROUP_TOOL_NAMES.groupDraft))
     expect(draftTool).toBeDefined()
     expect(fake.tools.has(fullToolName(GROUP_TOOL_NAMES.groupReview))).toBe(true)
+    expect(fake.tools.has(fullToolName(GROUP_TOOL_NAMES.groupRecordPrMerged))).toBe(true)
+    expect(fake.tools.has(fullToolName(GROUP_TOOL_NAMES.groupRequestReplan))).toBe(true)
+    expect(fake.tools.has(fullToolName(GROUP_TOOL_NAMES.groupDecideReplan))).toBe(true)
+    expect(fake.tools.has(fullToolName(GROUP_TOOL_NAMES.groupSetManualMerge))).toBe(true)
     const result = (await draftTool!.execute(
       {
         title: TEST_GROUP_TITLE,

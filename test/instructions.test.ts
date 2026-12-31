@@ -6,6 +6,7 @@ import {
   CODING_RULES_RUST_RELATIVE_PATH,
   CODING_RULES_PROMPT_RELATIVE_PATH,
   SUBAGENT_ROLE_ERRAND_RUNNER,
+  SUBAGENT_ROLE_PR_REVIEWER,
   SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
   TOOL_NAMES,
@@ -15,6 +16,7 @@ import { formatSubagentBrief, loadCodingRulesInstructions, resolveSubagentRole }
 import {
   TEST_FAMILY_B,
   TEST_IMPLEMENTER_AGENT,
+  TEST_PR_REVIEWER_AGENT,
   TEST_REVIEWER_AGENT,
   TEST_TASK_REF,
   TEST_TEMP_PREFIX,
@@ -57,22 +59,34 @@ describe("resolveSubagentRole", () => {
     expect(resolveSubagentRole(SUBAGENT_ROLE_WORKER, {})).toBe(SUBAGENT_ROLE_WORKER)
     expect(resolveSubagentRole(SUBAGENT_ROLE_ERRAND_RUNNER, {})).toBe(SUBAGENT_ROLE_ERRAND_RUNNER)
     expect(resolveSubagentRole(SUBAGENT_ROLE_REVIEWER, {})).toBe(SUBAGENT_ROLE_REVIEWER)
+    expect(resolveSubagentRole(SUBAGENT_ROLE_PR_REVIEWER, {})).toBe(SUBAGENT_ROLE_PR_REVIEWER)
     expect(resolveSubagentRole(TEST_REVIEWER_AGENT, configured)).toBe(SUBAGENT_ROLE_REVIEWER)
     expect(resolveSubagentRole(TEST_IMPLEMENTER_AGENT, configured)).toBeUndefined()
     expect(resolveSubagentRole("plan", configured)).toBeUndefined()
+  })
+
+  test("resolves configured pr reviewer agents distinctly from task reviewers", () => {
+    const prConfigured = { [TEST_PR_REVIEWER_AGENT]: TEST_FAMILY_B }
+    expect(resolveSubagentRole(TEST_PR_REVIEWER_AGENT, {}, prConfigured)).toBe(SUBAGENT_ROLE_PR_REVIEWER)
+    expect(resolveSubagentRole(TEST_PR_REVIEWER_AGENT, {})).toBeUndefined()
+    const both = { [TEST_PR_REVIEWER_AGENT]: TEST_FAMILY_B }
+    expect(resolveSubagentRole(TEST_PR_REVIEWER_AGENT, both, prConfigured)).toBe(SUBAGENT_ROLE_REVIEWER)
   })
 })
 
 describe("formatSubagentBrief", () => {
   const taskLine = `Task: ${TEST_TASK_REF} (branch main); worktrees: ${TEST_WORKTREE_PATH}.`
 
-  test("briefs the reviewer with status-first checks and the review tool", () => {
-    const brief = formatSubagentBrief(SUBAGENT_ROLE_REVIEWER, { taskLine })
+  test("briefs the pr reviewer with status-first checks and the Auto-Review comment post", () => {
+    const brief = formatSubagentBrief(SUBAGENT_ROLE_PR_REVIEWER, { taskLine })
     expect(brief).toContain(TEST_TASK_REF)
     expect(brief).toContain(fullToolName(TOOL_NAMES.taskStatus))
     expect(brief).toContain("Return CHANGES")
-    expect(brief).toContain(fullToolName(TOOL_NAMES.taskReview))
-    expect(brief).toContain("Do not edit files, commit, push, or contact servers.")
+    expect(brief).toContain("Auto-Review: <full head SHA>")
+    expect(brief).toContain("gt pr comment")
+    expect(brief).toContain("close no task")
+    expect(brief).not.toContain("{reviewTool}")
+    expect(brief).not.toContain(fullToolName(TOOL_NAMES.taskReview))
   })
 
   test("briefs the worker with edit scope and no-commit rules", () => {

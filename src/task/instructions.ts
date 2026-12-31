@@ -10,6 +10,7 @@ import {
   NOTE_SEPARATOR,
   REVIEWER_BRIEF_RELATIVE_PATH,
   SUBAGENT_ROLE_ERRAND_RUNNER,
+  SUBAGENT_ROLE_PR_REVIEWER,
   SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
   TOOL_NAMES,
@@ -24,6 +25,7 @@ export { getPluginRoot } from "../plugin-root"
 /** Recognized subagent roles that receive harness-injected briefs. */
 export type SubagentRole =
   | typeof SUBAGENT_ROLE_REVIEWER
+  | typeof SUBAGENT_ROLE_PR_REVIEWER
   | typeof SUBAGENT_ROLE_WORKER
   | typeof SUBAGENT_ROLE_ERRAND_RUNNER
 
@@ -32,6 +34,7 @@ const STATUS_TOOL_PLACEHOLDER = "{statusTool}"
 const REVIEW_TOOL_PLACEHOLDER = "{reviewTool}"
 const BRIEF_ASSETS: Record<SubagentRole, string> = {
   [SUBAGENT_ROLE_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
+  [SUBAGENT_ROLE_PR_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_WORKER]: WORKER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_ERRAND_RUNNER]: ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
 }
@@ -46,21 +49,28 @@ export function formatSubagentBrief(role: SubagentRole, overrides?: { taskLine?:
     .replaceAll(REVIEW_TOOL_PLACEHOLDER, overrides?.reviewTool ?? fullToolName(TOOL_NAMES.taskReview))
 }
 
-/** Resolves an agent identifier to a known subagent role, if any. */
+/**
+ * Resolves an agent identifier to a known subagent role, if any. A configured task
+ * reviewer wins over the pr-reviewer map when an agent appears in both.
+ */
 export function resolveSubagentRole(
   agent: string,
   configuredReviewerAgents: Readonly<Record<string, string>>,
+  configuredPrReviewerAgents: Readonly<Record<string, string>> = {},
 ): SubagentRole | undefined {
   switch (agent) {
     case SUBAGENT_ROLE_WORKER:
       return SUBAGENT_ROLE_WORKER
     case SUBAGENT_ROLE_ERRAND_RUNNER:
       return SUBAGENT_ROLE_ERRAND_RUNNER
+    case SUBAGENT_ROLE_PR_REVIEWER:
+      return SUBAGENT_ROLE_PR_REVIEWER
     case SUBAGENT_ROLE_REVIEWER:
       return SUBAGENT_ROLE_REVIEWER
   }
-  return Object.prototype.hasOwnProperty.call(configuredReviewerAgents, agent)
-    ? SUBAGENT_ROLE_REVIEWER
+  if (Object.prototype.hasOwnProperty.call(configuredReviewerAgents, agent)) return SUBAGENT_ROLE_REVIEWER
+  return Object.prototype.hasOwnProperty.call(configuredPrReviewerAgents, agent)
+    ? SUBAGENT_ROLE_PR_REVIEWER
     : undefined
 }
 

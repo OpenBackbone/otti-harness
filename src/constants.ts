@@ -24,8 +24,12 @@ export const GROUP_TOOL_NAMES = {
   groupDraft: "group_draft",
   groupStart: "group_start",
   groupAddTask: "group_add_task",
+  groupRecordPrMerged: "group_record_pr_merged",
   groupRequestFinish: "group_request_finish",
   groupReview: "group_review",
+  groupRequestReplan: "group_request_replan",
+  groupDecideReplan: "group_decide_replan",
+  groupSetManualMerge: "group_set_manual_merge",
   groupNote: "group_note",
   groupStatus: "group_status",
 } as const
@@ -38,10 +42,18 @@ export const GROUP_TOOL_DESCRIPTIONS = {
     "Start the drafted task group in build mode: lock its tasks and enable the editing gate. Build agents only.",
   groupAddTask:
     "Append one task with a fixed definition of done to the session task group; appended tasks always start pending.",
+  groupRecordPrMerged:
+    "Record that a pr-delivery task's pull request has merged; a pr-delivery task cannot request finish or be approved until this is recorded.",
   groupRequestFinish:
-    "Mark a pending task verifying once its definition of done is met; only an independent reviewer may close it.",
+    "Mark a pending task verifying once its definition of done is met; pr-delivery tasks only after their PR merged. Only an independent task reviewer may close it.",
   groupReview:
-    "Record the reviewer verdict for a verifying task and close or send it back. Reviewer subagents from a different model family only.",
+    "Record the task reviewer verdict for a verifying task and close or send it back. Task reviewer subagents from a different model family only; this never approves a pull request.",
+  groupRequestReplan:
+    "Report that the locked task group needs a replan and stop: the owner must permit closing or revising the group before any further edits.",
+  groupDecideReplan:
+    "Record the owner's replan decision relayed verbatim: close-group finishes the group with open tasks abandoned, deny clears the request and the group continues locked.",
+  groupSetManualMerge:
+    "Relay the owner's /manual instruction: when enabled the human merges PRs and the root agent must not; only call this on the owner's explicit instruction.",
   groupNote: "Append a durable note to the session Context so it survives compaction.",
   groupStatus: "Show the session Context summary: task group, task states, definitions of done, notes, and next step.",
 } as const
@@ -102,8 +114,19 @@ export const GROUP_TASK_STATES = [
   GROUP_TASK_STATE_CLOSED,
 ] as const
 
+/** How a group task is delivered: through a merged pull request, or as a direct operation result. */
+export const GROUP_TASK_KIND_PR_DELIVERY = "pr-delivery"
+export const GROUP_TASK_KIND_OPERATION = "operation"
+export const GROUP_TASK_KINDS = [GROUP_TASK_KIND_PR_DELIVERY, GROUP_TASK_KIND_OPERATION] as const
+
+/** Owner decisions on a replan request, relayed verbatim by the root agent. */
+export const GROUP_REPLAN_DECISION_CLOSE_GROUP = "close-group"
+export const GROUP_REPLAN_DECISION_DENY = "deny"
+export const GROUP_REPLAN_DECISIONS = [GROUP_REPLAN_DECISION_CLOSE_GROUP, GROUP_REPLAN_DECISION_DENY] as const
+
 /** Subagent roles recognized when injecting harness briefs. */
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
+export const SUBAGENT_ROLE_PR_REVIEWER = "pr-reviewer"
 export const SUBAGENT_ROLE_WORKER = "worker"
 export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
 
@@ -512,6 +535,7 @@ export const HOME_DIRECTORY_PREFIX = "~/"
 export const BEHAVIOUR_GUIDELINES_RELATIVE_PATH = "src/agents/prompts/behaviour-guidelines.md"
 export const CODING_RULES_PROMPT_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
 export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
+/** Brief for the pr-reviewer role, which posts the Auto-Review verdict on the pull request itself. */
 export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
 export const WORKER_BRIEF_RELATIVE_PATH = "src/task/prompts/worker.md"
 export const ERRAND_RUNNER_BRIEF_RELATIVE_PATH = "src/task/prompts/errand-runner.md"

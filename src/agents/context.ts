@@ -1,5 +1,7 @@
 import {
   GROUP_STATES,
+  GROUP_TASK_KIND_OPERATION,
+  GROUP_TASK_KINDS,
   GROUP_TASK_STATES,
   STORAGE_KEY_CONTEXT,
 } from "../constants"
@@ -16,7 +18,9 @@ import {
   assertGroupInvariants,
   assertGroupSuccessor,
   copyTaskGroup,
+  type GroupReplanRequest,
   type GroupTask,
+  type GroupTaskKind,
   type GroupTaskState,
   type GroupState,
   type TaskGroup,
@@ -80,6 +84,13 @@ function parseContextNotes(value: unknown): ContextNote[] {
   return parseStoredNotes(value, INVALID_PREFIX)
 }
 
+/** Parses an optional stored boolean; a missing field reads as the fallback so older snapshots still load. */
+function parseStoredBoolean(value: unknown, field: string, fallback: boolean): boolean {
+  if (value === undefined) return fallback
+  if (typeof value !== "boolean") throw new HarnessError(`${INVALID_PREFIX}: ${field}`)
+  return value
+}
+
 /** Parses one stored group task, requiring its fixed definition of done. */
 function parseStoredGroupTask(value: unknown, field: string): GroupTask {
   if (!isRecord(value)) throw new HarnessError(`${INVALID_PREFIX}: ${field}`)
@@ -91,12 +102,33 @@ function parseStoredGroupTask(value: unknown, field: string): GroupTask {
     value.implementerFamily === undefined
       ? undefined
       : requireStoredString(value.implementerFamily, INVALID_PREFIX, `${field}.implementerFamily`)
+  const kind =
+    value.kind === undefined
+      ? GROUP_TASK_KIND_OPERATION
+      : requireStoredString(value.kind, INVALID_PREFIX, `${field}.kind`)
+  if (!(GROUP_TASK_KINDS as readonly string[]).includes(kind)) {
+    throw new HarnessError(`${INVALID_PREFIX}: ${field}.kind`)
+  }
+  const prRef =
+    value.prRef === undefined ? undefined : requireStoredString(value.prRef, INVALID_PREFIX, `${field}.prRef`)
   return {
     id: requireStoredString(value.id, INVALID_PREFIX, `${field}.id`),
     title: requireStoredString(value.title, INVALID_PREFIX, `${field}.title`),
     definitionOfDone: requireStoredString(value.definitionOfDone, INVALID_PREFIX, `${field}.definitionOfDone`),
     state: state as GroupTaskState,
+    kind: kind as GroupTaskKind,
+    prMerged: parseStoredBoolean(value.prMerged, `${field}.prMerged`, false),
+    ...(prRef !== undefined ? { prRef } : {}),
     ...(implementerFamily ? { implementerFamily } : {}),
+  }
+}
+
+/** Parses the stored replan request inside a task group. */
+function parseStoredReplanRequest(value: unknown): GroupReplanRequest {
+  if (!isRecord(value)) throw new HarnessError(`${INVALID_PREFIX}: group.replanRequest`)
+  return {
+    reason: requireStoredString(value.reason, INVALID_PREFIX, "group.replanRequest.reason"),
+    requestedAt: requireStoredString(value.requestedAt, INVALID_PREFIX, "group.replanRequest.requestedAt"),
   }
 }
 
@@ -111,10 +143,17 @@ function parseStoredTaskGroup(value: unknown): TaskGroup {
     throw new HarnessError(`${INVALID_PREFIX}: group.tasks must be a non-empty list`)
   }
   const tasks = value.tasks.map((item, index) => parseStoredGroupTask(item, `group.tasks[${index}]`))
+  const replanRequest =
+    value.replanRequest === undefined
+      ? undefined
+      : parseStoredReplanRequest(value.replanRequest)
   const group: TaskGroup = {
     title: requireStoredString(value.title, INVALID_PREFIX, "group.title"),
     state: state as GroupState,
     tasks,
+    manualMerge: parseStoredBoolean(value.manualMerge, "group.manualMerge", false),
+    closedViaOwnerReplan: parseStoredBoolean(value.closedViaOwnerReplan, "group.closedViaOwnerReplan", false),
+    ...(replanRequest ? { replanRequest } : {}),
     createdAt: requireStoredString(value.createdAt, INVALID_PREFIX, "group.createdAt"),
     updatedAt: requireStoredString(value.updatedAt, INVALID_PREFIX, "group.updatedAt"),
   }
