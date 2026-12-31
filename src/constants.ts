@@ -616,6 +616,7 @@ export const DEFAULT_LOOP_GUARD_RETENTION_DAYS = 30
 export const VERDICT_FILE_PREFIX = "verdicts-"
 export const VERDICT_FILE_SUFFIX = ".jsonl"
 export const LINE_SEPARATOR = "\n"
+export const LIST_BULLET_PREFIX = "-"
 export const ISO_DATE_LENGTH = 10
 export const UTC_DAY_START = "T00:00:00Z"
 export const MILLISECONDS_PER_DAY = 86_400_000

@@ -6,6 +6,7 @@ import {
   ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
   FILE_ENCODING,
   LINE_SEPARATOR,
+  LIST_BULLET_PREFIX,
   NOTE_SEPARATOR,
   REVIEWER_BRIEF_RELATIVE_PATH,
   STAGE_APPROVED,
@@ -26,7 +27,6 @@ import { getNextStep, hasPendingStubTodos, type TaskState } from "./workflow"
 export { getPluginRoot } from "../plugin-root"
 
 const TRUNCATION_HEADING = "Deterministic task-state compaction (harness-generated; no model summary)."
-const TODO_LINE_PREFIX = "-"
 const STUB_TODO_BADGE = "[stub]"
 
 /** Recognized subagent roles that receive harness-injected briefs. */
@@ -67,7 +67,7 @@ function formatTodoStatusLines(state: TaskState): string[] {
   }
   for (const todo of state.todos ?? []) {
     const badge = todo.kind === TODO_KIND_STUB ? ` ${STUB_TODO_BADGE}` : ""
-    lines.push(`${TODO_LINE_PREFIX} [${todo.status}] ${todo.id} ${todo.title}${badge}`)
+    lines.push(`${LIST_BULLET_PREFIX} [${todo.status}] ${todo.id} ${todo.title}${badge}`)
   }
   return lines
 }
@@ -197,26 +197,26 @@ export function formatTruncationContext(
     const badge = todo.kind === TODO_KIND_STUB ? ` ${STUB_TODO_BADGE}` : ""
     const evidence = todo.evidence ? ` evidence: ${todo.evidence}` : ""
     const blockedBy = todo.blockedBy ? ` blockedBy: ${todo.blockedBy}` : ""
-    lines.push(`${TODO_LINE_PREFIX} [${todo.status}] ${todo.id} ${todo.title}${badge}${evidence}${blockedBy}`)
+    lines.push(`${LIST_BULLET_PREFIX} [${todo.status}] ${todo.id} ${todo.title}${badge}${evidence}${blockedBy}`)
   }
   if ((state.notes ?? []).length > 0) {
     lines.push("Notes:")
-    for (const note of state.notes ?? []) lines.push(`${TODO_LINE_PREFIX} ${note.at}: ${note.text}`)
+    for (const note of state.notes ?? []) lines.push(`${LIST_BULLET_PREFIX} ${note.at}: ${note.text}`)
   }
   lines.push("Pull requests:")
-  if (state.pullRequests.length === 0) lines.push(`${TODO_LINE_PREFIX} none`)
+  if (state.pullRequests.length === 0) lines.push(`${LIST_BULLET_PREFIX} none`)
   for (const pr of state.pullRequests) {
     const review = pr.review
       ? `${pr.review.verdict} by ${pr.review.reviewer} at ${pr.review.sha}`
       : "no review"
     lines.push(
-      `${TODO_LINE_PREFIX} ${pr.repo}#${pr.number} [${pr.forge}, ${pr.state}] head ${pr.headSHA} (${review}) ${pr.url}`,
+      `${LIST_BULLET_PREFIX} ${pr.repo}#${pr.number} [${pr.forge}, ${pr.state}] head ${pr.headSHA} (${review}) ${pr.url}`,
     )
   }
   lines.push("Worktrees:")
-  if (state.worktrees.length === 0) lines.push(`${TODO_LINE_PREFIX} none`)
+  if (state.worktrees.length === 0) lines.push(`${LIST_BULLET_PREFIX} none`)
   for (const worktree of state.worktrees) {
-    lines.push(`${TODO_LINE_PREFIX} ${worktree.repo} at ${worktree.path} (from ${worktree.sourceRepo})`)
+    lines.push(`${LIST_BULLET_PREFIX} ${worktree.repo} at ${worktree.path} (from ${worktree.sourceRepo})`)
   }
   lines.push(`Next: ${getNextStep(state)}`, "Resume from this state; reread the task issue after compaction.")
   return lines.join(LINE_SEPARATOR)

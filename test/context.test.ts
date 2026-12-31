@@ -18,7 +18,7 @@ import {
   type SessionContext,
 } from "../src/agents/context"
 import { addGroupTask, createTaskGroup, startTaskGroup, type GroupTask, type TaskGroup } from "../src/agents/group"
-import { createMapStorage } from "./helpers"
+import { buildLockedGroup, createMapStorage } from "./helpers"
 import {
   TEST_CHILD_SESSION_ID,
   TEST_CONTEXT_NOTE,
@@ -41,23 +41,6 @@ import {
 function createDraftGroup(): TaskGroup {
   return createTaskGroup(
     { title: TEST_GROUP_TITLE, tasks: [{ title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE }] },
-    TEST_NOW,
-  )
-}
-
-/** Builds a locked two-task group for successor tests. */
-function createLockedGroup(): TaskGroup {
-  return startTaskGroup(
-    createTaskGroup(
-      {
-        title: TEST_GROUP_TITLE,
-        tasks: [
-          { title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE },
-          { title: TEST_GROUP_TASK_TITLE_B, definitionOfDone: TEST_DEFINITION_OF_DONE },
-        ],
-      },
-      TEST_NOW,
-    ),
     TEST_NOW,
   )
 }
@@ -119,7 +102,7 @@ describe("session Context", () => {
   })
 
   test("appending a note does not alias the prior group snapshot", () => {
-    const context = applyContextGroup(createSessionContext(TEST_NOW), createLockedGroup(), TEST_NOW)
+    const context = applyContextGroup(createSessionContext(TEST_NOW), buildLockedGroup(), TEST_NOW)
     const noted = appendContextNote(context, TEST_CONTEXT_NOTE, TEST_LATER)
     const mutableTask = context.group!.tasks[0] as { definitionOfDone: string }
     mutableTask.definitionOfDone = "mutated definition"
@@ -140,7 +123,7 @@ describe("session Context", () => {
   })
 
   test("accepts legal successor snapshots and rejects replacement of a locked group", () => {
-    const locked = createLockedGroup()
+    const locked = buildLockedGroup()
     const context = applyContextGroup(createSessionContext(TEST_NOW), locked, TEST_NOW)
     const appended = addGroupTask(
       locked,
@@ -203,7 +186,7 @@ describe("session Context", () => {
       updatedAt: TEST_NOW,
     }
     const context = applyContextGroup(createSessionContext(TEST_NOW), finished, TEST_NOW)
-    expect(() => applyContextGroup(context, createLockedGroup(), TEST_LATER)).toThrow(
+    expect(() => applyContextGroup(context, buildLockedGroup(), TEST_LATER)).toThrow(
       `group task ${TEST_TODO_ID_1} cannot move from ${GROUP_TASK_STATE_CLOSED} to ${GROUP_TASK_STATE_PENDING}`,
     )
     expect(() => applyContextGroup(context, { ...finished, state: GROUP_STATE_LOCKED }, TEST_LATER)).toThrow(

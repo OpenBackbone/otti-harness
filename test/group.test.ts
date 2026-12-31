@@ -36,6 +36,7 @@ import {
   TEST_TODO_ID_2,
   TEST_UNKNOWN_GROUP_TASK_ID,
 } from "./constants"
+import { buildDraftGroup, buildLockedGroup } from "./helpers"
 
 /** Builds an independent reviewer verdict for group lifecycle tests. */
 function reviewerReview(
@@ -48,21 +49,12 @@ function reviewerReview(
 
 /** Builds a drafted two-task group for lifecycle tests. */
 function createDraftGroup(): TaskGroup {
-  return createTaskGroup(
-    {
-      title: TEST_GROUP_TITLE,
-      tasks: [
-        { title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE },
-        { title: TEST_GROUP_TASK_TITLE_B, definitionOfDone: TEST_DEFINITION_OF_DONE },
-      ],
-    },
-    TEST_NOW,
-  )
+  return buildDraftGroup()
 }
 
 /** Builds a locked two-task group for lifecycle tests. */
 function createLockedGroup(): TaskGroup {
-  return startTaskGroup(createDraftGroup(), TEST_NOW)
+  return buildLockedGroup()
 }
 
 /** Builds a locked group whose first task awaits reviewer verification. */
