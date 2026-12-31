@@ -1,14 +1,26 @@
 import type { CommandResult, CommandRunner } from "../src/command"
-import { FORGE_GITHUB, STAGE_PLANNED, fullToolName } from "../src/constants"
+import { FORGE_GITHUB, STAGE_PLANNED, SUBAGENT_ROLE_REVIEWER, fullToolName } from "../src/constants"
+import {
+  createTaskGroup,
+  startTaskGroup,
+  type GroupTaskReview,
+  type TaskGroup,
+} from "../src/agents/group"
 import type { KeyValueStorage } from "../src/storage"
 import { getSessionTaskStorageKey } from "../src/task/store"
 import type { ToolResultValue } from "../src/guards/loop-guard/request"
 import type { TaskState } from "../src/task/workflow"
 import {
   TEST_BRANCH,
+  TEST_DEFINITION_OF_DONE,
   TEST_FAMILY_A,
+  TEST_FAMILY_B,
+  TEST_GROUP_TASK_TITLE,
+  TEST_GROUP_TASK_TITLE_B,
+  TEST_GROUP_TITLE,
   TEST_NOW,
   TEST_REPO_LABEL,
+  TEST_REVIEWER_AGENT,
   TEST_SESSION_ID,
   TEST_SOURCE_REPO,
   TEST_TASK_REF,
@@ -103,6 +115,34 @@ export function duplicateReadExchange(): [ToolExchangeMessage, ToolExchangeMessa
 }
 
 /** Builds a minimal active task state in the planned stage for instruction and plugin tests. */
+/** Builds a drafted two-task group for agents core tests. */
+export function buildDraftGroup(): TaskGroup {
+  return createTaskGroup(
+    {
+      title: TEST_GROUP_TITLE,
+      tasks: [
+        { title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE },
+        { title: TEST_GROUP_TASK_TITLE_B, definitionOfDone: TEST_DEFINITION_OF_DONE },
+      ],
+    },
+    TEST_NOW,
+  )
+}
+
+/** Builds a locked two-task group for agents core tests. */
+export function buildLockedGroup(): TaskGroup {
+  return startTaskGroup(buildDraftGroup(), TEST_NOW)
+}
+
+/** Builds an independent reviewer verdict for group lifecycle tests. */
+export function buildReviewerReview(
+  verdict: GroupTaskReview["verdict"],
+  family = TEST_FAMILY_B,
+  role: string = SUBAGENT_ROLE_REVIEWER,
+): GroupTaskReview {
+  return { agentID: TEST_REVIEWER_AGENT, family, role, verdict }
+}
+
 export function buildTaskState(overrides: Partial<TaskState> = {}): TaskState {
   return {
     taskRef: TEST_TASK_REF,

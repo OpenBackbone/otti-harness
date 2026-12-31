@@ -616,6 +616,7 @@ export const DEFAULT_LOOP_GUARD_RETENTION_DAYS = 30
 export const VERDICT_FILE_PREFIX = "verdicts-"
 export const VERDICT_FILE_SUFFIX = ".jsonl"
 export const LINE_SEPARATOR = "\n"
+export const LIST_BULLET_PREFIX = "-"
 export const ISO_DATE_LENGTH = 10
 export const UTC_DAY_START = "T00:00:00Z"
 export const MILLISECONDS_PER_DAY = 86_400_000
@@ -624,6 +625,7 @@ export const MAX_LOGGED_CALLS = 10_000
 export const HOME_DIRECTORY_PREFIX = "~/"
 
 /** Prompt assets bundled with the plugin and injected by the harness. */
+export const BEHAVIOUR_GUIDELINES_RELATIVE_PATH = "src/agents/prompts/behaviour-guidelines.md"
 export const CODING_RULES_PROMPT_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
 export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
 export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
