@@ -140,6 +140,7 @@ describe("pr reviewer shell classification", () => {
     expect(isForgeReviewShellCommand(`gh pr comment ${TEST_PR_NUMBER} --edit-last --body '${approveBody}'`)).toBe(false)
     expect(isForgeReviewShellCommand(`gt pr comment ${TEST_PR_NUMBER} --edit-last '${approveBody}'`)).toBe(false)
     expect(isForgeReviewShellCommand(`gh pr comment ${TEST_PR_NUMBER} --delete --body '${approveBody}'`)).toBe(false)
+    expect(isForgeReviewShellCommand(`gh pr comment ${TEST_PR_NUMBER} --edit-last=true --body '${approveBody}'`)).toBe(false)
   })
 })
 
