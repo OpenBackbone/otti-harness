@@ -15,7 +15,6 @@ import {
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_SYNC,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
-  DEFAULT_IDLE_GUARD,
   DEFAULT_LOOP_GUARD_CORRECT_AT,
   DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
   DEFAULT_LOOP_GUARD_MESSAGES,
@@ -56,7 +55,6 @@ export interface TaskOptions {
   needsHumanLabels: string[]
   discussionAgents: string[]
   deterministicTruncation: boolean
-  idleGuard: boolean
 }
 
 export interface ReviewersOptions {
@@ -302,7 +300,6 @@ function parseTaskOptions(raw: unknown): TaskOptions {
       "task.deterministicTruncation",
       DEFAULT_DETERMINISTIC_TRUNCATION,
     ),
-    idleGuard: readBoolean(options.idleGuard, "task.idleGuard", DEFAULT_IDLE_GUARD),
   }
   rejectUnknownOptionKeys(options, parsed, "task")
   return parsed

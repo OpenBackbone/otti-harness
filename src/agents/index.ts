@@ -2,13 +2,9 @@ import { Plugin } from "@opencode/plugin"
 import { createBunCommandRunner } from "../command"
 import {
   AGENTS_INSTRUCTION_ENTRY_KEY,
-  DEFAULT_MAX_IDLE_NUDGES,
-  GROUP_STATE_LOCKED,
   GROUP_TASK_KIND_PR_DELIVERY,
-  GROUP_TASK_STATE_CLOSED,
   GROUP_REVIEWER_BRIEF_RELATIVE_PATH,
   GROUP_TOOL_NAMES,
-  IDLE_NUDGE_DESCRIPTION,
   IDENTITY_ROOT_ENV,
   NOTE_SEPARATOR,
   PERMISSION_ACTION_EDIT,
@@ -17,12 +13,10 @@ import {
   PERMISSION_EVALUATE_HOOK,
   PLUGIN_ROOT_ENV,
   SESSION_COMPACTION_HOOK,
-  SESSION_IDLE_HOOK,
   SESSION_PROMPT_HOOK,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_PR_REVIEWER,
   SUBAGENT_ROLE_REVIEWER,
-  TOOL_EXECUTE_AFTER_HOOK,
   fullToolName,
 } from "../constants"
 import { registerGuards } from "../guards/register"
@@ -138,20 +132,14 @@ async function registerRoleAgents(ctx: PluginContext, options: AgentsOptions): P
   })
 }
 
-/** Registers the group workflow hooks: guideline injection, deterministic truncation, idle nudge, and gates. */
+/** Registers the group workflow hooks: guideline injection, deterministic truncation, and gates. */
 async function registerGroupHooks(
   ctx: PluginContext,
   options: AgentsOptions,
   hooks: AgentsHooks,
 ): Promise<void> {
-  const idleNudges = new Map<string, number>()
   await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
-    idleNudges.delete(event.sessionID)
     await syncGuidelineInstruction(ctx, options, hooks, event.sessionID)
-  })
-
-  await ctx.tool.hook(TOOL_EXECUTE_AFTER_HOOK, async (event) => {
-    idleNudges.delete(event.sessionID)
   })
 
   if (options.task.deterministicTruncation) {
@@ -159,26 +147,6 @@ async function registerGroupHooks(
       const resolved = await hooks.store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
       const context = resolved?.context ?? createSessionContext(new Date().toISOString())
       event.result = { summary: formatContextTruncation(context) }
-    })
-  }
-
-  if (options.task.idleGuard) {
-    await ctx.session.hook(SESSION_IDLE_HOOK, async (event) => {
-      if (event.background?.length || (await getParentSessionID(ctx, event.sessionID))) return
-      const agent = await getSessionAgent(ctx, event.sessionID)
-      if (isDiscussionAgent(agent, options.task.discussionAgents)) return
-      const resolved = await hooks.store.resolve(event.sessionID, (id) => getParentSessionID(ctx, id))
-      const group = resolved?.context.group
-      if (!group || group.state !== GROUP_STATE_LOCKED) return
-      if (!group.tasks.some((task) => task.state !== GROUP_TASK_STATE_CLOSED)) return
-      const nudges = idleNudges.get(event.sessionID) ?? 0
-      if (nudges >= DEFAULT_MAX_IDLE_NUDGES) return
-      idleNudges.set(event.sessionID, nudges + 1)
-      await ctx.session.synthetic({
-        sessionID: event.sessionID,
-        text: formatContextTruncation(resolved.context),
-        description: IDLE_NUDGE_DESCRIPTION,
-      })
     })
   }
 

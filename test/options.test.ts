@@ -12,7 +12,6 @@ import {
   DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
-  DEFAULT_IDLE_GUARD,
   DEFAULT_LOOP_GUARD_MESSAGES,
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_NEEDS_HUMAN_LABELS,
@@ -46,7 +45,6 @@ describe("plugin options", () => {
       needsHumanLabels: [...DEFAULT_NEEDS_HUMAN_LABELS],
       discussionAgents: [...DEFAULT_DISCUSSION_AGENTS],
       deterministicTruncation: DEFAULT_DETERMINISTIC_TRUNCATION,
-      idleGuard: DEFAULT_IDLE_GUARD,
     })
     expect(options.guards.compactionCap).toEqual({
       enabled: true,
@@ -109,7 +107,6 @@ describe("plugin options", () => {
         needsHumanLabels: ["owner"],
         discussionAgents: [...TEST_CUSTOM_DISCUSSION_AGENTS],
         deterministicTruncation: false,
-        idleGuard: false,
       },
       guards: {
         compactionCap: { enabled: false, inputLimit: 1000, exclude: ["p/m"] },
@@ -148,7 +145,6 @@ describe("plugin options", () => {
     expect(options.task.repositoryProtectedPaths).toEqual({ widget: ["src/secrets/**"] })
     expect(options.task.discussionAgents).toEqual(TEST_CUSTOM_DISCUSSION_AGENTS)
     expect(options.task.deterministicTruncation).toBe(false)
-    expect(options.task.idleGuard).toBe(false)
     expect(options.guards.compactionCap.inputLimit).toBe(1000)
     expect(options.guards.loopGuard.modelPattern.test("openai/gpt")).toBe(true)
     expect(options.guards.loopGuard.readDeduplication.tools.has("grep")).toBe(true)
@@ -183,7 +179,6 @@ describe("plugin options", () => {
       { task: { requirePlan: "yes" } },
       { task: { discussionAgents: ["plan", ""] } },
       { task: { deterministicTruncation: "yes" } },
-      { task: { idleGuard: "no" } },
       { task: { protectedPaths: ["ok", ""] } },
       { task: { repositoryProtectedPaths: { widget: "not-a-list" } } },
       { task: { repositoryProtectedPaths: JSON.parse('{"__proto__":["a"]}') } },

@@ -185,12 +185,10 @@ export const GITHUB_COMMENT_PATCH_PATH_PATTERN =
 
 /** Hook names and effect values the plugin registers on. */
 export const TOOL_EXECUTE_BEFORE_HOOK = "execute.before"
-export const TOOL_EXECUTE_AFTER_HOOK = "execute.after"
 export const PERMISSION_EVALUATE_HOOK = "evaluate"
 export const SESSION_CONTEXT_HOOK = "context"
 export const SESSION_PROMPT_HOOK = "prompt"
 export const SESSION_COMPACTION_HOOK = "compaction"
-export const SESSION_IDLE_HOOK = "experimental.idle"
 export const PERMISSION_EFFECT_DENY = "deny"
 
 /** Task workflow defaults. */
@@ -202,9 +200,6 @@ export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
 export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
 export const DEFAULT_DETERMINISTIC_TRUNCATION = true
-export const DEFAULT_IDLE_GUARD = true
-export const DEFAULT_MAX_IDLE_NUDGES = 1
-export const IDLE_NUDGE_DESCRIPTION = "otti-harness idle task reminder"
 const SENSITIVE_PATH_NAMES = [
   "auth",
   "authn",

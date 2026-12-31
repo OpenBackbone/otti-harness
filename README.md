@@ -141,11 +141,6 @@ The permission hook enforces the gate:
   `correctAt`. `observeOnly` reports without modifying requests; the optional
   verdict log writes daily JSONL files (tool names, counts, IDs only).
 
-An idle guard nudges a root build session whose locked group has open tasks:
-at most once (`DEFAULT_MAX_IDLE_NUDGES` = 1) until the next prompt or tool
-call resets it. Subagent sessions are never nudged, and sessions with
-background work running are skipped (`task.idleGuard`, default on).
-
 ## otti-identity
 
 When `identity.enabled` is true and both the registry file and its sibling
@@ -178,7 +173,6 @@ direct-merge text guard any more.
 | `worktreeRoot` | `".worktrees"` | Directory under the workspace root holding group worktrees. |
 | `discussionAgents` | `["plan"]` | Agent names treated as read-only discussion mode. |
 | `deterministicTruncation` | `true` | Render compaction summaries from the Context store. |
-| `idleGuard` | `true` | Nudge idle build sessions with open group tasks. |
 
 ### `task` (otti-identity)
 
