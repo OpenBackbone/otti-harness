@@ -111,9 +111,9 @@ describe("plugin setup", () => {
       expect(shellEvent.env[BIN_DIR_LIST_ENV]?.split(delimiter)[0]).toBe(bin)
       expect(shellEvent.env[WORKSPACE_ENV]).toBe(workspace)
       expect(existsSync(join(shellEvent.env[PLUGIN_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
-      expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe("layout/workspace.yaml")
-      expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe("layout/routes.yaml")
-      expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe("checks/pr_policy.py")
+      expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe(join(workspace, "layout/workspace.yaml"))
+      expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe(join(workspace, "layout/routes.yaml"))
+      expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe(join(workspace, "checks/pr_policy.py"))
       expect(JSON.parse(shellEvent.env[MERGE_POLICY_ENV]!)).toMatchObject({
         baseBranch: "main",
         requirePlan: true,
