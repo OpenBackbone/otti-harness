@@ -33,30 +33,14 @@ import { shouldCapModel, type ModelDraft } from "./guards/compaction-cap"
 import { containsDirectForgeMerge } from "./guards/direct-merge"
 import { isGuardedModel, reviewRequest, type RequestMessage } from "./guards/loop-guard/request"
 import { VerdictLog } from "./guards/loop-guard/verdict-log"
-import {
-  applyIdentityShellEnvironment,
-  createIdentityCommandEnvironment,
-  getIdentityEnvironmentValues,
-  getIdentityWorkspaceRoot,
-  getWrapperNames,
-  isMainCheckout,
-  WorkspaceSync,
-} from "./identity/runtime"
-import {
-  InvalidOptionsError,
-  parseOptions,
-  type CompactionCapOptions,
-  type HarnessOptions,
-  type LoopGuardOptions,
-} from "./options"
-import { loadPluginOptions, registerIdentity } from "./identity/register"
+import type { CompactionCapOptions, HarnessOptions, LoopGuardOptions } from "./options"
+import { getPluginRoot, loadPluginOptions, registerIdentity, type PluginContext } from "./identity/register"
 import { getModelFamily, getEditDenial, isEditTool } from "./task/policy"
 import { createForge } from "./task/forge"
 import {
   formatRootInstruction,
   formatSubagentBrief,
   formatTruncationContext,
-  getPluginRoot,
   loadCodingRulesInstructions,
   resolveSubagentRole,
   type ReviewerCandidate,
@@ -64,9 +48,6 @@ import {
 import { TaskService, isDiscussionAgent } from "./task/service"
 import { TaskStore, type ResolvedTask } from "./task/store"
 import { registerTaskTools, type TaskToolEditor } from "./task/tools"
-
-/** The OpenCode plugin context type for the promise API. */
-type PluginContext = Parameters<Parameters<typeof Plugin.define>[0]["setup"]>[0]
 
 function registerCompactionCap(ctx: PluginContext, options: CompactionCapOptions): Promise<unknown> {
   if (!options.enabled) return Promise.resolve()
@@ -388,7 +369,7 @@ async function registerTaskWorkflow(
 export default Plugin.define({
   id: "otti-harness",
   async setup(ctx) {
-    const options = loadPluginOptions(ctx as never)
+    const options = loadPluginOptions(ctx)
     if (!options) return
     await registerCompactionCap(ctx, options.guards.compactionCap)
     await registerBackgroundShell(ctx, options.guards.backgroundShell)
