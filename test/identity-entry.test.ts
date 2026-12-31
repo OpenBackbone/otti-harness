@@ -6,22 +6,34 @@ import { BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUG
 import identityPlugin from "../src/identity/index"
 import { createFakeContext } from "./helpers"
 
+/** Creates a temp workspace holding an identity registry and wrapper binaries. */
+function createIdentityWorkspace(): { workspace: string; opencodeDirectory: string; bin: string } {
+  const workspace = mkdtempSync(join(tmpdir(), "otti-identity-entry-"))
+  const opencodeDirectory = join(workspace, ".opencode")
+  const bin = join(opencodeDirectory, "bin")
+  mkdirSync(bin, { recursive: true })
+  writeFileSync(join(opencodeDirectory, "identities.yaml"), "{}\n")
+  for (const wrapper of ["git", "gh", "gt"]) {
+    writeFileSync(join(bin, wrapper), "#!/bin/sh\n")
+  }
+  return { workspace, opencodeDirectory, bin }
+}
+
+/** Sets up otti-identity against a fixture workspace and returns the fake context. */
+async function setupIdentityInWorkspace(workspace: string): Promise<ReturnType<typeof createFakeContext>> {
+  const fake = createFakeContext({
+    locationDirectory: workspace,
+    rawOptions: { identity: { sync: false } },
+  })
+  await identityPlugin.setup(fake.context as never)
+  return fake
+}
+
 describe("otti-identity entrypoint", () => {
   test("registers wrapper PATH and both plugin-root env vars standalone", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-entry-"))
+    const { workspace, bin } = createIdentityWorkspace()
     try {
-      const opencodeDirectory = join(workspace, ".opencode")
-      const bin = join(opencodeDirectory, "bin")
-      mkdirSync(bin, { recursive: true })
-      writeFileSync(join(opencodeDirectory, "identities.yaml"), "{}\n")
-      for (const wrapper of ["git", "gh", "gt"]) {
-        writeFileSync(join(bin, wrapper), "#!/bin/sh\n")
-      }
-      const fake = createFakeContext({
-        locationDirectory: workspace,
-        rawOptions: { identity: { sync: false } },
-      })
-      await identityPlugin.setup(fake.context as never)
+      const fake = await setupIdentityInWorkspace(workspace)
       const shellHook = fake.hooks[SHELL_CREATE_BEFORE_HOOK]
       expect(shellHook).toBeDefined()
       const event: { env: Record<string, string | undefined> } = { env: { PATH: "/usr/bin:/bin" } }
@@ -35,22 +47,11 @@ describe("otti-identity entrypoint", () => {
   })
 
   test("publishes the identity environment to the process for plugin-spawned commands", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-env-"))
+    const { workspace, opencodeDirectory, bin } = createIdentityWorkspace()
     const publishedKeys = [BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, WORKSPACE_ENV] as const
     const previous = new Map(publishedKeys.map((key) => [key, process.env[key]]))
     try {
-      const opencodeDirectory = join(workspace, ".opencode")
-      const bin = join(opencodeDirectory, "bin")
-      mkdirSync(bin, { recursive: true })
-      writeFileSync(join(opencodeDirectory, "identities.yaml"), "{}\n")
-      for (const wrapper of ["git", "gh", "gt"]) {
-        writeFileSync(join(bin, wrapper), "#!/bin/sh\n")
-      }
-      const fake = createFakeContext({
-        locationDirectory: workspace,
-        rawOptions: { identity: { sync: false } },
-      })
-      await identityPlugin.setup(fake.context as never)
+      await setupIdentityInWorkspace(workspace)
       expect(process.env[CONFIG_PATH_ENV]).toBe(join(opencodeDirectory, "identities.yaml"))
       expect(process.env[WORKSPACE_ENV]).toBe(workspace)
       expect(process.env[BIN_DIR_ENV]).toBe(bin)
