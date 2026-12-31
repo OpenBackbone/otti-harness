@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
+import { registerSharedCommandEnvironment } from "../command"
 import { SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
 import { expandHomeDirectory, type IdentityPluginOptions } from "../options"
 import type { PluginContext } from "../plugin-root"
@@ -16,7 +17,8 @@ import {
 
 /**
  * Registers wrapper PATH injection, identity environment, and throttled workspace sync.
- * Returns the command environment for plugin-spawned commands, when registered.
+ * Publishes the command environment to the shared runner and returns it for
+ * plugin-spawned commands, when registered.
  */
 export async function registerIdentity(
   ctx: PluginContext,
@@ -47,7 +49,9 @@ export async function registerIdentity(
   await ctx.shell.hook(SHELL_CREATE_BEFORE_HOOK, (event) => {
     applyIdentityShellEnvironment(event.env, bin, wrapperNames, environment)
   })
-  return createIdentityCommandEnvironment(environment, bin, wrapperNames)
+  const commandEnvironment = createIdentityCommandEnvironment(environment, bin, wrapperNames)
+  registerSharedCommandEnvironment(commandEnvironment)
+  return commandEnvironment
 }
 
 export { loadIdentityPluginOptions } from "../options"
