@@ -127,7 +127,7 @@ describe("pr reviewer shell classification", () => {
     expect(isForgeReviewShellCommand(`gt pr view ${TEST_PR_NUMBER} && gt pr comment ${TEST_PR_NUMBER} '${approveBody}'`)).toBe(true)
   })
 
-  test("refuses merges, malformed verdicts, and shell escape hatches", () => {
+  test("refuses merges, malformed verdicts, comment rewrites, and shell escape hatches", () => {
     expect(isForgeReviewShellCommand("gt pr merge 7")).toBe(false)
     expect(isForgeReviewShellCommand("gh pr merge 7")).toBe(false)
     expect(isForgeReviewShellCommand("gt pr comment 7 'looks fine'")).toBe(false)
@@ -137,6 +137,9 @@ describe("pr reviewer shell classification", () => {
     expect(isForgeReviewShellCommand("gt pr comment 7 \"$(touch hacked)\"")).toBe(false)
     expect(isForgeReviewShellCommand(`gt pr comment 7 '${approveBody}' > verdict.txt`)).toBe(false)
     expect(isForgeReviewShellCommand(`gt pr comment 7 '${approveBody}' && rm -rf build`)).toBe(false)
+    expect(isForgeReviewShellCommand(`gh pr comment ${TEST_PR_NUMBER} --edit-last --body '${approveBody}'`)).toBe(false)
+    expect(isForgeReviewShellCommand(`gt pr comment ${TEST_PR_NUMBER} --edit-last '${approveBody}'`)).toBe(false)
+    expect(isForgeReviewShellCommand(`gh pr comment ${TEST_PR_NUMBER} --delete --body '${approveBody}'`)).toBe(false)
   })
 })
 
