@@ -8,6 +8,7 @@ import {
   fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
+import { collectAncestorAgents } from "../plugin-root"
 import { resolveSubagentRole } from "../task/instructions"
 import {
   ContextStore,
@@ -50,7 +51,10 @@ export interface GroupServiceDeps {
   discussionAgents: readonly string[]
   reviewerAgents: Readonly<Record<string, string>>
   getParentSessionID?: (sessionID: string) => Promise<string | undefined>
+  getSessionAgent?: (sessionID: string) => Promise<string | undefined>
   getSessionFamily?: (sessionID: string) => Promise<string | undefined>
+  /** Creates the local worktree for a group being started; absent keeps start storage-only. */
+  createGroupWorktree?: (group: TaskGroup, ownerSessionID: string) => Promise<string>
   now?: () => string
 }
 
@@ -83,11 +87,14 @@ export class GroupService {
     return this.deps.now ? this.deps.now() : new Date().toISOString()
   }
 
-  private assertBuildMode(context: GroupToolContext, action: string): void {
-    if (isDiscussionAgent(context.agent, this.deps.discussionAgents)) {
-      throw new HarnessError(
-        `${action} requires build mode; agent '${context.agent}' is a discussion agent`,
-      )
+  private async assertBuildMode(context: GroupToolContext, action: string): Promise<void> {
+    const ancestors =
+      this.deps.getParentSessionID && this.deps.getSessionAgent
+        ? await collectAncestorAgents(this.deps.getParentSessionID, this.deps.getSessionAgent, context.sessionID, context.agent)
+        : [context.agent]
+    const discussion = ancestors.find((agent) => isDiscussionAgent(agent, this.deps.discussionAgents))
+    if (discussion) {
+      throw new HarnessError(`${action} requires build mode; agent '${discussion}' is a discussion agent`)
     }
   }
 
@@ -165,7 +172,7 @@ export class GroupService {
 
   /** Locks the drafted group for build mode; discussion agents may not start it. */
   async startGroup(context: GroupToolContext): Promise<string> {
-    this.assertBuildMode(context, "starting a task group")
+    await this.assertBuildMode(context, "starting a task group")
     return this.updateContext(context, async (loaded) => {
       const group = this.requireGroup(loaded.context)
       if (group.state !== GROUP_STATE_DRAFT) {
@@ -173,9 +180,12 @@ export class GroupService {
           `task group '${group.title}' is ${group.state}; only a drafted group can be started`,
         )
       }
+      const started = startTaskGroup(group, this.now())
+      const worktreePath = await this.deps.createGroupWorktree?.(started, loaded.ownerSessionID)
+      const applied = applyContextGroup(loaded.context, started, this.now())
       return {
-        context: applyContextGroup(loaded.context, startTaskGroup(group, this.now()), this.now()),
-        report: `Started task group '${group.title}'; its tasks are locked with fixed definitions of done.`,
+        context: worktreePath ? { ...applied, worktreePath } : applied,
+        report: `Started task group '${group.title}'; its tasks are locked with fixed definitions of done.${worktreePath ? ` Worktree: ${worktreePath}.` : ""}`,
       }
     })
   }
@@ -184,7 +194,7 @@ export class GroupService {
   async addTask(input: CreateGroupTaskInput, context: GroupToolContext): Promise<string> {
     return this.updateContext(context, async (loaded) => {
       const group = this.requireGroup(loaded.context)
-      if (group.state !== GROUP_STATE_DRAFT) this.assertBuildMode(context, "appending to a locked task group")
+      if (group.state !== GROUP_STATE_DRAFT) await this.assertBuildMode(context, "appending to a locked task group")
       const next = addGroupTask(group, input, this.now())
       const added = next.tasks[next.tasks.length - 1]
       return {
@@ -196,7 +206,7 @@ export class GroupService {
 
   /** Marks one pending task verifying and records the requesting session's family for independence checks. */
   async requestFinish(input: { taskID: string }, context: GroupToolContext): Promise<string> {
-    this.assertBuildMode(context, "requesting task finish")
+    await this.assertBuildMode(context, "requesting task finish")
     return this.updateContext(context, async (loaded) => {
       const group = this.requireGroup(loaded.context)
       const family = await this.deps.getSessionFamily?.(context.sessionID)

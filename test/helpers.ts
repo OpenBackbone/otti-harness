@@ -173,6 +173,7 @@ export interface FakeContextOptions {
   initialState?: TaskState
   locationDirectory?: string
   sessions?: Record<string, { agent?: string; parentID?: string }>
+  agents?: Array<{ id: string; name?: string; mode?: string; permissions?: Array<Record<string, string>> }>
 }
 
 export function createFakeContext(input: FakeContextOptions = {}) {
@@ -189,6 +190,7 @@ export function createFakeContext(input: FakeContextOptions = {}) {
   const instructionRemoves: Array<Record<string, unknown>> = []
   const compactionCalls: string[] = []
   const commands = new Map<string, { name: string; description?: string; execute: Function }>()
+  const agents = (input.agents ?? [{ id: "build" }, { id: "plan" }]).map((agent) => ({ name: agent.id, mode: "primary", permissions: [] as Array<Record<string, string>>, ...agent }))
   const syntheticCalls: Array<Record<string, unknown>> = []
   if (input.initialState) storage.set(getSessionTaskStorageKey(TEST_SESSION_ID), input.initialState)
 
@@ -203,6 +205,23 @@ export function createFakeContext(input: FakeContextOptions = {}) {
   }
   const context = {
     options: input.rawOptions ?? {},
+    agent: {
+      transform: async (callback: (editor: {
+        list: () => typeof agents
+        get: (id: string) => (typeof agents)[number] | undefined
+        default: (id: string | undefined) => void
+        update: (id: string, update: (agent: (typeof agents)[number]) => void) => void
+        remove: (id: string) => void
+      }) => void) => {
+        callback({
+          list: () => agents,
+          get: (id) => agents.find((agent) => agent.id === id),
+          default: () => {},
+          update: (id, update) => { const agent = agents.find((candidate) => candidate.id === id); if (agent) update(agent) },
+          remove: (id) => agents.splice(agents.findIndex((agent) => agent.id === id), 1),
+        })
+      },
+    },
     location: { directory: input.locationDirectory ?? "/workspace" },
     skill: {
       transform: async (callback: (editor: { add: (skill: unknown) => void }) => void) => {
@@ -322,5 +341,6 @@ export function createFakeContext(input: FakeContextOptions = {}) {
     compactionCalls,
     commands,
     syntheticCalls,
+    agents,
   }
 }

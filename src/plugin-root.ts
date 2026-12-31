@@ -51,3 +51,26 @@ export async function getSessionAgent(ctx: PluginContext, sessionID: string): Pr
     )
   }
 }
+
+/** Maximum ancestry depth walked when resolving a session's effective mode. */
+const MAX_ANCESTOR_DEPTH = 32
+
+/** Collects agent names from a session up through its ancestors, cycle-safe. */
+export async function collectAncestorAgents(
+  getParentSessionID: (sessionID: string) => Promise<string | undefined>,
+  getSessionAgent: (sessionID: string) => Promise<string | undefined>,
+  sessionID: string,
+  ownAgent: string,
+): Promise<string[]> {
+  const agents = [ownAgent]
+  const seen = new Set([sessionID])
+  let current = sessionID
+  for (let depth = 0; depth < MAX_ANCESTOR_DEPTH; depth++) {
+    const parent = await getParentSessionID(current)
+    if (!parent || seen.has(parent)) break
+    seen.add(parent)
+    agents.push((await getSessionAgent(parent)) ?? "")
+    current = parent
+  }
+  return agents
+}

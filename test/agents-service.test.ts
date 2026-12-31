@@ -38,18 +38,25 @@ const REVIEWER_CONTEXT: GroupToolContext = { sessionID: TEST_SESSION_ID_B, agent
 const WORKER_CONTEXT: GroupToolContext = { sessionID: TEST_SESSION_ID_B, agent: SUBAGENT_ROLE_WORKER }
 
 /** Builds a group service over in-memory storage with a fixed clock and session families. */
-function buildService(families: Record<string, string> = {}) {
+function buildService(families: Record<string, string> = {}, agents: Record<string, string> = {}) {
   const { storage } = createMapStorage()
   const store = new ContextStore(storage)
   const parents: Record<string, string> = {
     [TEST_SESSION_ID_B]: TEST_SESSION_ID,
-    [TEST_CHILD_SESSION_ID]: TEST_SESSION_ID,
+    [TEST_CHILD_SESSION_ID]: TEST_SESSION_ID_B,
+  }
+  const sessionAgents: Record<string, string> = {
+    [TEST_SESSION_ID]: "build",
+    [TEST_SESSION_ID_B]: TEST_REVIEWER_AGENT,
+    [TEST_CHILD_SESSION_ID]: SUBAGENT_ROLE_WORKER,
+    ...agents,
   }
   const service = new GroupService({
     store,
     discussionAgents: DEFAULT_DISCUSSION_AGENTS,
     reviewerAgents: { [TEST_REVIEWER_AGENT]: TEST_FAMILY_B },
     getParentSessionID: async (id) => parents[id],
+    getSessionAgent: async (id) => sessionAgents[id],
     getSessionFamily: async (id) => families[id],
     now: () => TEST_NOW,
   })
@@ -264,6 +271,16 @@ describe("group service concurrency and lifecycle edge cases", () => {
     await service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
     expect((await store.load(TEST_SESSION_ID))?.group?.tasks[0]?.implementerFamily).toBe(TEST_FAMILY_B)
     await expectSameFamilyDenial(service, TEST_TODO_ID_1)
+  })
+})
+
+describe("group service ancestry mode gate", () => {
+  test("denies group start for a descendant of a discussion owner", async () => {
+    const { service } = buildService({}, { [TEST_SESSION_ID]: "plan", [TEST_SESSION_ID_B]: SUBAGENT_ROLE_WORKER })
+    await draftStandardGroup(service, { sessionID: TEST_SESSION_ID_B, agent: SUBAGENT_ROLE_WORKER })
+    await expect(
+      service.startGroup({ sessionID: TEST_CHILD_SESSION_ID, agent: SUBAGENT_ROLE_WORKER }),
+    ).rejects.toThrow("requires build mode")
   })
 })
 

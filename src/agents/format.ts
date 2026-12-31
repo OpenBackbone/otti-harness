@@ -44,6 +44,7 @@ export function formatContextTruncation(context: SessionContext): string {
     lines.push(
       `Task group: ${group.title} | state: ${group.state} | tasks: ${group.tasks.length} (${closedCount} closed, ${group.tasks.length - closedCount} open)`,
     )
+    if (context.worktreePath) lines.push(`Worktree: ${context.worktreePath}`)
     lines.push("Tasks:")
     for (const task of group.tasks) {
       lines.push(

@@ -6,6 +6,7 @@ import {
   ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
   FILE_ENCODING,
   LINE_SEPARATOR,
+  LOG_PREFIX,
   LIST_BULLET_PREFIX,
   NOTE_SEPARATOR,
   REVIEWER_BRIEF_RELATIVE_PATH,
@@ -157,15 +158,14 @@ export function formatRootInstruction(context: InstructionContext): string {
 }
 
 /** Formats a role-specific brief injected into a reviewer, worker, or errand-runner subagent. */
-export function formatSubagentBrief(role: SubagentRole, state?: TaskState): string {
-  const taskLine = state
-    ? `Task: ${state.taskRef} (branch ${state.branch}); worktrees: ${state.worktrees.map((worktree) => `${worktree.repo} at ${worktree.path}`).join(", ") || "none"}.`
-    : "Task: (none recorded)."
-  const template = readPromptAsset(getPluginRoot(), BRIEF_ASSETS[role]).trimEnd()
+export function formatSubagentBrief(role: SubagentRole, state?: TaskState, overrides?: { taskLine?: string; statusTool?: string; reviewTool?: string; template?: string }): string {
+  const stateLine = state ? `Task: ${state.taskRef} (branch ${state.branch}); worktrees: ${state.worktrees.map((worktree) => `${worktree.repo} at ${worktree.path}`).join(", ") || "none"}.` : "Task: (none recorded)."
+  const taskLine = overrides?.taskLine ?? stateLine
+  const template = (overrides?.template ?? readPromptAsset(getPluginRoot(), BRIEF_ASSETS[role])).trimEnd()
   return template
     .replaceAll(TASK_LINE_PLACEHOLDER, taskLine)
-    .replaceAll(STATUS_TOOL_PLACEHOLDER, fullToolName(TOOL_NAMES.taskStatus))
-    .replaceAll(REVIEW_TOOL_PLACEHOLDER, fullToolName(TOOL_NAMES.taskReview))
+    .replaceAll(STATUS_TOOL_PLACEHOLDER, overrides?.statusTool ?? fullToolName(TOOL_NAMES.taskStatus))
+    .replaceAll(REVIEW_TOOL_PLACEHOLDER, overrides?.reviewTool ?? fullToolName(TOOL_NAMES.taskReview))
 }
 
 /** Formats the deterministic replacement summary returned by the compaction hook for active tasks. */
@@ -276,4 +276,31 @@ export function loadCodingRulesInstructions(pluginRoot?: string): string {
   const codingRules = readPromptAsset(root, CODING_RULES_PROMPT_RELATIVE_PATH)
   const rustRules = readPromptAsset(root, CODING_RULES_RUST_RELATIVE_PATH)
   return `${codingRules.trimEnd()}${NOTE_SEPARATOR}${rustRules.trimEnd()}${LINE_SEPARATOR}`
+}
+
+/** Creates a warn-once cached loader for a bundled text asset; failures warn once and yield empty text. */
+export function createCachedAssetLoader(load: () => string, assetLabel: string): () => string {
+  let cache: string | undefined
+  let unavailable = false
+  return () => {
+    if (cache !== undefined) return cache
+    if (unavailable) return ""
+    try {
+      cache = load()
+    } catch (error) {
+      // Bundled assets ship with the package; warn once and continue without the injected
+      // text instead of failing every prompt in the session.
+      unavailable = true
+      console.warn(
+        `${LOG_PREFIX} bundled ${assetLabel} unavailable (${error instanceof Error ? error.message : String(error)}); continuing without them`,
+      )
+      return ""
+    }
+    return cache
+  }
+}
+
+/** Creates a warn-once cached loader for the bundled coding-rules assets. */
+export function createCodingRulesLoader(): () => string {
+  return createCachedAssetLoader(loadCodingRulesInstructions, "coding rules")
 }
