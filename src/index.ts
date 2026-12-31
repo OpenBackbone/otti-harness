@@ -35,8 +35,14 @@ import { isGuardedModel, reviewRequest, type RequestMessage } from "./guards/loo
 import { VerdictLog } from "./guards/loop-guard/verdict-log"
 import type { CompactionCapOptions, HarnessOptions, LoopGuardOptions } from "./options"
 import { loadPluginOptions, registerIdentity } from "./identity/register"
-import { getPluginRoot, type PluginContext } from "./plugin-root"
-import { getModelFamily, getEditDenial, isEditTool } from "./task/policy"
+import {
+  getParentSessionID,
+  getPluginRoot,
+  getSessionAgent,
+  getSessionFamily,
+  type PluginContext,
+} from "./plugin-root"
+import { getEditDenial, isEditTool } from "./task/policy"
 import { createForge } from "./task/forge"
 import {
   formatRootInstruction,
@@ -103,36 +109,6 @@ function registerLoopGuard(ctx: PluginContext, options: LoopGuardOptions): Promi
   })
 }
 
-async function getParentSessionID(
-  ctx: PluginContext,
-  sessionID: string,
-): Promise<string | undefined> {
-  try {
-    const session = await ctx.session.get({ sessionID: sessionID as never })
-    return typeof session.parentID === "string" && session.parentID.length > 0
-      ? session.parentID
-      : undefined
-  } catch (error) {
-    throw new Error(
-      `failed to look up parent session for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    )
-  }
-}
-
-/** Reads the agent name for a session; lookup failures propagate like parent-session failures. */
-async function getSessionAgent(ctx: PluginContext, sessionID: string): Promise<string> {
-  try {
-    const session = await ctx.session.get({ sessionID: sessionID as never })
-    return typeof session.agent === "string" && session.agent.length > 0 ? session.agent : ""
-  } catch (error) {
-    throw new Error(
-      `failed to look up agent for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    )
-  }
-}
-
 /** Builds reviewer candidates from the configured reviewer-agent families, possibly empty. */
 function buildReviewerCandidates(options: HarnessOptions): ReviewerCandidate[] {
   return Object.entries(options.reviewers.agents).map(([id, family]) => ({ id, family }))
@@ -197,16 +173,6 @@ async function syncSessionInstruction(
   await ctx.session.instructions.entry.put({ ...session, value })
 }
 
-async function getSessionFamily(
-  ctx: PluginContext,
-  options: HarnessOptions,
-  sessionID: string,
-): Promise<string | undefined> {
-  const session = await ctx.session.get({ sessionID: sessionID as never })
-  if (!session.model) return undefined
-  return getModelFamily(session.model.providerID, options.reviewers.providerFamilies)
-}
-
 async function registerTaskWorkflow(
   ctx: PluginContext,
   options: HarnessOptions,
@@ -238,7 +204,7 @@ async function registerTaskWorkflow(
     runner,
     store,
     workspaceRoot: ctx.location.directory,
-    getSessionFamily: (sessionID) => getSessionFamily(ctx, options, sessionID),
+    getSessionFamily: (sessionID) => getSessionFamily(ctx, options.reviewers.providerFamilies, sessionID),
     getParentSessionID: (sessionID) => getParentSessionID(ctx, sessionID),
     compactSession: async (sessionID) => {
       await ctx.session.compact({ sessionID: sessionID as never })

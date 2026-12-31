@@ -136,10 +136,7 @@ export function parseRemoteRepo(remoteUrl: string): RemoteRepo | undefined {
   return { host, owner, name, label: `${owner}/${name}` }
 }
 
-/** Maps a provider to its model family; an unmapped provider is its own family. */
-export function getModelFamily(providerID: string, providerFamilies: Readonly<Record<string, string>>): string {
-  return (providerFamilies[providerID] ?? providerID).toLowerCase()
-}
+export { getModelFamily } from "../plugin-root"
 
 /** Formats the plan comment posted on the task issue. */
 export function formatPlanComment(plan: string): string {

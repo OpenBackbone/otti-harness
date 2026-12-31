@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
-import { LOG_PREFIX, SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
-import { InvalidOptionsError, expandHomeDirectory, parseOptions, type HarnessOptions } from "../options"
+import { SHELL_CREATE_BEFORE_HOOK, TOOL_EXECUTE_BEFORE_HOOK } from "../constants"
+import { expandHomeDirectory, type HarnessOptions } from "../options"
 import type { PluginContext } from "../plugin-root"
 import { getWrapperDirectory } from "./config"
 import {
@@ -50,15 +50,4 @@ export async function registerIdentity(
   return createIdentityCommandEnvironment(environment, bin, wrapperNames)
 }
 
-/** Parses plugin options, warning and disabling the plugin on invalid input. */
-export function loadPluginOptions(ctx: PluginContext): HarnessOptions | undefined {
-  try {
-    return parseOptions(ctx.options)
-  } catch (error) {
-    if (error instanceof InvalidOptionsError) {
-      console.warn(`${LOG_PREFIX} invalid options (${error.message}); plugin inactive`)
-      return undefined
-    }
-    throw error
-  }
-}
+export { loadPluginOptions } from "../options"

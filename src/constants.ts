@@ -43,6 +43,33 @@ export const TOOL_DESCRIPTIONS = {
   taskStatus: "Show the active task stage, worktrees, todos, pull requests, and next step.",
 } as const
 
+/** Names of the otti-agents task-group tools: effective IDs are `otti_group_<name>`. */
+export const GROUP_TOOL_NAMES = {
+  groupDraft: "group_draft",
+  groupStart: "group_start",
+  groupAddTask: "group_add_task",
+  groupRequestFinish: "group_request_finish",
+  groupReview: "group_review",
+  groupNote: "group_note",
+  groupStatus: "group_status",
+} as const
+
+/** Descriptions shown to the model for the task-group tools. */
+export const GROUP_TOOL_DESCRIPTIONS = {
+  groupDraft:
+    "Draft a task group (title plus tasks with fixed definitions of done) into the session Context. Planning agents may draft; only build mode starts the group.",
+  groupStart:
+    "Start the drafted task group in build mode: lock its tasks and enable the editing gate. Build agents only.",
+  groupAddTask:
+    "Append one task with a fixed definition of done to the session task group; appended tasks always start pending.",
+  groupRequestFinish:
+    "Mark a pending task verifying once its definition of done is met; only an independent reviewer may close it.",
+  groupReview:
+    "Record the reviewer verdict for a verifying task and close or send it back. Reviewer subagents from a different model family only.",
+  groupNote: "Append a durable note to the session Context so it survives compaction.",
+  groupStatus: "Show the session Context summary: task group, task states, definitions of done, notes, and next step.",
+} as const
+
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
 export function fullToolName(name: string): string {
   return `${TOOL_NAMESPACE}_${name}`

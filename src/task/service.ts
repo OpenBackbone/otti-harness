@@ -31,6 +31,9 @@ import {
   fullToolName,
 } from "../constants"
 import { assertReviewerIndependent } from "../agents/group"
+import { isDiscussionAgent } from "../agents/service"
+
+export { isDiscussionAgent }
 import { HarnessError } from "../errors"
 import type { HarnessOptions } from "../options"
 import {
@@ -355,13 +358,6 @@ function resolveBranch(inputBranch: string | undefined, issue: IssueTarget): str
   const branch = deriveBranchName(issue.issueNumber, issue.issueTitle)
   if (!isValidBranchName(branch)) throw new HarnessError(`derived branch name is invalid: ${branch}`)
   return branch
-}
-
-/** Reports whether an agent name is a discussion (read-only) agent, ignoring case and padding. */
-export function isDiscussionAgent(agent: string | undefined, discussionAgents: readonly string[]): boolean {
-  if (!agent) return false
-  const normalized = agent.trim().toLowerCase()
-  return discussionAgents.some((candidate) => candidate.trim().toLowerCase() === normalized)
 }
 
 function issueIdentityKey(issueForge: string, taskRef: string): string {

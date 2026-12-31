@@ -45,7 +45,7 @@ export function createSessionContext(now: string): SessionContext {
 }
 
 /** Copies a Context with fresh note and group objects so snapshots never alias each other. */
-function copySessionContext(context: SessionContext): SessionContext {
+export function copySessionContext(context: SessionContext): SessionContext {
   return {
     ...context,
     notes: context.notes.map((note) => ({ ...note })),
@@ -85,11 +85,16 @@ function parseStoredGroupTask(value: unknown, field: string): GroupTask {
   if (!(GROUP_TASK_STATES as readonly string[]).includes(state)) {
     throw new HarnessError(`${INVALID_PREFIX}: ${field}.state`)
   }
+  const implementerFamily =
+    value.implementerFamily === undefined
+      ? undefined
+      : requireStoredString(value.implementerFamily, INVALID_PREFIX, `${field}.implementerFamily`)
   return {
     id: requireStoredString(value.id, INVALID_PREFIX, `${field}.id`),
     title: requireStoredString(value.title, INVALID_PREFIX, `${field}.title`),
     definitionOfDone: requireStoredString(value.definitionOfDone, INVALID_PREFIX, `${field}.definitionOfDone`),
     state: state as GroupTaskState,
+    ...(implementerFamily ? { implementerFamily } : {}),
   }
 }
 

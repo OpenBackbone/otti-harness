@@ -54,7 +54,7 @@ export interface TaskToolDefinition {
   execute: (input: unknown, context: TaskToolCallContext) => Promise<TaskToolResult>
 }
 
-const EMPTY_INPUT_SCHEMA = {
+export const EMPTY_INPUT_SCHEMA = {
   type: "object",
   properties: {},
   additionalProperties: false,
@@ -263,19 +263,20 @@ const FINISH_INPUT_SCHEMA = {
   additionalProperties: false,
 }
 
-function readInputObject(input: unknown): Record<string, unknown> {
+/** Reads a raw tool input as a record, failing on non-object input. */
+export function readInputObject(input: unknown): Record<string, unknown> {
   if (!isRecord(input)) throw new HarnessError("tool input must be an object")
   return input
 }
 
-function getOptionalString(input: Record<string, unknown>, field: string): string | undefined {
+export function getOptionalString(input: Record<string, unknown>, field: string): string | undefined {
   const value = input[field]
   if (value === undefined) return undefined
   if (typeof value !== "string") throw new HarnessError(`${field} must be a string`)
   return value
 }
 
-function getRequiredString(input: Record<string, unknown>, field: string): string {
+export function getRequiredString(input: Record<string, unknown>, field: string): string {
   const value = getOptionalString(input, field)
   if (value === undefined) throw new HarnessError(`${field} is required`)
   return value
@@ -382,20 +383,17 @@ function readFinishInput(input: Record<string, unknown>): FinishInput {
 /** Called after a task tool succeeds, so the host can refresh session instructions. */
 export type TaskToolCompletedHook = (context: TaskToolCallContext) => Promise<void> | void
 
-/** Registers the deterministic task workflow tools under the `otti` namespace. */
-export function registerTaskTools(
+/** Builds the shared add-tool closure used by every otti tool registrar. */
+export function createToolRegistrar(
   editor: TaskToolEditor,
-  service: TaskService,
   onCompleted?: TaskToolCompletedHook,
-): void {
-  editor.namespace({ name: TOOL_NAMESPACE, description: TOOL_NAMESPACE_DESCRIPTION })
-
-  function addTool(
-    name: string,
-    description: string,
-    input: Record<string, unknown>,
-    handler: (rawInput: Record<string, unknown>, context: TaskToolCallContext) => Promise<string>,
-  ): void {
+): (
+  name: string,
+  description: string,
+  input: Record<string, unknown>,
+  handler: (rawInput: Record<string, unknown>, context: TaskToolCallContext) => Promise<string>,
+) => void {
+  return (name, description, input, handler) => {
     editor.add({
       name,
       description,
@@ -408,6 +406,17 @@ export function registerTaskTools(
       },
     })
   }
+}
+
+/** Registers the deterministic task workflow tools under the `otti` namespace. */
+export function registerTaskTools(
+  editor: TaskToolEditor,
+  service: TaskService,
+  onCompleted?: TaskToolCompletedHook,
+): void {
+  editor.namespace({ name: TOOL_NAMESPACE, description: TOOL_NAMESPACE_DESCRIPTION })
+
+  const addTool = createToolRegistrar(editor, onCompleted)
 
   addTool(TOOL_NAMES.taskStart, TOOL_DESCRIPTIONS.taskStart, START_INPUT_SCHEMA, async (input, context) =>
     service.start(readStartInput(input), context),
