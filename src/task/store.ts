@@ -10,7 +10,10 @@ import {
   VERDICTS,
 } from "../constants"
 import { HarnessError } from "../errors"
+import { parseStoredNotes, requireStoredString, resolveSessionRecord, type KeyValueStorage } from "../storage"
 import { isRecord } from "../validation"
+
+export type { KeyValueStorage } from "../storage"
 import { computeSpecHash } from "./policy"
 import type {
   RelatedIssueState,
@@ -22,17 +25,8 @@ import type {
   TodoStatus,
 } from "./workflow"
 
-/** The slice of OpenCode storage the task store needs. */
-export interface KeyValueStorage {
-  get(key: string): Promise<unknown>
-  set(key: string, value: unknown): Promise<void>
-}
-
 function requireString(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new HarnessError(`stored task state is invalid: ${field} must be a non-empty string`)
-  }
-  return value
+  return requireStoredString(value, "stored task state is invalid", field)
 }
 
 function parseOptionalStringArray(value: unknown, field: string): string[] | undefined {
@@ -154,17 +148,7 @@ function parseTodos(value: unknown): TaskTodo[] | undefined {
 
 function parseNotes(value: unknown): TaskNote[] | undefined {
   if (value === undefined) return undefined
-  if (!Array.isArray(value)) {
-    throw new HarnessError("stored task state is invalid: notes must be a list")
-  }
-  return value.map((item, index) => {
-    const field = `notes[${index}]`
-    if (!isRecord(item)) throw new HarnessError(`stored task state is invalid: ${field}`)
-    return {
-      at: requireString(item.at, `${field}.at`),
-      text: requireString(item.text, `${field}.text`),
-    }
-  })
+  return parseStoredNotes(value, "stored task state is invalid")
 }
 
 function parseManualMode(value: unknown): boolean | undefined {
@@ -313,14 +297,7 @@ export class TaskStore {
     sessionID: string,
     getParentSessionID?: (id: string) => Promise<string | undefined>,
   ): Promise<ResolvedTask | undefined> {
-    const visited = new Set<string>()
-    let current: string | undefined = sessionID
-    while (current !== undefined && !visited.has(current)) {
-      visited.add(current)
-      const state = await this.load(current)
-      if (state) return { sessionID: current, state }
-      current = getParentSessionID ? await getParentSessionID(current) : undefined
-    }
-    return undefined
+    const resolved = await resolveSessionRecord(sessionID, (id) => this.load(id), getParentSessionID)
+    return resolved ? { sessionID: resolved.sessionID, state: resolved.value } : undefined
   }
 }

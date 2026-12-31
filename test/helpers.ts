@@ -1,5 +1,6 @@
 import type { CommandResult, CommandRunner } from "../src/command"
 import { FORGE_GITHUB, STAGE_PLANNED, fullToolName } from "../src/constants"
+import type { KeyValueStorage } from "../src/storage"
 import { getSessionTaskStorageKey } from "../src/task/store"
 import type { ToolResultValue } from "../src/guards/loop-guard/request"
 import type { TaskState } from "../src/task/workflow"
@@ -29,6 +30,20 @@ export function fail(stderr: string): CommandResult {
 }
 
 export const binaries = { git: "git", gh: "gh", gt: "gt" }
+
+/** Creates an in-memory key-value storage backed by a plain map for store tests. */
+export function createMapStorage(): { storage: KeyValueStorage; data: Map<string, unknown> } {
+  const data = new Map<string, unknown>()
+  return {
+    data,
+    storage: {
+      get: async (key: string) => data.get(key),
+      set: async (key: string, value: unknown) => {
+        data.set(key, value)
+      },
+    },
+  }
+}
 
 export function makeRunner(
   handler: (command: string, args: readonly string[]) => CommandResult | Promise<CommandResult>,

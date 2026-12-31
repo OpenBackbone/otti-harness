@@ -183,6 +183,7 @@ export const TEST_GROUP_TITLE = "Ship the widget";
 export const TEST_GROUP_TASK_TITLE = "Add the widget";
 export const TEST_GROUP_TASK_TITLE_B = "Document the widget";
 export const TEST_DEFINITION_OF_DONE = "Widget renders in the app and its tests pass";
+export const TEST_CONTEXT_NOTE = "The widget renders through the blue path";
 export const TEST_GROUP_TASK_ID_3 = "T3";
 export const TEST_UNKNOWN_GROUP_TASK_ID = "T99";
 export const TEST_TODO_ID_1 = "T1";
