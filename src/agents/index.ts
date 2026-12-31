@@ -21,7 +21,7 @@ import {
   TOOL_EXECUTE_AFTER_HOOK,
   fullToolName,
 } from "../constants"
-import { registerGuards } from "../index"
+import { registerGuards } from "../guards/register"
 import { loadPluginOptions, type HarnessOptions } from "../options"
 import { collectAncestorAgents, getParentSessionID, getPluginRoot, getSessionAgent, getSessionFamily, type PluginContext } from "../plugin-root"
 import {
