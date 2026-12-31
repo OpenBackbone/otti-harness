@@ -28,3 +28,18 @@ where things live. Apply them to root and subagent sessions alike.
 - Never publish private inventory, logs or credentials externally, and
   never change shared infrastructure (hosts, routes, gateways) without
   explicit permission.
+
+## Task groups
+
+- When a task group is used, draft it in plan mode and start (lock) it in
+  build mode; locked definitions of done do not change.
+- A locked group accepts only appended tasks and finish requests. Do
+  user-requested work only within an open task's definition of done;
+  append a new task first for scope that no open task covers, rather than
+  doing untracked work under an existing task.
+- Request finish only when a definition of done is met; the task reviewer
+  closes the task or sends it back.
+- A pr-delivery task is not done until its PR has merged and the merge is
+  recorded.
+- Replan and manual-merge changes happen only from the owner's explicit
+  relayed instruction.
