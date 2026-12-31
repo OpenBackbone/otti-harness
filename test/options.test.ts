@@ -5,7 +5,6 @@ import {
   DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
   DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
   DEFAULT_BASE_BRANCH,
-  DEFAULT_CLOSE_ISSUE_ON_FINISH,
   DEFAULT_COMPACTION_INPUT_LIMIT,
   DEFAULT_DETERMINISTIC_TRUNCATION,
   DEFAULT_DISCUSSION_AGENTS,
@@ -16,13 +15,11 @@ import {
   DEFAULT_IDLE_GUARD,
   DEFAULT_LOOP_GUARD_MESSAGES,
   DEFAULT_MAX_CHANGED_LINES,
-  DEFAULT_MERGE_METHOD,
   DEFAULT_NEEDS_HUMAN_LABELS,
   DEFAULT_PRIOR_ART_HEADING,
   DEFAULT_PROTECTED_PATHS,
   DEFAULT_REQUIRE_BRANCH_PROTECTION,
   DEFAULT_WORKTREE_ROOT,
-  FORGE_AUTO,
   LOG_PREFIX,
 } from "../src/constants"
 import { InvalidOptionsError, parseAgentsOptions, parseIdentityPluginOptions } from "../src/options"
@@ -33,8 +30,6 @@ describe("plugin options", () => {
     const options = parseAgentsOptions({})
     expect(options.task).toEqual({
       enabled: true,
-      forge: FORGE_AUTO,
-      giteaHosts: [],
       baseBranch: DEFAULT_BASE_BRANCH,
       worktreeRoot: DEFAULT_WORKTREE_ROOT,
       requirePlan: true,
@@ -43,20 +38,14 @@ describe("plugin options", () => {
       requiredChecks: [],
       requireBranchProtection: DEFAULT_REQUIRE_BRANCH_PROTECTION,
       priorArtHeading: DEFAULT_PRIOR_ART_HEADING,
-      mergeMethod: DEFAULT_MERGE_METHOD,
-      deleteBranchOnMerge: false,
       protectedPaths: [...DEFAULT_PROTECTED_PATHS],
       repositoryProtectedPaths: {},
       generatedPaths: expect.any(Array),
       maxChangedLines: DEFAULT_MAX_CHANGED_LINES,
       protectTests: true,
       needsHumanLabels: [...DEFAULT_NEEDS_HUMAN_LABELS],
-      requireCleanFinish: true,
-      deleteLocalBranchOnFinish: true,
-      autoCompact: false,
       discussionAgents: [...DEFAULT_DISCUSSION_AGENTS],
       deterministicTruncation: DEFAULT_DETERMINISTIC_TRUNCATION,
-      closeIssueOnFinish: DEFAULT_CLOSE_ISSUE_ON_FINISH,
       idleGuard: DEFAULT_IDLE_GUARD,
     })
     expect(options.guards.compactionCap).toEqual({
@@ -104,8 +93,6 @@ describe("plugin options", () => {
     const options = parseAgentsOptions({
       task: {
         enabled: false,
-        forge: "gitea",
-        giteaHosts: ["git.example.test"],
         baseBranch: "trunk",
         worktreeRoot: "worktrees",
         requirePlan: false,
@@ -114,20 +101,14 @@ describe("plugin options", () => {
         requiredChecks: ["ci / checks"],
         requireBranchProtection: false,
         priorArtHeading: "## Reuse",
-        mergeMethod: "squash",
-        deleteBranchOnMerge: true,
         protectedPaths: ["AGENTS.md", "deploy/**"],
         repositoryProtectedPaths: { widget: ["src/secrets/**"] },
         generatedPaths: ["bun.lock"],
         maxChangedLines: 50,
         protectTests: false,
         needsHumanLabels: ["owner"],
-        requireCleanFinish: false,
-        deleteLocalBranchOnFinish: false,
-        autoCompact: true,
         discussionAgents: [...TEST_CUSTOM_DISCUSSION_AGENTS],
         deterministicTruncation: false,
-        closeIssueOnFinish: false,
         idleGuard: false,
       },
       guards: {
@@ -163,13 +144,9 @@ describe("plugin options", () => {
       binaries: { git: "/usr/bin/git", gh: "/usr/bin/gh", gt: "/usr/bin/gt" },
     })
     expect(options.task.enabled).toBe(false)
-    expect(options.task.forge).toBe("gitea")
-    expect(options.task.giteaHosts).toEqual(["git.example.test"])
     expect(options.task.repositoryProtectedPaths).toEqual({ widget: ["src/secrets/**"] })
-    expect(options.task.autoCompact).toBe(true)
     expect(options.task.discussionAgents).toEqual(TEST_CUSTOM_DISCUSSION_AGENTS)
     expect(options.task.deterministicTruncation).toBe(false)
-    expect(options.task.closeIssueOnFinish).toBe(false)
     expect(options.task.idleGuard).toBe(false)
     expect(options.guards.compactionCap.inputLimit).toBe(1000)
     expect(options.guards.loopGuard.modelPattern.test("openai/gpt")).toBe(true)
@@ -198,15 +175,12 @@ describe("plugin options", () => {
       [],
       "text",
       { task: [] },
-      { task: { forge: "gitlab" } },
-      { task: { mergeMethod: "fast-forward" } },
       { task: { maxChangedLines: 0 } },
       { task: { maxChangedLines: 1.5 } },
       { task: { baseBranch: "" } },
       { task: { requirePlan: "yes" } },
       { task: { discussionAgents: ["plan", ""] } },
       { task: { deterministicTruncation: "yes" } },
-      { task: { closeIssueOnFinish: 1 } },
       { task: { idleGuard: "no" } },
       { task: { protectedPaths: ["ok", ""] } },
       { task: { repositoryProtectedPaths: { widget: "not-a-list" } } },

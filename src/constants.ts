@@ -110,13 +110,9 @@ export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
 /** Marker and schema version for the harness-managed issue state comment. */
 export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
 
-/** Forge names and forge detection inputs. */
-export const FORGE_AUTO = "auto"
 export const FORGE_GITHUB = "github"
 export const FORGE_GITEA = "gitea"
 export const FORGE_LOCAL = "local"
-export const FORGE_NAMES = [FORGE_AUTO, FORGE_GITHUB, FORGE_GITEA, FORGE_LOCAL] as const
-export const DEFAULT_FORGE = FORGE_AUTO
 export const GITHUB_HOSTNAME = "github.com"
 
 /** Git command names and fixed arguments. */
@@ -183,7 +179,6 @@ export const DEFAULT_REQUIRE_BRANCH_PROTECTION = true
 export const DEFAULT_API_PAGE_LIMIT = 50
 export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
 export const DEFAULT_DETERMINISTIC_TRUNCATION = true
-export const DEFAULT_CLOSE_ISSUE_ON_FINISH = true
 export const DEFAULT_IDLE_GUARD = true
 export const DEFAULT_MAX_IDLE_NUDGES = 1
 export const IDLE_NUDGE_DESCRIPTION = "otti-harness idle task reminder"
@@ -320,8 +315,6 @@ export const DEFAULT_GENERATED_PATHS = [
   "**/*.pb.*",
   "**/*_pb2.py",
 ] as const
-export const MERGE_METHODS = ["merge", "squash", "rebase"] as const
-export const DEFAULT_MERGE_METHOD = "merge"
 
 /** Branch derivation and validation. */
 export const BRANCH_SLUG_MAX_LENGTH = 40
