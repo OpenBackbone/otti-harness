@@ -5,7 +5,8 @@ import {
   DEFAULT_NEEDS_HUMAN_LABELS,
   DEFAULT_PROTECTED_PATHS,
 } from "../src/constants"
-import { checkSkipMarkers, getChecklistItems, getProtectedPathsForRepo, isTestPath } from "../src/task/policy"
+import { checkSkipMarkers, getProtectedPathsForRepo, isTestPath } from "../src/identity/diff-policy"
+import { getChecklistItems } from "../src/task/policy"
 import {
   checkBranchProtection,
   checkCommitStatus,

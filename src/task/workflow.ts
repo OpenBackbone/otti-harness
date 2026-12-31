@@ -26,6 +26,7 @@ import {
   fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
+import { getNextSequentialId } from "../sequential-id"
 
 export type Stage =
   | typeof STAGE_STARTED
@@ -193,13 +194,10 @@ function normalizeTodoTitle(title: string): string {
 }
 
 function getNextTodoId(todos: readonly TaskTodo[]): string {
-  let maxNumber = 0
-  for (const todo of todos) {
-    if (!todo.id.startsWith(TODO_ID_PREFIX)) continue
-    const suffix = Number.parseInt(todo.id.slice(TODO_ID_PREFIX.length), 10)
-    if (Number.isInteger(suffix) && suffix > maxNumber) maxNumber = suffix
-  }
-  return `${TODO_ID_PREFIX}${maxNumber + 1}`
+  return getNextSequentialId(
+    todos.map((todo) => todo.id),
+    TODO_ID_PREFIX,
+  )
 }
 
 function formatTodoList(todos: readonly TaskTodo[]): string {
