@@ -10,7 +10,7 @@ import {
   fetchPullFiles,
   type ForgeApiContext,
 } from "../src/identity/merge-api";
-import { checkSkipMarkers, checkSourceDiffCoverage } from "../src/task/policy";
+import { checkSkipMarkers, checkSourceDiffCoverage } from "../src/identity/diff-policy";
 
 const CONTEXT: ForgeApiContext = { repoRoot: "/workspace/demo", env: {} };
 const TARGET = "example/demo#2";

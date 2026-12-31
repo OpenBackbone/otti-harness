@@ -15,7 +15,7 @@ import {
   checkReviewComments,
   type ForgeComment,
   type PullRequestFile,
-} from "../src/task/preflight"
+} from "../src/identity/preflight"
 
 const BOT = "demo-bot"
 const SHA = "a".repeat(40)
