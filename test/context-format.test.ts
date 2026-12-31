@@ -23,12 +23,10 @@ import {
 import { loadCodingRulesInstructions } from "../src/task/instructions"
 import {
   applyGroupTaskReview,
-  createTaskGroup,
   decideGroupReplan,
   requestGroupReplan,
   requestGroupTaskFinish,
   setGroupManualMerge,
-  startTaskGroup,
 } from "../src/agents/group"
 import {
   TEST_BEHAVIOUR_GUIDELINES,
@@ -46,7 +44,7 @@ import {
   TEST_TODO_ID_1,
   TEST_TODO_ID_2,
 } from "./constants"
-import { buildDraftGroup, buildLockedGroup, buildReviewerReview } from "./helpers"
+import { buildDraftGroup, buildLockedGroup, buildLockedPrDeliveryGroup, buildReviewerReview } from "./helpers"
 
 describe("Context truncation formatting", () => {
   test("summarizes an empty Context without a group", () => {
@@ -115,23 +113,7 @@ describe("Context truncation formatting", () => {
   })
 
   test("routes a pending pr-delivery task through PR review and the merge actor", () => {
-    const locked = startTaskGroup(
-      createTaskGroup(
-        {
-          title: TEST_GROUP_TITLE,
-          tasks: [
-            {
-              title: TEST_GROUP_TASK_TITLE,
-              definitionOfDone: TEST_DEFINITION_OF_DONE,
-              kind: GROUP_TASK_KIND_PR_DELIVERY,
-              prRef: TEST_PR_REFERENCE,
-            },
-          ],
-        },
-        TEST_NOW,
-      ),
-      TEST_NOW,
-    )
+    const locked = buildLockedPrDeliveryGroup(TEST_PR_REFERENCE)
     const summary = formatContextTruncation(applyContextGroup(createSessionContext(TEST_NOW), locked, TEST_NOW))
     expect(summary).toContain(`(pr-delivery, PR ${TEST_PR_REFERENCE}, unmerged)`)
     expect(summary).toContain("have a pr reviewer (separate session) post its Auto-Review; merge it yourself after approval")

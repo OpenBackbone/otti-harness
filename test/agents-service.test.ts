@@ -20,7 +20,7 @@ import {
 import agentsPlugin from "../src/agents/index"
 import { ContextStore } from "../src/agents/context"
 import { GroupService, type GroupToolContext } from "../src/agents/service"
-import { createFakeContext, createMapStorage } from "./helpers"
+import { buildPrDeliveryGroupInput, createFakeContext, createMapStorage } from "./helpers"
 import {
   TEST_CHILD_SESSION_ID,
   TEST_CONTEXT_NOTE,
@@ -296,20 +296,7 @@ describe("group service ancestry mode gate", () => {
 describe("group service delivery kinds, replan, and manual merge", () => {
   test("closes a pr-delivery task only after its PR merged is recorded, and never via the pr reviewer", async () => {
     const { service, store } = buildService(standardFamilies())
-    await service.draftGroup(
-      {
-        title: TEST_GROUP_TITLE,
-        tasks: [
-          {
-            title: TEST_GROUP_TASK_TITLE,
-            definitionOfDone: TEST_DEFINITION_OF_DONE,
-            kind: GROUP_TASK_KIND_PR_DELIVERY,
-            prRef: TEST_PR_REFERENCE,
-          },
-        ],
-      },
-      BUILD_CONTEXT,
-    )
+    await service.draftGroup(buildPrDeliveryGroupInput(TEST_PR_REFERENCE), BUILD_CONTEXT)
     await service.startGroup(BUILD_CONTEXT)
     await expect(service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)).rejects.toThrow("has not merged")
     await expect(

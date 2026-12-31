@@ -46,7 +46,7 @@ import {
   TEST_TODO_ID_2,
   TEST_UNKNOWN_GROUP_TASK_ID,
 } from "./constants"
-import { buildDraftGroup, buildLockedGroup, buildReviewerReview } from "./helpers"
+import { buildDraftGroup, buildLockedGroup, buildLockedPrDeliveryGroup, buildReviewerReview } from "./helpers"
 
 /** Builds a locked group whose first task awaits reviewer verification. */
 function createVerifyingGroup(): TaskGroup {
@@ -246,23 +246,7 @@ describe("task group state machine", () => {
 
 /** Builds a locked group whose only task delivers through a pull request. */
 function buildLockedPrGroup(prRef?: string): TaskGroup {
-  return startTaskGroup(
-    createTaskGroup(
-      {
-        title: TEST_GROUP_TITLE,
-        tasks: [
-          {
-            title: TEST_GROUP_TASK_TITLE,
-            definitionOfDone: TEST_DEFINITION_OF_DONE,
-            kind: GROUP_TASK_KIND_PR_DELIVERY,
-            ...(prRef !== undefined ? { prRef } : {}),
-          },
-        ],
-      },
-      TEST_NOW,
-    ),
-    TEST_NOW,
-  )
+  return buildLockedPrDeliveryGroup(prRef)
 }
 
 describe("task delivery kinds", () => {
