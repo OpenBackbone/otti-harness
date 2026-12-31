@@ -14,28 +14,33 @@ import {
   WORKSPACE_LAYOUT_PATH_ENV,
 } from "../src/constants"
 import { createBunCommandRunner } from "../src/command"
-import plugin from "../src/index"
+import agentsPlugin from "../src/agents/index"
+import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
 import {
   TEST_SESSION_ID,
 } from "./constants"
 import { createFakeContext, duplicateReadExchange } from "./helpers"
 
-async function setupPlugin(fake: ReturnType<typeof createFakeContext>): Promise<void> {
-  await plugin.setup(fake.context as never)
+async function setupAgents(fake: ReturnType<typeof createFakeContext>): Promise<void> {
+  await agentsPlugin.setup(fake.context as never)
+}
+
+async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promise<void> {
+  await identityPlugin.setup(fake.context as never)
 }
 
 describe("plugin setup", () => {
-  test("wires guards and hooks from options without the legacy task workflow", async () => {
+  test("wires guards and group tools from options via otti-agents", async () => {
     const fake = createFakeContext()
-    await setupPlugin(fake)
+    await setupAgents(fake)
     expect(fake.skills).toEqual([])
     expect(fake.commands.size).toBe(0)
-    expect(fake.tools.size).toBe(0)
-    expect(fake.namespaces).toEqual([])
+    expect(fake.tools.size).toBeGreaterThan(0)
     expect(fake.models[0]?.limit.input).toBe(235_000)
     expect(fake.models[1]?.limit.input).toBe(10_000)
-    expect(Object.keys(fake.hooks).sort()).toEqual(["context", "execute.before"])
+    expect(fake.hooks.context).toBeDefined()
+    expect(fake.hooks["execute.before"]).toBeDefined()
 
     const shellEvent: Record<string, unknown> = {
       tool: "shell",
@@ -53,7 +58,7 @@ describe("plugin setup", () => {
 
   test("runs the loop guard in the session context hook", async () => {
     const fake = createFakeContext()
-    await setupPlugin(fake)
+    await setupAgents(fake)
     const messages = duplicateReadExchange()
     await fake.hooks.context!({
       sessionID: TEST_SESSION_ID,
@@ -89,7 +94,7 @@ describe("plugin setup", () => {
           },
         },
       })
-      await setupPlugin(fake)
+      await setupIdentity(fake)
       const shellEvent: { env: Record<string, string | undefined> } = {
         env: { PATH: "/usr/bin:/bin" },
       }
@@ -144,7 +149,7 @@ describe("plugin setup", () => {
     }
   })
 
-  test("honors component disable flags", async () => {
+  test("honors guard disable flags", async () => {
     const fake = createFakeContext({
       rawOptions: {
         codingRules: { enabled: false },
@@ -156,19 +161,19 @@ describe("plugin setup", () => {
         task: { enabled: false },
       },
     })
-    await setupPlugin(fake)
+    await setupAgents(fake)
     expect(fake.skills).toEqual([])
     expect(fake.commands.size).toBe(0)
     expect(fake.models[0]?.limit.input).toBe(500_000)
-    expect(fake.tools.size).toBe(0)
-    expect(fake.hooks).toEqual({})
+    expect(fake.hooks.context).toBeUndefined()
+    expect(fake.hooks["execute.before"]).toBeUndefined()
   })
 
   test("stays inactive on invalid options and logs a warning", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
     try {
       const fake = createFakeContext({ rawOptions: { task: { forge: "invalid" } } })
-      await setupPlugin(fake)
+      await setupAgents(fake)
       expect(fake.skills).toEqual([])
       expect(fake.tools.size).toBe(0)
       expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid options"))
