@@ -90,12 +90,6 @@ export class SessionNoteStore {
     return (await this.list(sessionID)).filter((note) => note.status === NOTE_STATUS_ACTIVE)
   }
 
-  /** Persists the session's full note list, preserving its todos. */
-  private async save(sessionID: string, notes: StoredNote[]): Promise<void> {
-    const record = await loadContextRecord(this.storage, sessionID)
-    await saveContextRecord(this.storage, sessionID, { notes, todos: record.todos })
-  }
-
   /** Appends a note and returns it as stored. */
   async add(sessionID: string, text: string, kind: string = NOTE_KIND_NOTE): Promise<StoredNote> {
     requireContextText(text, "note text")
