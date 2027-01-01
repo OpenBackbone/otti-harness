@@ -51,30 +51,6 @@ export const TODO_SOURCE_REVIEW = "review"
 export const TODO_KIND_STUB = "stub"
 export const TODO_KIND_IMPL = "impl"
 
-/** Task-group lifecycle states for the otti-agents group machine. */
-export const GROUP_STATE_DRAFT = "draft"
-export const GROUP_STATE_LOCKED = "locked"
-export const GROUP_STATE_FINISHED = STAGE_FINISHED
-
-/** Per-task states inside a task group. */
-export const GROUP_TASK_STATE_PENDING = TODO_STATUS_PENDING
-export const GROUP_TASK_STATE_VERIFYING = "verifying"
-export const GROUP_TASK_STATE_CLOSED = "closed"
-
-/** How a group task is delivered: through a merged pull request, or as a direct operation result. */
-export const GROUP_TASK_KIND_PR_DELIVERY = "pr-delivery"
-export const GROUP_TASK_KIND_OPERATION = "operation"
-
-/** Owner decisions on a replan request, relayed verbatim by the root agent. */
-export const GROUP_REPLAN_DECISION_CLOSE_GROUP = "close-group"
-export const GROUP_REPLAN_DECISION_DENY = "deny"
-
-/** Verified delivery states of a pr-delivery task, in lifecycle order. */
-export const DELIVERY_READY_FOR_REVIEW = "ready-for-review"
-export const DELIVERY_MERGED = "merged"
-export const DELIVERY_DEPLOYED = "deployed"
-export const DELIVERY_VERIFIED = "verified"
-
 /** Kinds of durable Context notes; freeform notes are the default kind. */
 export const NOTE_KIND_NOTE = "note"
 export const NOTE_KIND_OWNER_INSTRUCTION = "owner_instruction"
@@ -102,19 +78,6 @@ export const NOTE_STATUSES = [NOTE_STATUS_ACTIVE, NOTE_STATUS_SUPERSEDED] as con
 
 /** ID prefix for Context notes and registered waits. */
 export const NOTE_ID_PREFIX = "N"
-
-/** Conditions a registered wait can block on. */
-export const WAIT_CONDITION_SHELL = "shell"
-export const WAIT_CONDITION_CI = "ci"
-export const WAIT_CONDITION_DEPLOY = "deploy"
-export const WAIT_CONDITION_REGISTRY = "registry"
-export const WAIT_CONDITION_REVIEW = "review"
-
-/** States of a registered wait. */
-export const WAIT_STATE_WAITING = "waiting"
-export const WAIT_STATE_COMPLETED = "completed"
-export const WAIT_STATE_FAILED = "failed"
-export const WAIT_STATE_TIMED_OUT = "timed-out"
 
 /** Subagent roles recognized when injecting harness briefs. */
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
@@ -418,10 +381,6 @@ export const MAXIMUM_OCTAL_DIGITS = 3
 export const OCTAL_BASE = 8
 export const MAXIMUM_BYTE_VALUE = 0xff
 export const INVALID_QUOTED_PATH_MESSAGE = "invalid quoted path in PR diff"
-
-export const SECONDS_PER_MINUTE = 60
-export const SECONDS_PER_HOUR = 3_600
-export const SECONDS_PER_DAY = 86_400
 
 export const NOTE_SEPARATOR = "\n\n"
 export const FINGERPRINT_ALGORITHM = "sha256"
