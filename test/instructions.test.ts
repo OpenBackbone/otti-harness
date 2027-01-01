@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import {
   SUBAGENT_ROLE_ERRAND_RUNNER,
-  SUBAGENT_ROLE_PR_REVIEWER,
+  SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
 } from "../src/constants"
 import { createCachedAssetLoader, loadCodingRulesInstructions, loadSubagentBrief, readPromptAsset, resolveSubagentRole, type SubagentRole } from "../src/task/instructions"
@@ -10,13 +10,16 @@ describe("resolveSubagentRole", () => {
   test("maps the configured agent names to their roles", () => {
     expect(resolveSubagentRole(SUBAGENT_ROLE_WORKER)).toBe(SUBAGENT_ROLE_WORKER)
     expect(resolveSubagentRole(SUBAGENT_ROLE_ERRAND_RUNNER)).toBe(SUBAGENT_ROLE_ERRAND_RUNNER)
-    expect(resolveSubagentRole(SUBAGENT_ROLE_PR_REVIEWER)).toBe(SUBAGENT_ROLE_PR_REVIEWER)
+    expect(resolveSubagentRole(SUBAGENT_ROLE_REVIEWER)).toBe(SUBAGENT_ROLE_REVIEWER)
+    expect(resolveSubagentRole("errand")).toBe(SUBAGENT_ROLE_ERRAND_RUNNER)
+    expect(resolveSubagentRole("pr-reviewer")).toBe(SUBAGENT_ROLE_REVIEWER)
+    expect(resolveSubagentRole("reviewer-astra")).toBe(SUBAGENT_ROLE_REVIEWER)
   })
 
   test("leaves primary and unknown agents without a role", () => {
     expect(resolveSubagentRole("build")).toBeUndefined()
     expect(resolveSubagentRole("plan")).toBeUndefined()
-    expect(resolveSubagentRole("reviewer")).toBeUndefined()
+    expect(resolveSubagentRole("custom-agent")).toBeUndefined()
     expect(resolveSubagentRole("")).toBeUndefined()
   })
 })
@@ -25,8 +28,8 @@ describe("loadSubagentBrief", () => {
   test("loads each role brief without placeholders", () => {
     expect(loadSubagentBrief(SUBAGENT_ROLE_WORKER)).toContain("one briefed subtask")
     expect(loadSubagentBrief(SUBAGENT_ROLE_ERRAND_RUNNER)).toContain("one read-only shell errand")
-    expect(loadSubagentBrief(SUBAGENT_ROLE_PR_REVIEWER)).toContain("cross-family reviewer")
-    const roles: SubagentRole[] = [SUBAGENT_ROLE_WORKER, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_PR_REVIEWER]
+    expect(loadSubagentBrief(SUBAGENT_ROLE_REVIEWER)).toContain("cross-family reviewer")
+    const roles: SubagentRole[] = [SUBAGENT_ROLE_WORKER, SUBAGENT_ROLE_ERRAND_RUNNER, SUBAGENT_ROLE_REVIEWER]
     for (const role of roles) {
       expect(loadSubagentBrief(role)).not.toContain("{taskLine}")
       expect(loadSubagentBrief(role)).not.toContain("{statusTool}")

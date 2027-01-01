@@ -63,7 +63,7 @@ export const NOTE_STATUSES = [NOTE_STATUS_ACTIVE, NOTE_STATUS_SUPERSEDED] as con
 export const NOTE_ID_PREFIX = "N"
 
 /** Subagent roles recognized when injecting harness briefs. */
-export const SUBAGENT_ROLE_PR_REVIEWER = "pr-reviewer"
+export const SUBAGENT_ROLE_REVIEWER = "reviewer"
 export const SUBAGENT_ROLE_WORKER = "worker"
 export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
 /** Agent mode the plugin assigns to configured subagent roles. */
@@ -243,7 +243,7 @@ export const HOME_DIRECTORY_PREFIX = "~/"
 
 export const CODING_RULES_PROMPT_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
 export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
-/** Brief for the pr-reviewer role, which posts the Auto-Review verdict on the pull request itself. */
+/** Brief for the reviewer role, which posts the Auto-Review verdict on the pull request itself. */
 export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
 export const WORKER_BRIEF_RELATIVE_PATH = "src/task/prompts/worker.md"
 export const ERRAND_RUNNER_BRIEF_RELATIVE_PATH = "src/task/prompts/errand-runner.md"

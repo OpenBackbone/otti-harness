@@ -29,7 +29,7 @@ combined entrypoint.
   `src/sequential-id.ts`. `src/task/` holds only the shared prompt-asset
   loading (`instructions.ts`) used by otti-agents.
 - Coding-rules assets live in `src/task/prompts/` (coding rules, Rust annex,
-  and the worker/errand-runner/pr-reviewer briefs); behaviour guidelines live
+  and the worker/errand-runner/reviewer briefs); behaviour guidelines live
   in `src/agents/prompts/`. All are injected by otti-agents, not loaded as
   separate skills.
 - Tests live in `test/` and call only the public API of the modules they cover.

@@ -32,7 +32,7 @@ describe("plugin setup", () => {
         { id: "build" },
         { id: "worker" },
         { id: "errand-runner" },
-        { id: "pr-reviewer" },
+        { id: "reviewer" },
       ],
       sessions: {
         sub: { agent: "errand-runner", parentID: "root" },
@@ -47,7 +47,7 @@ describe("plugin setup", () => {
     expect(byId.get("worker")?.permissions).toEqual([])
     expect(byId.get("errand-runner")?.mode).toBe("subagent")
     expect(byId.get("errand-runner")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
-    expect(byId.get("pr-reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
+    expect(byId.get("reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
     await fake.hooks.prompt!({ sessionID: "sub" })
     expect(fake.instructionPuts).toHaveLength(1)
     expect(String(fake.instructionPuts[0]?.value)).toContain("one read-only shell errand")
@@ -64,6 +64,31 @@ describe("plugin setup", () => {
     expect(String(fake.instructionPuts[3]?.value)).toContain("## Behaviour guidelines")
     expect(String(fake.instructionPuts[3]?.value)).not.toContain("one read-only shell errand")
     expect(fake.instructionRemoves).toEqual([])
+  })
+
+  test("otti-agents applies configured subagent options to declared agents", async () => {
+    const fake = createFakeContext({
+      rawOptions: {
+        subagents: {
+          worker: { model: "opencode-go/muse-ember-1.1", variant: "high" },
+          reviewer: { system: "Review only this pull request." },
+        },
+      },
+      agents: [
+        { id: "worker" },
+        {
+          id: "reviewer",
+          permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+        },
+      ],
+      sessions: { sub: { agent: "reviewer", parentID: "root" } },
+    })
+    await setupAgents(fake)
+    const byId = new Map(fake.agents.map((agent) => [agent.id, agent]))
+    expect(byId.get("worker")?.model).toEqual({ providerID: "opencode-go", id: "muse-ember-1.1", variant: "high" })
+    expect(byId.get("reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
+    await fake.hooks.prompt!({ sessionID: "sub" })
+    expect(String(fake.instructionPuts[0]?.value)).toContain("Review only this pull request.")
   })
 
   test("otti-agents registers note tools that write to the session Context", async () => {
