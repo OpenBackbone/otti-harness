@@ -57,12 +57,12 @@ options make only that plugin log a warning and stay inactive.
 ### Subagents and briefs
 
 Subagents are declared in OpenCode's `agents` config. Agents named `worker`,
-`errand-runner`, and `reviewer` (or `reviewer-*`, `pr-reviewer`) are
-configured as subagents; the read-only roles (`errand-runner`, `reviewer`)
-also get an edit-deny permission. The `subagents` plugin option applies
-model, variant, and system-brief overrides to those declared agents; the
-plugin does not create agents. On every prompt, each session's plugin-managed
-instruction entry is synced:
+`errand-runner` (or `errand`), and `reviewer` (or `reviewer-*`,
+`pr-reviewer`) are configured as subagents; the read-only roles
+(`errand-runner`, `reviewer`) also get an edit-deny permission. The
+`subagents` plugin option applies model, variant, and system-brief overrides
+to those declared agents; the plugin does not create agents. On every prompt,
+each session's plugin-managed instruction entry is synced:
 
 - subagent sessions (those with a parent session) get their role brief —
   worker: one briefed subtask, stub-only rule, no scope shrinking;
@@ -127,8 +127,8 @@ expands to the home directory.
 
 `otti-agents` accepts only the `subagents` map (role or agent name to
 optional `model`/`variant`/`system` entries). `model` is `providerID/modelID`;
-`system` replaces the bundled role brief. Subagent agents themselves are
-declared in OpenCode's `agents` config.
+`variant` requires `model`; `system` replaces the bundled role brief.
+Subagent agents themselves are declared in OpenCode's `agents` config.
 
 ## Scope
 

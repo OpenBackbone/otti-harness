@@ -8,6 +8,7 @@ import {
   TODO_STATUSES,
   PERMISSION_ACTION_EDIT,
   PERMISSION_EFFECT_DENY,
+  PERMISSION_RESOURCE_ALL,
   NOTE_SEPARATOR,
   SESSION_COMPACTION_HOOK,
   SESSION_PROMPT_HOOK,
@@ -69,19 +70,23 @@ function applySubagentOptions(draft: { mode?: string; permissions: Array<Record<
   if (role === SUBAGENT_ROLE_ERRAND_RUNNER || role === SUBAGENT_ROLE_REVIEWER) {
     const hasEditDeny = draft.permissions.some(
       (permission) =>
-        permission.action === PERMISSION_ACTION_EDIT && permission.effect === PERMISSION_EFFECT_DENY,
+        permission.action === PERMISSION_ACTION_EDIT &&
+        permission.resource === PERMISSION_RESOURCE_ALL &&
+        permission.effect === PERMISSION_EFFECT_DENY,
     )
     if (!hasEditDeny) {
       draft.permissions = [
         ...draft.permissions,
-        { action: PERMISSION_ACTION_EDIT, resource: "*", effect: PERMISSION_EFFECT_DENY },
+        {
+          action: PERMISSION_ACTION_EDIT,
+          resource: PERMISSION_RESOURCE_ALL,
+          effect: PERMISSION_EFFECT_DENY,
+        },
       ]
     }
   }
   if (override?.model) {
     draft.model = parseModelRef(override.model, override.variant)
-  } else if (override?.variant && draft.model) {
-    draft.model = { ...(draft.model as Record<string, unknown>), variant: override.variant }
   }
 }
 

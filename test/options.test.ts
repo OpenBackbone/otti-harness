@@ -59,6 +59,7 @@ describe("plugin options", () => {
       { subagents: { worker: { model: "" } } },
       { subagents: { worker: { model: 42 } } },
       { subagents: { worker: { model: "missing-provider" } } },
+      { subagents: { worker: { variant: "high" } } },
       { subagents: { worker: { modle: "p/m" } } },
       { subagents: { "": {} } },
       { subagents: JSON.parse('{"__proto__":{}}') },

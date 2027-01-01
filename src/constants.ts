@@ -72,6 +72,8 @@ export const SUBAGENT_MODE = "subagent"
 export const PERMISSION_ACTION_EDIT = "edit"
 /** Permission effect denying an action. */
 export const PERMISSION_EFFECT_DENY = "deny"
+/** Resource pattern matching every resource in a permission rule. */
+export const PERMISSION_RESOURCE_ALL = "*"
 /** Session hook fired before a prompt runs; briefs are synced there. */
 export const SESSION_PROMPT_HOOK = "prompt"
 /** Session hook fired on compaction; the deterministic summary is rendered there. */

@@ -91,6 +91,22 @@ describe("plugin setup", () => {
     expect(String(fake.instructionPuts[0]?.value)).toContain("Review only this pull request.")
   })
 
+  test("otti-agents adds a full edit deny even when a scoped rule exists", async () => {
+    const fake = createFakeContext({
+      agents: [
+        {
+          id: "reviewer",
+          permissions: [{ action: "edit", resource: "src/**", effect: "deny" }],
+        },
+      ],
+    })
+    await setupAgents(fake)
+    expect(fake.agents[0]?.permissions).toEqual([
+      { action: "edit", resource: "src/**", effect: "deny" },
+      { action: "edit", resource: "*", effect: "deny" },
+    ])
+  })
+
   test("otti-agents registers note tools that write to the session Context", async () => {
     const fake = createFakeContext()
     await setupAgents(fake)

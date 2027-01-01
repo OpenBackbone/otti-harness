@@ -195,7 +195,12 @@ function parseSubagentOptions(raw: unknown, field: string): SubagentOptions {
       throw new InvalidOptionsError(`${field}.model must be providerID/modelID`)
     }
   }
-  if (record.variant !== undefined) parsed.variant = readString(record.variant, `${field}.variant`, "")
+  if (record.variant !== undefined) {
+    parsed.variant = readString(record.variant, `${field}.variant`, "")
+    if (parsed.model === undefined) {
+      throw new InvalidOptionsError(`${field}.variant requires ${field}.model`)
+    }
+  }
   if (record.system !== undefined) parsed.system = readString(record.system, `${field}.system`, "")
   rejectUnknownOptionKeys(record, parsed as Record<string, unknown>, field)
   return parsed
