@@ -100,6 +100,9 @@ describe("resolveSubagentRole", () => {
     expect(resolveSubagentRole(TEST_CUSTOM_REVIEWER_AGENT, taskConfigured, {}, TEST_TASK_REF)).toBe(
       SUBAGENT_ROLE_REVIEWER,
     )
+    expect(
+      resolveSubagentRole(TEST_CUSTOM_REVIEWER_AGENT, taskConfigured, {}, TEST_TASK_REF, SUBAGENT_ROLE_PR_REVIEWER),
+    ).toBe(SUBAGENT_ROLE_PR_REVIEWER)
     expect(resolveSubagentRole(TEST_IMPLEMENTER_AGENT, taskConfigured, {}, markedPrompt)).toBeUndefined()
   })
 })

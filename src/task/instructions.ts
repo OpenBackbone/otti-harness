@@ -59,13 +59,16 @@ export function promptMarksPrReview(promptText: string | undefined): boolean {
  * Resolves an agent identifier to a known subagent role, if any. A prompt carrying the
  * pr-review marker resolves a configured reviewer agent to the pr-reviewer role for that
  * session, even when the same agent is also (or only) mapped as a task reviewer; without
- * the marker a configured task reviewer wins over the pr-reviewer map.
+ * the marker a configured task reviewer wins over the pr-reviewer map. A previously
+ * resolved pr-reviewer role is sticky: unmarked follow-up prompts in the same session
+ * (the same-session re-review flow) keep the pr-reviewer role.
  */
 export function resolveSubagentRole(
   agent: string,
   configuredReviewerAgents: Readonly<Record<string, string>>,
   configuredPrReviewerAgents: Readonly<Record<string, string>> = {},
   promptText?: string,
+  previousRole?: SubagentRole,
 ): SubagentRole | undefined {
   switch (agent) {
     case SUBAGENT_ROLE_WORKER:
@@ -80,7 +83,9 @@ export function resolveSubagentRole(
   const inReviewerMap = Object.prototype.hasOwnProperty.call(configuredReviewerAgents, agent)
   const inPrReviewerMap = Object.prototype.hasOwnProperty.call(configuredPrReviewerAgents, agent)
   if (promptMarksPrReview(promptText) && (inReviewerMap || inPrReviewerMap)) return SUBAGENT_ROLE_PR_REVIEWER
-  if (inReviewerMap) return SUBAGENT_ROLE_REVIEWER
+  if (inReviewerMap) {
+    return previousRole === SUBAGENT_ROLE_PR_REVIEWER ? SUBAGENT_ROLE_PR_REVIEWER : SUBAGENT_ROLE_REVIEWER
+  }
   return inPrReviewerMap ? SUBAGENT_ROLE_PR_REVIEWER : undefined
 }
 

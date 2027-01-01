@@ -10,8 +10,15 @@ import {
   IDENTITY_ROOT_ENV,
   INGRESS_ROUTES_PATH_ENV,
   MERGE_POLICY_ENV,
+  PERMISSION_ACTION_EDIT,
+  PERMISSION_ACTION_SHELL,
+  PERMISSION_EFFECT_DENY,
+  PERMISSION_EVALUATE_HOOK,
   PLUGIN_ROOT_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
+  PR_REVIEW_PROMPT_MARKER,
+  SESSION_PROMPT_HOOK,
+  VERDICT_APPROVE,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
   fullToolName,
@@ -21,10 +28,15 @@ import agentsPlugin from "../src/agents/index"
 import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
 import {
+  TEST_CHILD_SESSION_ID,
+  TEST_CUSTOM_REVIEWER_AGENT,
   TEST_DEFINITION_OF_DONE,
+  TEST_FAMILY_B,
   TEST_GROUP_TASK_TITLE,
   TEST_GROUP_TITLE,
+  TEST_PR_REFERENCE,
   TEST_SESSION_ID,
+  TEST_TODO_ID_1,
 } from "./constants"
 import { createFakeContext, duplicateReadExchange } from "./helpers"
 
@@ -73,6 +85,54 @@ describe("plugin setup", () => {
     })
     const second = (messages[1]!.content[1] as { result: { type: string; value: string } }).result
     expect(second.value).toContain("Same read result")
+  })
+
+  test("keeps a marked pr-review session in the pr-reviewer role across unmarked follow-ups", async () => {
+    const fake = createFakeContext({
+      rawOptions: { reviewers: { agents: { [TEST_CUSTOM_REVIEWER_AGENT]: TEST_FAMILY_B } } },
+      sessions: {
+        [TEST_SESSION_ID]: { agent: "build" },
+        [TEST_CHILD_SESSION_ID]: { agent: TEST_CUSTOM_REVIEWER_AGENT, parentID: TEST_SESSION_ID },
+      },
+      agents: [{ id: "build" }, { id: TEST_CUSTOM_REVIEWER_AGENT }],
+    })
+    await setupAgents(fake)
+    const promptHook = fake.hooks[SESSION_PROMPT_HOOK]!
+    const lastInstruction = () => String(fake.instructionPuts.at(-1)?.value ?? "")
+
+    await promptHook({
+      sessionID: TEST_CHILD_SESSION_ID,
+      prompt: { text: `${PR_REVIEW_PROMPT_MARKER} Review PR ${TEST_PR_REFERENCE} at its exact head` },
+    })
+    expect(lastInstruction()).toContain("cross-family reviewer of one pull request")
+    expect(lastInstruction()).not.toContain("verify task completion against its definition of done")
+
+    await promptHook({ sessionID: TEST_CHILD_SESSION_ID, prompt: { text: "Re-review the fix range" } })
+    expect(lastInstruction()).toContain("cross-family reviewer of one pull request")
+
+    const permissionHook = fake.hooks[PERMISSION_EVALUATE_HOOK]!
+    const forgeShellEvent: Record<string, unknown> = {
+      sessionID: TEST_CHILD_SESSION_ID,
+      action: PERMISSION_ACTION_SHELL,
+      resources: ["gt pr view 7"],
+    }
+    await permissionHook(forgeShellEvent)
+    expect(forgeShellEvent.effect).toBeUndefined()
+    const editEvent: Record<string, unknown> = {
+      sessionID: TEST_CHILD_SESSION_ID,
+      action: PERMISSION_ACTION_EDIT,
+      resources: ["/workspace/widget.ts"],
+    }
+    await permissionHook(editEvent)
+    expect(editEvent.effect).toBe(PERMISSION_EFFECT_DENY)
+
+    const reviewTool = fake.tools.get(fullToolName(GROUP_TOOL_NAMES.groupReview))!
+    await expect(
+      reviewTool.execute(
+        { taskId: TEST_TODO_ID_1, verdict: VERDICT_APPROVE },
+        { sessionID: TEST_CHILD_SESSION_ID, agent: TEST_CUSTOM_REVIEWER_AGENT },
+      ),
+    ).rejects.toThrow("only a reviewer may adjudicate")
   })
 
   test("registers identity shell PATH and environment hooks when a registry and wrappers exist", async () => {

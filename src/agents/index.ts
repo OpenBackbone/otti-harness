@@ -105,7 +105,13 @@ async function syncGuidelineInstruction(
   const agent = await getSessionAgent(ctx, sessionID)
   const parentID = await getParentSessionID(ctx, sessionID)
   const role = parentID
-    ? resolveSubagentRole(agent, options.reviewers.agents, options.reviewers.prReviewerAgents, promptText)
+    ? resolveSubagentRole(
+        agent,
+        options.reviewers.agents,
+        options.reviewers.prReviewerAgents,
+        promptText,
+        hooks.sessionRoles.get(sessionID),
+      )
     : undefined
   if (parentID) {
     if (role) hooks.sessionRoles.set(sessionID, role)
