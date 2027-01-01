@@ -405,15 +405,6 @@ export const END_OF_OPTIONS_TOKEN = "--";
 export const BASE_BRANCH_OPTION = "--base";
 /** Option naming a pull request's head branch. */
 export const HEAD_BRANCH_OPTION = "--head";
-/** Option passing the working tree to the PR policy checker. */
-export const PR_POLICY_WORKING_TREE_OPTION = "--working-tree";
-/** Option passing the repository name to the PR policy checker. */
-export const PR_POLICY_REPOSITORY_NAME_OPTION = "--repository-name";
-/** Workspace-relative path of the PR policy checker. */
-export const PR_POLICY_CHECKER_PATH = "pr_policy.py";
-/** Identity use a pull request creator needs to merge its own pull request. */
-export const MERGE_CAPABILITY = "merge" as const;
-
 /** Environment variable that relocates the gt config directory. */
 export const GITEA_CLI_CONFIG_DIR_ENV = "GITEA_CLI_CONFIG_DIR";
 /** gt's config directory under the home directory on macOS. */
@@ -450,9 +441,6 @@ export const IDENTITY_ROOT_ENV = "OTTI_IDENTITY_ROOT";
 /** Environment overrides for workspace-specific identity paths. */
 export const WORKSPACE_LAYOUT_PATH_ENV = "OTTI_IDENTITY_WORKSPACE_LAYOUT";
 export const INGRESS_ROUTES_PATH_ENV = "OTTI_IDENTITY_INGRESS_ROUTES";
-export const PR_POLICY_CHECKER_PATH_ENV = "OTTI_IDENTITY_PR_POLICY_CHECKER";
-/** Environment variable carrying serialized task merge policy JSON to agent-exec. */
-export const MERGE_POLICY_ENV = "OTTI_IDENTITY_MERGE_POLICY";
 /** Identity plugin option defaults. */
 export const DEFAULT_IDENTITY_ENABLED = true;
 export const DEFAULT_IDENTITY_REGISTRY_PATH = ".opencode/identities.yaml";
