@@ -1,4 +1,7 @@
 import {
+  DELIVERY_MERGED,
+  DELIVERY_READY_FOR_REVIEW,
+  DELIVERY_STATES,
   GROUP_REPLAN_DECISION_CLOSE_GROUP,
   GROUP_REPLAN_DECISION_DENY,
   GROUP_STATE_DRAFT,
@@ -33,6 +36,9 @@ export type GroupTaskState =
 /** How a group task is delivered: through a merged pull request, or as a direct operation result. */
 export type GroupTaskKind = (typeof GROUP_TASK_KINDS)[number]
 
+/** Verified delivery progress of a pr-delivery task, in lifecycle order. */
+export type DeliveryState = (typeof DELIVERY_STATES)[number]
+
 /** One task in a group, carrying the definition of done fixed when it was created or appended. */
 export interface GroupTask {
   readonly id: string
@@ -45,8 +51,16 @@ export interface GroupTask {
   readonly prRef?: string
   /** Whether the delivery pull request has merged; always false for operation tasks. */
   readonly prMerged: boolean
+  /** Verified delivery progress; merged and later states require the pull request to have merged. */
+  readonly delivery?: DeliveryState
   /** Model family recorded when this task's finish was requested; reviewer independence is judged against it. */
   readonly implementerFamily?: string
+}
+
+/** An owner's stop report awaiting acknowledgement; present only on a locked group. */
+export interface GroupStopRequest {
+  readonly reason: string
+  readonly requestedAt: string
 }
 
 /** A root agent's replan report awaiting the owner's permit to close or revise the group. */
@@ -67,6 +81,8 @@ export interface TaskGroup {
   readonly manualMerge: boolean
   /** Replan report awaiting the owner's permit; present only on a locked group. */
   readonly replanRequest?: GroupReplanRequest
+  /** Owner stop report awaiting acknowledgement; present only on a locked group. */
+  readonly stopRequest?: GroupStopRequest
   /** True when the owner permitted closing this group with open tasks abandoned. */
   readonly closedViaOwnerReplan: boolean
   readonly createdAt: string
@@ -205,6 +221,7 @@ export function copyTaskGroup(group: TaskGroup): TaskGroup {
     ...group,
     tasks: copyGroupTasks(group.tasks),
     ...(group.replanRequest ? { replanRequest: { ...group.replanRequest } } : {}),
+    ...(group.stopRequest ? { stopRequest: { ...group.stopRequest } } : {}),
   }
 }
 
@@ -264,6 +281,25 @@ export function assertGroupInvariants(group: TaskGroup): void {
     if (task.prMerged && task.kind !== GROUP_TASK_KIND_PR_DELIVERY) {
       throw new HarnessError(`operation group task ${task.id} cannot record a merged PR`)
     }
+    if (task.delivery !== undefined) {
+      if (!(DELIVERY_STATES as readonly string[]).includes(task.delivery)) {
+        throw new HarnessError(`group task ${task.id} has unknown delivery state '${task.delivery}'`)
+      }
+      if (task.kind !== GROUP_TASK_KIND_PR_DELIVERY) {
+        throw new HarnessError(`operation group task ${task.id} cannot record a delivery state`)
+      }
+      if (
+        DELIVERY_STATES.indexOf(task.delivery) >= DELIVERY_STATES.indexOf(DELIVERY_MERGED) &&
+        !task.prMerged
+      ) {
+        throw new HarnessError(`group task ${task.id} is ${task.delivery} but its PR has not merged`)
+      }
+      if (task.delivery === DELIVERY_READY_FOR_REVIEW && task.prMerged) {
+        throw new HarnessError(
+          `group task ${task.id} is ${DELIVERY_READY_FOR_REVIEW} but its PR has already merged`,
+        )
+      }
+    }
     if (
       task.kind === GROUP_TASK_KIND_PR_DELIVERY &&
       !task.prMerged &&
@@ -304,6 +340,17 @@ export function assertGroupInvariants(group: TaskGroup): void {
     }
     if (group.replanRequest.requestedAt.trim().length === 0) {
       throw new HarnessError("replan request time must not be blank")
+    }
+  }
+  if (group.stopRequest !== undefined) {
+    if (group.state !== GROUP_STATE_LOCKED) {
+      throw new HarnessError(`stop request is only valid on a locked group; group is ${group.state}`)
+    }
+    if (group.stopRequest.reason.trim().length === 0) {
+      throw new HarnessError("stop request reason must not be blank")
+    }
+    if (group.stopRequest.requestedAt.trim().length === 0) {
+      throw new HarnessError("stop request time must not be blank")
     }
   }
   if (group.closedViaOwnerReplan && group.state !== GROUP_STATE_FINISHED) {
@@ -354,6 +401,18 @@ export function assertGroupSuccessor(previous: TaskGroup, next: TaskGroup): void
     if (previousTask.prMerged && !nextTask.prMerged) {
       throw new HarnessError(`group task ${previousTask.id} merged PR cannot become unmerged`)
     }
+    if (previousTask.delivery !== undefined && nextTask.delivery === undefined) {
+      throw new HarnessError(`group task ${previousTask.id} delivery state cannot be lost once recorded`)
+    }
+    if (
+      previousTask.delivery !== undefined &&
+      nextTask.delivery !== undefined &&
+      DELIVERY_STATES.indexOf(nextTask.delivery) < DELIVERY_STATES.indexOf(previousTask.delivery)
+    ) {
+      throw new HarnessError(
+        `group task ${previousTask.id} delivery cannot regress from ${previousTask.delivery} to ${nextTask.delivery}`,
+      )
+    }
     if (nextTask.state === GROUP_TASK_STATE_PENDING && nextTask.implementerFamily !== undefined) {
       throw new HarnessError(`group task ${previousTask.id} implementer family must clear when it returns to pending`)
     }
@@ -392,6 +451,14 @@ export function assertGroupSuccessor(previous: TaskGroup, next: TaskGroup): void
       next.replanRequest.requestedAt !== previous.replanRequest.requestedAt)
   ) {
     throw new HarnessError("recorded replan request cannot change before the owner decides it")
+  }
+  if (
+    previous.stopRequest !== undefined &&
+    next.stopRequest !== undefined &&
+    (next.stopRequest.reason !== previous.stopRequest.reason ||
+      next.stopRequest.requestedAt !== previous.stopRequest.requestedAt)
+  ) {
+    throw new HarnessError("recorded stop request cannot change before the owner acknowledges it")
   }
   assertGroupInvariants(next)
 }
@@ -488,7 +555,7 @@ export function applyGroupTaskReview(
   }
   const closed = withGroupTaskState(group, taskID, GROUP_TASK_STATE_CLOSED, now)
   const allClosed = closed.tasks.every((candidate) => candidate.state === GROUP_TASK_STATE_CLOSED)
-  return allClosed ? { ...closed, state: GROUP_STATE_FINISHED } : closed
+  return allClosed ? { ...closed, state: GROUP_STATE_FINISHED, stopRequest: undefined } : closed
 }
 
 /** Records a pr-delivery task's pull request as merged, optionally recording its reference for the first time. */
@@ -510,7 +577,19 @@ export function markGroupTaskPrMerged(
     ...group,
     updatedAt: now,
     tasks: copyGroupTasks(group.tasks).map((candidate) =>
-      candidate.id === taskID ? { ...candidate, prMerged: true, prRef: prRef ?? candidate.prRef } : candidate,
+      candidate.id === taskID
+        ? {
+            ...candidate,
+            prMerged: true,
+            prRef: prRef ?? candidate.prRef,
+            delivery:
+              candidate.delivery !== undefined &&
+              DELIVERY_STATES.indexOf(candidate.delivery) >
+                DELIVERY_STATES.indexOf(DELIVERY_MERGED)
+                ? candidate.delivery
+                : DELIVERY_MERGED,
+          }
+        : candidate,
     ),
   }
 }
@@ -544,6 +623,7 @@ export function decideGroupReplan(group: TaskGroup, decision: GroupReplanDecisio
     state: GROUP_STATE_FINISHED,
     closedViaOwnerReplan: true,
     replanRequest: undefined,
+    stopRequest: undefined,
     updatedAt: now,
   }
 }

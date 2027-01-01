@@ -176,6 +176,8 @@ export class GroupService {
         return {
           context: {
             notes: copied.notes,
+            waits: [],
+            allocations: [],
             group: copyTaskGroup(group),
             createdAt: copied.createdAt,
             updatedAt: this.now(),

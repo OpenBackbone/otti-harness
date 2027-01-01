@@ -194,6 +194,14 @@ export const TEST_TODO_ID_2 = "T2";
 export const TEST_PR_REVIEWER_AGENT = "reviewer-pr-astra";
 export const TEST_PR_REFERENCE = "acme/widget#7";
 export const TEST_REPLAN_REASON = "The widget scope changed with the new spec";
+export const TEST_STOP_REASON = "Stop shipping the widget today";
+export const TEST_NOTE_ID_1 = "N1";
+export const TEST_NOTE_ID_2 = "N2";
+export const TEST_NOTE_ID_3 = "N3";
+export const TEST_WAIT_ID_1 = "W1";
+export const TEST_WAIT_ID_2 = "W2";
+export const TEST_CI_URL = "https://ci.example.invalid/widget/runs/1";
+export const TEST_BRANCH_NAME = "widget-branch";
 export const TEST_SECOND_PR_NUMBER = 8;
 export const TEST_SECOND_PR_KEY = `${TEST_REPO_LABEL}#${TEST_SECOND_PR_NUMBER}`;
 /** Shared issue-comment fixtures for forge adapter tests. */
