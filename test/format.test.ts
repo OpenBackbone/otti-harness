@@ -24,6 +24,17 @@ describe("loadBehaviourGuidelines", () => {
     expect(guidelines).not.toContain("## Task groups")
     expect(guidelines).not.toContain("group_add_task")
     expect(guidelines).not.toContain("group_note")
+    expect(guidelines).not.toContain("task reviewer")
+  })
+
+  test("includes the required workflow rules", () => {
+    const guidelines = loadBehaviourGuidelines()
+    expect(guidelines).toContain("search the Internet for best practices")
+    expect(guidelines).toContain("a todo is either a PR or a step to perform")
+    expect(guidelines).toMatch(/a PR todo is finished only after it\s+merges/)
+    expect(guidelines).toContain("Steps can go straight without a review")
+    expect(guidelines).toContain("Auto-Review: <full head SHA>")
+    expect(guidelines).toContain("Close the list once everything is checked")
   })
 })
 
