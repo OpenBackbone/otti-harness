@@ -50,6 +50,7 @@ describe("otti-identity entrypoint", () => {
   test("extracts workspace option values from CLI arguments", () => {
     expect(getOptionValue(["check", "--ci", "--workspace", "/tmp/ws"], ["--workspace"])).toBe("/tmp/ws")
     expect(getOptionValue(["use", "id", "--workspace=/tmp/ws"], ["--workspace"])).toBe("/tmp/ws")
+    expect(getOptionValue(["check", "--workspace", "first", "--workspace", "second"], ["--workspace"])).toBe("first")
     expect(getOptionValue(["status"], ["--workspace"])).toBeUndefined()
   })
 

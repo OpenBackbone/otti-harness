@@ -370,6 +370,22 @@ describe("providers", () => {
     expect(verify.verify(pair.publicKey, signature, "base64url")).toBe(true);
   });
 
+  test("signs a GitHub App JWT from a PKCS#1 private key", async () => {
+    const pkcs1Pair = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    });
+    const jwt = await signJwt(12345, pkcs1Pair.privateKey, 1_700_000_000);
+    const [header, payload, signature] = jwt.split(".");
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" });
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+    expect(claims).toMatchObject({ iss: 12345, iat: 1_700_000_000 - 60, exp: 1_700_000_000 + 540 });
+    const verify = createVerify("RSA-SHA256");
+    verify.update(`${header}.${payload}`);
+    expect(verify.verify(pkcs1Pair.publicKey, signature, "base64url")).toBe(true);
+  });
+
   test("exchanges a JWT for an installation token", async () => {
     await withTemporaryDirectory(async (root) => {
       const key = join(root, "app.pem");

@@ -4,12 +4,12 @@ import { ERROR_PREFIX } from "../constants";
 /** Returns the first value given for a named option, as `--name value` or `--name=value`. */
 export function getOptionValue(args: string[], names: string[]): string | undefined {
   const options = Object.fromEntries(
-    names.map((name) => [normalizeOptionName(name), { type: "string" as const }]),
+    names.map((name) => [normalizeOptionName(name), { type: "string" as const, multiple: true }]),
   );
   const { values } = parseArgs({ args, options, strict: false, allowPositionals: true });
   for (const name of names) {
     const value = values[normalizeOptionName(name)];
-    if (typeof value === "string") return value;
+    if (Array.isArray(value) && typeof value[0] === "string") return value[0];
   }
   return undefined;
 }

@@ -35,4 +35,3 @@ export async function getSessionAgent(ctx: PluginContext, sessionID: string): Pr
     )
   }
 }
-

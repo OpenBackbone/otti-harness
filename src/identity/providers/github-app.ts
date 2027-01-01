@@ -1,3 +1,4 @@
+import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { SignJWT, importPKCS8 } from "jose";
 
@@ -13,7 +14,9 @@ export interface InstallationToken {
 }
 
 export async function signJwt(appId: number, privateKey: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
-  const key = await importPKCS8(privateKey, "RS256");
+  // GitHub App keys are often PKCS#1; jose accepts PKCS#8 only.
+  const pkcs8 = createPrivateKey(privateKey).export({ type: "pkcs8", format: "pem" }).toString();
+  const key = await importPKCS8(pkcs8, "RS256");
   // GitHub accepts the app id as `iss`; jose types `iss` as a string.
   return await new SignJWT({ iss: appId as unknown as string })
     .setProtectedHeader({ alg: "RS256", typ: "JWT" })
