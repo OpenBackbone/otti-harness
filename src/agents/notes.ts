@@ -11,8 +11,10 @@ import { HarnessError } from "../errors"
 import { getNextSequentialId } from "../sequential-id"
 import {
   parseStoredNotes,
+  parseStoredTodos,
   type KeyValueStorage,
   type StoredNote,
+  type StoredTodo,
 } from "../storage"
 import { isRecord } from "../validation"
 
@@ -22,6 +24,29 @@ export function renderNote(note: StoredNote): string {
   return `${note.id} [${note.kind}] ${note.text}${supersedes}`
 }
 
+/** The notes and todos persisted together in one session Context record. */
+export interface ContextRecord {
+  notes: StoredNote[]
+  todos: StoredTodo[]
+}
+
+/** Loads a session's Context record, tolerating a missing record. */
+export async function loadContextRecord(storage: KeyValueStorage, sessionID: string): Promise<ContextRecord> {
+  const record = await storage.get(`${STORAGE_KEY_CONTEXT}:${sessionID}`)
+  if (record === undefined) return { notes: [], todos: [] }
+  if (!isRecord(record)) throw new HarnessError(`stored Context record for session ${sessionID} is malformed`)
+  const prefix = `stored Context record for session ${sessionID}`
+  return {
+    notes: parseStoredNotes(record.notes ?? [], prefix),
+    todos: parseStoredTodos(record.todos ?? [], prefix),
+  }
+}
+
+/** Persists a session's Context record. */
+export async function saveContextRecord(storage: KeyValueStorage, sessionID: string, record: ContextRecord): Promise<void> {
+  await storage.set(`${STORAGE_KEY_CONTEXT}:${sessionID}`, { notes: record.notes, todos: record.todos })
+}
+
 /** Per-session durable notes over the plugin Context storage. */
 export class SessionNoteStore {
   constructor(
@@ -29,17 +54,9 @@ export class SessionNoteStore {
     private readonly now: () => string = () => new Date().toISOString(),
   ) {}
 
-  /** Storage key of the session's Context record. */
-  private keyFor(sessionID: string): string {
-    return `${STORAGE_KEY_CONTEXT}:${sessionID}`
-  }
-
   /** Loads the session's notes, tolerating a missing record. */
   async list(sessionID: string): Promise<StoredNote[]> {
-    const record = await this.storage.get(this.keyFor(sessionID))
-    if (record === undefined) return []
-    if (!isRecord(record)) throw new HarnessError(`stored Context record for session ${sessionID} is malformed`)
-    return parseStoredNotes(record.notes ?? [], `stored Context record for session ${sessionID}`)
+    return (await loadContextRecord(this.storage, sessionID)).notes
   }
 
   /** Loads only the session's active notes, in append order. */
@@ -47,9 +64,10 @@ export class SessionNoteStore {
     return (await this.list(sessionID)).filter((note) => note.status === NOTE_STATUS_ACTIVE)
   }
 
-  /** Persists the session's full note list. */
+  /** Persists the session's full note list, preserving its todos. */
   private async save(sessionID: string, notes: StoredNote[]): Promise<void> {
-    await this.storage.set(this.keyFor(sessionID), { notes })
+    const record = await loadContextRecord(this.storage, sessionID)
+    await saveContextRecord(this.storage, sessionID, { notes, todos: record.todos })
   }
 
   /** Appends a note and returns it as stored. */

@@ -69,7 +69,7 @@ describe("plugin setup", () => {
   test("otti-agents registers note tools that write to the session Context", async () => {
     const fake = createFakeContext()
     await setupAgents(fake)
-    expect([...fake.tools.keys()].sort()).toEqual(["otti_note_add", "otti_note_list", "otti_note_supersede"])
+    expect([...fake.tools.keys()].sort()).toEqual(["otti_note_add", "otti_note_list", "otti_note_supersede", "otti_todo_add", "otti_todo_list", "otti_todo_set"])
     const context = { sessionID: "s1", agent: "build" }
     const added = await fake.tools.get("otti_note_add")!.execute({ note: "hello", kind: "decision" }, context)
     expect(added.content).toContain("N1 [decision] hello")
@@ -77,6 +77,10 @@ describe("plugin setup", () => {
     expect(listed.content).toContain("N1 [decision] hello")
     const replaced = await fake.tools.get("otti_note_supersede")!.execute({ id: "N1", note: "hello again" }, context)
     expect(replaced.content).toContain("N2 [decision] hello again (supersedes N1)")
+    const todo = await fake.tools.get("otti_todo_add")!.execute({ todo: "write tests" }, context)
+    expect(todo.content).toContain("T1 [pending] write tests")
+    const todoDone = await fake.tools.get("otti_todo_set")!.execute({ id: "T1", status: "done" }, context)
+    expect(todoDone.content).toContain("T1 [done] write tests")
   })
 
   test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {

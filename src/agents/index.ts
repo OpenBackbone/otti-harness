@@ -5,6 +5,7 @@ import {
   NOTE_TOOL_NAMESPACE_DESCRIPTION,
   TOOL_NAMES,
   TOOL_NAMESPACE,
+  TODO_STATUSES,
   PERMISSION_ACTION_EDIT,
   PERMISSION_EFFECT_DENY,
   NOTE_SEPARATOR,
@@ -25,6 +26,7 @@ import {
 } from "../task/instructions"
 import { buildGuidelineInstruction, loadBehaviourGuidelines } from "./format"
 import { SessionNoteStore, renderActiveNotes, renderNote } from "./notes"
+import { SessionTodoStore, renderTodo, renderTodos } from "./todos"
 import {
   EMPTY_INPUT_SCHEMA,
   createToolRegistrar,
@@ -64,6 +66,43 @@ async function registerRoleAgents(ctx: PluginContext): Promise<void> {
         }
       })
     }
+  })
+}
+
+/** Registers the per-session todo tools (add, list, set status) over the Context store. */
+async function registerTodoTools(ctx: PluginContext): Promise<void> {
+  const store = new SessionTodoStore(ctx.storage)
+  await ctx.tool.transform((editor) => {
+    const addTool = createToolRegistrar(editor as unknown as TaskToolEditor)
+    addTool(
+      TOOL_NAMES.todoAdd,
+      "Adds a todo to this session's Context",
+      {
+        type: "object",
+        properties: { todo: { type: "string", description: "Todo text" } },
+        required: ["todo"],
+        additionalProperties: false,
+      },
+      async (input, context) => renderTodo(await store.add(context.sessionID, getRequiredString(input, "todo"))),
+    )
+    addTool(TOOL_NAMES.todoList, "Lists this session's Context todos", EMPTY_INPUT_SCHEMA, async (_input, context) =>
+      renderTodos(await store.list(context.sessionID)),
+    )
+    addTool(
+      TOOL_NAMES.todoSet,
+      "Sets a todo's status in this session's Context",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "ID of the todo to update" },
+          status: { type: "string", enum: [...TODO_STATUSES], description: "New todo status" },
+        },
+        required: ["id", "status"],
+        additionalProperties: false,
+      },
+      async (input, context) =>
+        renderTodo(await store.setStatus(context.sessionID, getRequiredString(input, "id"), getRequiredString(input, "status"))),
+    )
   })
 }
 
@@ -146,6 +185,7 @@ export default Plugin.define({
     if (!options) return
     await registerRoleAgents(ctx)
     await registerNoteTools(ctx)
+    await registerTodoTools(ctx)
     const loaders: InstructionLoaders = {
       briefs: createBriefLoaders(),
       behaviour: createCachedAssetLoader(loadBehaviourGuidelines, "behaviour guidelines"),

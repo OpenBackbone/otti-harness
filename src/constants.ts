@@ -14,6 +14,9 @@ export const TOOL_NAMES = {
   noteAdd: "note_add",
   noteList: "note_list",
   noteSupersede: "note_supersede",
+  todoAdd: "todo_add",
+  todoList: "todo_list",
+  todoSet: "todo_set",
 } as const
 
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
@@ -23,8 +26,13 @@ export function fullToolName(name: string): string {
 
 export const STAGE_FINISHED = "finished"
 
-/** First-class task todo statuses, sources, and ID prefix. */
+/** First-class session todo statuses and ID prefix. */
 export const TODO_STATUS_PENDING = "pending"
+export const TODO_STATUS_IN_PROGRESS = "in_progress"
+export const TODO_STATUS_DONE = "done"
+export const TODO_STATUS_BLOCKED = "blocked"
+export const TODO_STATUSES = [TODO_STATUS_PENDING, TODO_STATUS_IN_PROGRESS, TODO_STATUS_DONE, TODO_STATUS_BLOCKED] as const
+export const TODO_ID_PREFIX = "T"
 
 /** Kinds of durable Context notes; freeform notes are the default kind. */
 export const NOTE_KIND_NOTE = "note"
