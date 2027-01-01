@@ -19,59 +19,13 @@ export const TOOL_NAMES = {
   taskStatus: "task_status",
 } as const
 
-/** Names of the otti-agents task-group tools: effective IDs are `otti_group_<name>`. */
-export const GROUP_TOOL_NAMES = {
-  groupDraft: "group_draft",
-  groupStart: "group_start",
-  groupAddTask: "group_add_task",
-  groupRecordPrMerged: "group_record_pr_merged",
-  groupRequestFinish: "group_request_finish",
-  groupReview: "group_review",
-  groupRequestReplan: "group_request_replan",
-  groupDecideReplan: "group_decide_replan",
-  groupSetManualMerge: "group_set_manual_merge",
-  groupNote: "group_note",
-  groupStatus: "group_status",
-} as const
-
-/** Descriptions shown to the model for the task-group tools. */
-export const GROUP_TOOL_DESCRIPTIONS = {
-  groupDraft:
-    "Draft a task group (title plus tasks with fixed definitions of done) into the session Context. Planning agents may draft; only build mode starts the group.",
-  groupStart:
-    "Start the drafted task group in build mode: lock its tasks and enable the editing gate. Build agents only.",
-  groupAddTask:
-    "Append one task with a fixed definition of done to the session task group; appended tasks always start pending. Call this before starting user-requested scope in a locked group that no open definition of done covers.",
-  groupRecordPrMerged:
-    "Record that a pr-delivery task's pull request has merged; a pr-delivery task cannot request finish or be approved until this is recorded.",
-  groupRequestFinish:
-    "Mark a pending task verifying once its definition of done is met; pr-delivery tasks only after their PR merged. Only an independent task reviewer may close it.",
-  groupReview:
-    "Record the task reviewer verdict for a verifying task and close or send it back. Task reviewer subagents from a different model family only; this never approves a pull request.",
-  groupRequestReplan:
-    "Report that the locked task group needs a replan and stop: the owner must permit closing or revising the group before any further edits.",
-  groupDecideReplan:
-    "Record the owner's replan decision relayed verbatim: close-group finishes the group with open tasks abandoned, deny clears the request and the group continues locked.",
-  groupSetManualMerge:
-    "Relay the owner's manual-merge instruction, given in plain language and relayed only through this tool: when enabled the human merges PRs and the root agent must not; only call this on the owner's explicit instruction.",
-  groupNote: "Append a durable note to the session Context so it survives compaction.",
-  groupStatus: "Show the session Context summary: task group, task states, definitions of done, notes, and next step.",
-} as const
-
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
 export function fullToolName(name: string): string {
   return `${TOOL_NAMESPACE}_${name}`
 }
 
-export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
-
-export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
-
 /** Built-in tool names the workflow gates or watches. */
 export const EDIT_TOOL_NAMES = ["write", "edit", "patch"] as const
-export const SHELL_TOOL = "shell"
-export const PERMISSION_ACTION_EDIT = "edit"
-export const PERMISSION_ACTION_SHELL = "shell"
 
 /** Task stages, in lifecycle order. */
 export const STAGE_STARTED = "started"
@@ -94,7 +48,6 @@ export const TODO_SOURCE_ISSUE = "issue"
 export const TODO_SOURCE_PLAN = "plan"
 export const TODO_SOURCE_FOLLOWUP = "followup"
 export const TODO_SOURCE_REVIEW = "review"
-export const TODO_ID_PREFIX = "T"
 export const TODO_KIND_STUB = "stub"
 export const TODO_KIND_IMPL = "impl"
 
@@ -102,39 +55,25 @@ export const TODO_KIND_IMPL = "impl"
 export const GROUP_STATE_DRAFT = "draft"
 export const GROUP_STATE_LOCKED = "locked"
 export const GROUP_STATE_FINISHED = STAGE_FINISHED
-export const GROUP_STATES = [GROUP_STATE_DRAFT, GROUP_STATE_LOCKED, GROUP_STATE_FINISHED] as const
 
 /** Per-task states inside a task group. */
 export const GROUP_TASK_STATE_PENDING = TODO_STATUS_PENDING
 export const GROUP_TASK_STATE_VERIFYING = "verifying"
 export const GROUP_TASK_STATE_CLOSED = "closed"
-export const GROUP_TASK_STATES = [
-  GROUP_TASK_STATE_PENDING,
-  GROUP_TASK_STATE_VERIFYING,
-  GROUP_TASK_STATE_CLOSED,
-] as const
 
 /** How a group task is delivered: through a merged pull request, or as a direct operation result. */
 export const GROUP_TASK_KIND_PR_DELIVERY = "pr-delivery"
 export const GROUP_TASK_KIND_OPERATION = "operation"
-export const GROUP_TASK_KINDS = [GROUP_TASK_KIND_PR_DELIVERY, GROUP_TASK_KIND_OPERATION] as const
 
 /** Owner decisions on a replan request, relayed verbatim by the root agent. */
 export const GROUP_REPLAN_DECISION_CLOSE_GROUP = "close-group"
 export const GROUP_REPLAN_DECISION_DENY = "deny"
-export const GROUP_REPLAN_DECISIONS = [GROUP_REPLAN_DECISION_CLOSE_GROUP, GROUP_REPLAN_DECISION_DENY] as const
 
 /** Verified delivery states of a pr-delivery task, in lifecycle order. */
 export const DELIVERY_READY_FOR_REVIEW = "ready-for-review"
 export const DELIVERY_MERGED = "merged"
 export const DELIVERY_DEPLOYED = "deployed"
 export const DELIVERY_VERIFIED = "verified"
-export const DELIVERY_STATES = [
-  DELIVERY_READY_FOR_REVIEW,
-  DELIVERY_MERGED,
-  DELIVERY_DEPLOYED,
-  DELIVERY_VERIFIED,
-] as const
 
 /** Kinds of durable Context notes; freeform notes are the default kind. */
 export const NOTE_KIND_NOTE = "note"
@@ -163,7 +102,6 @@ export const NOTE_STATUSES = [NOTE_STATUS_ACTIVE, NOTE_STATUS_SUPERSEDED] as con
 
 /** ID prefix for Context notes and registered waits. */
 export const NOTE_ID_PREFIX = "N"
-export const WAIT_ID_PREFIX = "W"
 
 /** Conditions a registered wait can block on. */
 export const WAIT_CONDITION_SHELL = "shell"
@@ -171,25 +109,12 @@ export const WAIT_CONDITION_CI = "ci"
 export const WAIT_CONDITION_DEPLOY = "deploy"
 export const WAIT_CONDITION_REGISTRY = "registry"
 export const WAIT_CONDITION_REVIEW = "review"
-export const WAIT_CONDITIONS = [
-  WAIT_CONDITION_SHELL,
-  WAIT_CONDITION_CI,
-  WAIT_CONDITION_DEPLOY,
-  WAIT_CONDITION_REGISTRY,
-  WAIT_CONDITION_REVIEW,
-] as const
 
 /** States of a registered wait. */
 export const WAIT_STATE_WAITING = "waiting"
 export const WAIT_STATE_COMPLETED = "completed"
 export const WAIT_STATE_FAILED = "failed"
 export const WAIT_STATE_TIMED_OUT = "timed-out"
-export const WAIT_STATES = [
-  WAIT_STATE_WAITING,
-  WAIT_STATE_COMPLETED,
-  WAIT_STATE_FAILED,
-  WAIT_STATE_TIMED_OUT,
-] as const
 
 /** Subagent roles recognized when injecting harness briefs. */
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
@@ -205,39 +130,6 @@ export const FORGE_GITEA = "gitea"
 export const FORGE_LOCAL = "local"
 export const GITHUB_HOSTNAME = "github.com"
 
-/** Git command names and fixed arguments. */
-export const GIT_REV_PARSE = "rev-parse"
-export const GIT_SHOW_TOPLEVEL = "--show-toplevel"
-export const GIT_VERIFY = "--verify"
-export const GIT_QUIET = "--quiet"
-export const GIT_LOCAL_BRANCH_PREFIX = "refs/heads/"
-export const GIT_HEAD = "HEAD"
-export const GIT_REMOTE = "remote"
-export const GIT_GET_URL = "get-url"
-export const GIT_FETCH = "fetch"
-export const ORIGIN_REMOTE = "origin"
-export const GIT_WORKTREE = "worktree"
-export const GIT_LIST = "list"
-export const GIT_ADD = "add"
-export const GIT_REMOVE = "remove"
-export const GIT_BRANCH = "branch"
-export const GIT_SHOW_CURRENT = "--show-current"
-export const GIT_FORCE_DELETE = "-D"
-export const GIT_MERGE = "merge"
-export const GIT_FF_ONLY = "--ff-only"
-export const GIT_MERGE_BASE = "merge-base"
-export const GIT_IS_ANCESTOR = "--is-ancestor"
-export const GIT_PUSH = "push"
-export const GIT_SET_UPSTREAM = "-u"
-export const GIT_STATUS = "status"
-export const GIT_PORCELAIN = "--porcelain"
-export const GIT_DIFF = "diff"
-export const GIT_NUMSTAT = "--numstat"
-export const GIT_NAME_STATUS = "--name-status"
-export const GIT_FIND_RENAMES = "--find-renames"
-export const GIT_UNIFIED_ZERO = "--unified=0"
-export const GIT_THREE_DOT = "..."
-
 /** Forge command names and fixed arguments. */
 export const FORGE_ISSUE = "issue"
 export const FORGE_API = "api"
@@ -252,11 +144,6 @@ export const GITHUB_COMMENT_PATCH_PATH_PATTERN =
 
 /** Hook names and effect values the plugin registers on. */
 export const TOOL_EXECUTE_BEFORE_HOOK = "execute.before"
-export const PERMISSION_EVALUATE_HOOK = "evaluate"
-export const SESSION_CONTEXT_HOOK = "context"
-export const SESSION_PROMPT_HOOK = "prompt"
-export const SESSION_COMPACTION_HOOK = "compaction"
-export const PERMISSION_EFFECT_DENY = "deny"
 
 /** Task workflow defaults. */
 export const DEFAULT_BASE_BRANCH = "main"
@@ -532,84 +419,24 @@ export const OCTAL_BASE = 8
 export const MAXIMUM_BYTE_VALUE = 0xff
 export const INVALID_QUOTED_PATH_MESSAGE = "invalid quoted path in PR diff"
 
-/** Defaults for runtime guards. */
-export const DEFAULT_COMPACTION_INPUT_LIMIT = 235_000
-export const MODEL_REFERENCE_SEPARATOR = "/"
-export const DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS = 120_000
-export const DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS = 30
-export const COMMAND_FIELD = "command"
-export const TIMEOUT_FIELD = "timeout"
-export const BACKGROUND_FIELD = "background"
-export const SLEEP_COMMAND_PATTERN = /\bsleep\s+(\d+(?:\.\d+)?)([smhd]?)\b/g
 export const SECONDS_PER_MINUTE = 60
 export const SECONDS_PER_HOUR = 3_600
 export const SECONDS_PER_DAY = 86_400
-export const SLEEP_UNIT_SECONDS: Readonly<Record<string, number>> = {
-  "": 1,
-  s: 1,
-  m: SECONDS_PER_MINUTE,
-  h: SECONDS_PER_HOUR,
-  d: SECONDS_PER_DAY,
-}
 
-/** Loop guard constants, carried over from the DeepSeek loop guard. */
-export const DEFAULT_LOOP_GUARD_MODEL_PATTERN = ".*"
-export const LOOP_GUARD_MODEL_FLAGS = "i"
-export const KEY_SEPARATOR = "\u0000"
 export const NOTE_SEPARATOR = "\n\n"
 export const FINGERPRINT_ALGORITHM = "sha256"
 export const FINGERPRINT_ENCODING = "hex"
-export const TOOL_PLACEHOLDER = "{tool}"
-export const COUNT_PLACEHOLDER = "{count}"
 export const FIRST_REPEAT_COUNT = 2
-export const TOOL_MESSAGE_ROLE = "tool"
-export const TOOL_CALL_PART_TYPE = "tool-call"
-export const TOOL_RESULT_PART_TYPE = "tool-result"
-export const TEXT_RESULT_TYPE = "text"
-export const CONTENT_RESULT_TYPE = "content"
-export const ERROR_RESULT_TYPE = "error"
-export const TEXT_CONTENT_TYPE = "text"
-export const DEFAULT_LOOP_GUARD_READ_TOOLS = ["read"]
-export const DEFAULT_LOOP_GUARD_EXEMPT_TOOLS = ["question"]
-export const DEFAULT_LOOP_GUARD_WARN_AT = 2
-export const DEFAULT_LOOP_GUARD_CORRECT_AT = 3
-export const DEFAULT_LOOP_GUARD_MESSAGES = {
-  unchangedRead:
-    "Same {tool} result as an earlier identical {tool} call above in this conversation; the content is unchanged. Use that result instead of reading again.",
-  repeatWarning: "Note: this exact {tool} call has now returned the same result {count} times in a row.",
-  repeatCorrection:
-    "This exact {tool} call has returned the same result {count} times. Stop repeating it: try a different approach, or proceed with the evidence you already have.",
-}
-export const DEFAULT_LOOP_GUARD_VERDICT_DIRECTORY = `~/.local/share/opencode/${PLUGIN_ID}`
-export const DEFAULT_LOOP_GUARD_RETENTION_DAYS = 30
-export const VERDICT_FILE_PREFIX = "verdicts-"
-export const VERDICT_FILE_SUFFIX = ".jsonl"
 export const LINE_SEPARATOR = "\n"
-export const LIST_BULLET_PREFIX = "-"
-export const ISO_DATE_LENGTH = 10
-export const UTC_DAY_START = "T00:00:00Z"
-export const MILLISECONDS_PER_DAY = 86_400_000
-export const MIN_RETENTION_DAYS = 1
-export const MAX_LOGGED_CALLS = 10_000
 export const HOME_DIRECTORY_PREFIX = "~/"
 
-/** Prompt assets bundled with the plugin and injected by the harness. */
-export const BEHAVIOUR_GUIDELINES_RELATIVE_PATH = "src/agents/prompts/behaviour-guidelines.md"
 export const CODING_RULES_PROMPT_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
 export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
 /** Brief for the pr-reviewer role, which posts the Auto-Review verdict on the pull request itself. */
 export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
 export const WORKER_BRIEF_RELATIVE_PATH = "src/task/prompts/worker.md"
 export const ERRAND_RUNNER_BRIEF_RELATIVE_PATH = "src/task/prompts/errand-runner.md"
-export const GROUP_REVIEWER_BRIEF_RELATIVE_PATH = "src/agents/prompts/reviewer-brief.md"
 export const FILE_ENCODING = "utf8"
-
-/** Command binaries configured by the user; defaults resolve through PATH. */
-export const DEFAULT_BINARIES = {
-  git: "git",
-  gh: "gh",
-  gt: "gt",
-} as const
 
 /** Command binary names used for missing-binary errors. */
 export const COMMAND_NOT_FOUND_EXIT_CODE = 127
