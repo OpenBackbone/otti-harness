@@ -74,6 +74,14 @@ export const PERMISSION_ACTION_EDIT = "edit"
 export const PERMISSION_EFFECT_DENY = "deny"
 /** Session hook fired before a prompt runs; briefs are synced there. */
 export const SESSION_PROMPT_HOOK = "prompt"
+/** Session hook fired on compaction; the deterministic summary is rendered there. */
+export const SESSION_COMPACTION_HOOK = "compaction"
+/** Bullet prefix for rendered Context lists. */
+export const LIST_BULLET_PREFIX = "-"
+/** Heading of the deterministic compaction summary. */
+export const CONTEXT_TRUNCATION_HEADING = "Deterministic session-context compaction (harness-generated; no model summary)."
+/** Closing line of the deterministic compaction summary. */
+export const CONTEXT_RESUME_LINE = "Resume from this state; reread the Context after compaction."
 /** Key of the plugin-managed session instruction entry carrying briefs. */
 export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
 /** Bundled behaviour-guidelines asset injected into every session. */

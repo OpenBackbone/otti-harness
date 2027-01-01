@@ -83,6 +83,19 @@ describe("plugin setup", () => {
     expect(todoDone.content).toContain("T1 [done] write tests")
   })
 
+  test("otti-agents renders a deterministic compaction summary from the Context", async () => {
+    const fake = createFakeContext()
+    await setupAgents(fake)
+    const context = { sessionID: "s1", agent: "build" }
+    await fake.tools.get("otti_note_add")!.execute({ note: "remember this" }, context)
+    await fake.tools.get("otti_todo_add")!.execute({ todo: "the task" }, context)
+    const event: { sessionID: string; result?: { summary: string } } = { sessionID: "s1" }
+    await fake.hooks.compaction!(event)
+    expect(event.result?.summary).toContain("Deterministic session-context compaction")
+    expect(event.result?.summary).toContain("N1 [note] remember this")
+    expect(event.result?.summary).toContain("Next: work on todo T1: the task")
+  })
+
   test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {
     const fake = createFakeContext()
     await setupAgents(fake)

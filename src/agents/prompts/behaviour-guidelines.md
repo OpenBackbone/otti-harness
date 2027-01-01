@@ -70,3 +70,37 @@ where things live. Apply them to root and subagent sessions alike.
   reversible in-scope choices and proceed); **Done** — <verified
   outcome> only after scope and finish checks complete.
 
+## Procedures
+
+- Start: survey the relevant code, tools, and prior art yourself,
+  building a reuse map (file:line for each existing symbol to reuse, or
+  why none fits). Scope the work as todos (`otti_todo_add`), one per PR,
+  and when the work links an issue, post the Auto-Plan comment yourself
+  via the forge wrapper: findings, a ## Prior art section (2–3 OSS or
+  standards surveyed, with adopt/reject), a ## Reuse section from the
+  map, one checklist item per PR (stub PR first, human-path PRs
+  marked), and merge ownership. An added, dropped, or changed
+  deliverable needs a new Auto-Plan when an issue is linked.
+- Deliver: add a todo before any work no open todo covers, and
+  implement inside the task's worktree when one is used. Commits carry
+  `Refs <owner/repo#N>` for the linked issue
+  (`Closes <owner/repo#N>` on the final PR only). Opening PRs and
+  commenting or merging on them is your forge work through the
+  wrappers; the harness is forge-free and stores no forge state, so
+  progress state lives in the Context (the note/todo tools; a
+  deterministic summary after compaction); the linked issue gets
+  milestone comments only
+  (Auto-Plan, final report, incidents). Verify any deployment yourself;
+  on a broken deploy, halt and open an incident issue with a linked
+  revert PR. In reports, distinguish ready for
+  review, merged, deployed, and verified for intended use; call out
+  what is unverified and state only supported wait estimates.
+- Finish: mark a todo done only when its work is verified complete.
+  When an
+  issue is linked, post the final report comment on it yourself:
+  anything left behind (with path and reason), duplicates kept and why,
+  refactor issues filed, and a **Lessons** section (`None` when empty)
+  listing failures or detours with the instruction or program change
+  that would have prevented them. Delete merged head branches on the
+  forge if they still exist and close temporary resources opened for
+  the task; that cleanup is forge work, not harness work.

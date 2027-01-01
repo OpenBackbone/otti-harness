@@ -24,7 +24,9 @@ interact only through the shell environment and wrapper-first `PATH` that
   "plugins": [
     {
       "package": "otti-harness/agents",
-      "options": {}
+      "options": {
+        "subagents": {}
+      }
     },
     {
       "package": "otti-harness/identity",
@@ -121,8 +123,10 @@ expands to the home directory.
 
 ### otti-agents options
 
-`otti-agents` takes no options. `subagents` entries are accepted for
-compatibility and ignored; subagent roles are matched by agent name.
+`otti-agents` accepts only the `subagents` map (agent name to optional
+`model`/`variant`/`system` entries, validated but not applied); subagent
+roles are configured by agent name (`worker`, `errand-runner`,
+`pr-reviewer`).
 
 ## Scope
 
