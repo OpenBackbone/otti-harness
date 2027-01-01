@@ -31,9 +31,11 @@ flowchart LR
 ```
 
 The plugin only puts the wrapper directory on `PATH` and exports the path
-settings. The wrappers run the command, resolve the push remote, require a
-selected agent identity for writes, and inject the author and credential for that
-command. Owner identities are listed in `status` but `use` refuses them.
+settings. The wrappers resolve the checkout's selected identity, inject the
+author and credential, and exec the real `git`/`gh`/`gt` with all arguments
+untouched; when no identity resolves the command runs unchanged. The identity
+layer configures and never blocks. Owner identities are listed in `status`
+but `use` refuses them.
 
 ## Files
 
@@ -43,7 +45,7 @@ directory.
 
 - `identities.yaml` — hosts, checkouts, identities, uses and providers.
 - `bin/` — the `agent-identity`, `git`, `gh` and `gt` wrapper entry points.
-- `src/identity/` — resolver, providers, CLI and guards (this directory).
+- `src/identity/` — resolver, providers, CLI and wrapper exec (this directory).
 - `src/identity/runtime.ts` — the plugin hook that injects `PATH` and
   environment values; shared names and defaults live in `src/constants.ts`.
 - `test/identity.test.ts` and `test/fixtures/identity/` — tests and fixtures.
@@ -63,16 +65,15 @@ exec bun "$OTTI_HARNESS_ROOT/src/identity/agent-exec.ts" git "$@"
 ## Commands
 
 ```sh
+agent-identity status [--workspace PATH]
+agent-identity use <identity-id> [--workspace PATH]
 agent-identity check [--ci] [--workspace PATH]
 agent-identity migrate [--dry-run] [--workspace PATH]
-agent-identity sync [--workspace PATH]
 ```
 
-`check` reports drift; `migrate` repairs old alias remotes and repo-local
-credential overrides. `sync` fast-forwards every clean workspace layout repo
-and `checkouts` entry on its remote default branch, fetching through the
-wrapper; the plugin runs it when a location activates and, at most every 5
-minutes, before a tool call there.
+`status` shows the resolved checkout identity; `use` selects an agent identity
+for the checkout. `check` reports drift; `migrate` repairs old alias remotes
+and repo-local credential overrides.
 
 ## Setup
 
@@ -88,6 +89,6 @@ Apps registered in the registry; keys stay outside the workspace.
   or a shell profile.
 - Only run agents on trusted branches. The App key can write to the repos it is
   installed on.
-- Before a push to a repo listed under `checkouts`, the wrapper extracts the
-  checkout's HEAD tree with `git archive` and runs `push_guard` over it, refusing
-  the push when the guard fails; only pushing the current branch's HEAD or a local tag (never forced) is allowed.
+- The wrappers never block a command: identity resolution only injects the
+  author and credentials, and any resolution failure passes the command
+  through unchanged. Branch and merge discipline is the caller's concern.

@@ -2,20 +2,19 @@
 
 One package containing two portable [OpenCode](https://opencode.ai) V2 plugins:
 
-- **`otti-agents`** (export `./agents`) — agentic behaviour with no forge
-  coupling: a per-session Context store, task groups with reviewer-only task
-  close, injected behaviour/coding guidelines, deterministic guards, and
-  forge-free local worktrees.
+- **`otti-agents`** (export `./agents`) — subagent registration and briefs,
+  injected behaviour/coding guidelines, and per-session notes and todos over
+  the plugin Context store. No forge coupling, no task groups, no guards.
 - **`otti-identity`** (export `./identity`) — forge credentials: wrapper
-  commands (`agent-identity`, `git`, `gh`, `gt`) first on `PATH`, per-command
-  author/credential injection, push/PR/issue/merge command guards, and
-  throttled workspace sync. See [`src/identity/README.md`](src/identity/README.md)
-  for the identity model and safety rules.
+  commands (`agent-identity`, `git`, `gh`, `gt`) first on `PATH` that resolve
+  the checkout's identity and inject commit author and credentials, then run
+  the real command unchanged. It blocks nothing. See
+  [`src/identity/README.md`](src/identity/README.md) for the identity model.
 
-There is no combined default entrypoint any more. Add one plugin entry per
-export, each carrying only its own options section (see Install). The two
-plugins interact only through the shell environment and wrapper-first `PATH`
-that `otti-identity` exports; `otti-agents` never calls a forge.
+There is no combined default entrypoint. Add one plugin entry per export,
+each carrying only its own options section (see Install). The two plugins
+interact only through the shell environment and wrapper-first `PATH` that
+`otti-identity` exports; `otti-agents` never calls a forge.
 
 ## Install
 
@@ -25,15 +24,7 @@ that `otti-identity` exports; `otti-agents` never calls a forge.
   "plugins": [
     {
       "package": "otti-harness/agents",
-      "options": {
-        "task": {
-          "worktreeRoot": ".worktrees"
-        },
-        "reviewers": {
-          "agents": { "reviewer": "openai" },
-          "providerFamilies": { "opencode-go": "deepseek" }
-        }
-      }
+      "options": {}
     },
     {
       "package": "otti-harness/identity",
@@ -41,11 +32,7 @@ that `otti-identity` exports; `otti-agents` never calls a forge.
         "identity": {
           "registryPath": ".opencode/identities.yaml",
           "workspaceLayoutPath": "workspace.yaml",
-          "ingressRoutesPath": "routes.yaml",
-          "prPolicyCheckerPath": "pr_policy.py"
-        },
-        "task": {
-          "requiredChecks": ["ci / checks"]
+          "ingressRoutesPath": "routes.yaml"
         }
       }
     }
@@ -54,173 +41,71 @@ that `otti-identity` exports; `otti-agents` never calls a forge.
 ```
 
 All options are optional; omitted fields take the defaults listed in the
-Configuration reference. Each parser rejects the other plugin's top-level
-sections as unknown keys, and invalid options make only that plugin log a
-warning and stay inactive.
+Configuration reference. Each parser rejects unknown keys, and invalid
+options make only that plugin log a warning and stay inactive.
 
-> Migrating from the combined plugin: split the old single `options` object
-> between the two entries as above (`identity` goes to `otti-identity`, the
-> rest to `otti-agents`, and `task` is repeated in both because the identity
-> wrappers derive their merge policy from it). Options of the removed legacy
-> task workflow (`task.forge`, `task.giteaHosts`, `task.mergeMethod`,
-> `task.autoCompact`, and friends) are no longer accepted.
+> Migrating from the pre-rewrite config: the `task`, `guards`, `reviewers`,
+> `codingRules`, and `binaries` sections are no longer accepted, and neither
+> are `identity.prPolicyCheckerPath` or `identity.sync`. A config still
+> carrying them makes that plugin log `invalid options` and stay inactive
+> until the stale keys are removed.
 
 ## otti-agents
 
-### Context and instruction injection
+### Subagents and briefs
 
-Every session (root and subagents) gets a durable per-session Context in
-plugin storage under `otti-harness.context:<sessionID>`; subagent sessions
-resolve the Context through their ancestor sessions. The Context holds notes
-plus the task-group record — a group may be drafted in plan/discussion mode
-and is started (locked) only in build mode. On each prompt the plugin injects
-into the session instruction entry:
+Agents named `worker`, `errand-runner`, and `pr-reviewer` are configured as
+subagents when defined in user config (the plugin API cannot create agents).
+The read-only roles (`errand-runner`, `pr-reviewer`) also get an edit-deny
+permission. On every prompt, each session's plugin-managed instruction entry
+is synced:
 
-- the bundled behaviour guidelines (`src/agents/prompts/behaviour-guidelines.md`);
-- the bundled coding rules (`src/task/prompts/coding-rules.md` plus its Rust
-  annex in `src/task/prompts/rust.md`, always bundled together) unless
-  `codingRules.enabled` is false;
-- for subagent sessions, a role brief (reviewer / worker / errand-runner)
-  naming the session's group, worktree, and the group tools.
+- subagent sessions (those with a parent session) get their role brief —
+  worker: one briefed subtask, stub-only rule, no scope shrinking;
+  errand-runner: read-only errand with distilled evidence output;
+  pr-reviewer: cross-family PR review posting an `Auto-Review:` verdict;
+- every session gets the bundled behaviour guidelines
+  (`src/agents/prompts/behaviour-guidelines.md`) and coding rules
+  (`src/task/prompts/coding-rules.md` plus its Rust annex, always together).
 
-Compaction is deterministic when `task.deterministicTruncation` is true (the
-default): the compaction hook renders the summary from the Context store
-instead of a model summary, so notes and group state survive truncation.
+Assets load through warn-once cached loaders: a missing bundled asset logs one
+warning and that section is skipped instead of failing prompts.
 
-### Task groups
+### Notes and todos
 
-Task groups are planned as a whole and locked once started. Tools live in the
-`otti` namespace (`otti_group_*`):
+Tools in the `otti` namespace, stored per session in the plugin Context
+(`otti-harness.context:<sessionID>`), shared by both stores:
 
 | Tool | What it does |
 | --- | --- |
-| `otti_group_draft` | Draft a group: title plus tasks, each with a fixed definition of done, into the session Context. Planning/discussion agents may draft. |
-| `otti_group_start` | Build mode only: lock the drafted group, allocate its local worktree, and enable the editing gate. |
-| `otti_group_add_task` | Append one pending task with its own definition of done to a draft or locked group. |
-| `otti_group_request_finish` | Mark a pending task `verifying` once its definition of done is met. |
-| `otti_group_review` | Reviewer subagents from a different model family only: approve closes the task, changes sends it back to pending. When every task is closed the group finishes. |
-| `otti_group_note` | Append a durable note to the Context. |
-| `otti_group_status` | Show the Context summary: group, task states, definitions of done, notes, next step. |
+| `otti_note_add {note, kind?}` | Append a durable note (kinds: `note`, `owner_instruction`, `requirement`, `decision`, `blocker`, `open_question`, `caveat`, `failed_approach`). |
+| `otti_note_list {}` | List the session's active notes. |
+| `otti_note_supersede {id, note}` | Replace an active note; the original is marked superseded and the replacement inherits its kind. |
+| `otti_todo_add {todo}` | Append a pending todo. |
+| `otti_todo_list {}` | List the session's todos with statuses. |
+| `otti_todo_set {id, status}` | Set a todo's status (`pending`, `in_progress`, `done`, `blocked`). |
 
-Group lifecycle: `draft → locked → finished`; task lifecycle:
-`pending → verifying → closed` (reviewer-only close). Locked groups accept
-only appended tasks and finish requests — no other mutation.
-
-### Worktrees and the editing gate
-
-Starting a group allocates one local git worktree at
-`<workspace>/<task.worktreeRoot>/<branch>` where the branch is derived from
-the group title plus a short allocation suffix, so same-title groups in
-different sessions never share a worktree. This is forge-free: branches start
-from the local `task.baseBranch`, nothing is pushed by the plugin.
-
-The permission hook enforces the gate:
-
-- discussion agents (`task.discussionAgents`, default `["plan"]`) cannot edit
-  files or run shell commands;
-- reviewer and errand-runner subagents cannot edit, and may run only
-  validated read-only shell commands;
-- everyone else may edit only inside the verified group worktree, and only
-  when a group is locked — no group, a draft group, or a finished group all
-  deny edits with a message naming the next tool to call.
-
-### Guards
-
-`otti-agents` also registers the deterministic runtime guards
-(`src/guards/register.ts`), configured under `guards`:
-
-- **Compaction cap** — lowers each model's input window to
-  `guards.compactionCap.inputLimit` when its effective window is larger;
-  `exclude` models (`providerID/modelID`) are left unchanged.
-- **Background shell** — shell calls that sleep at least
-  `backgroundShell.minimumSleepSeconds` or set a foreground timeout above
-  `backgroundShell.maxForegroundTimeoutMs` are converted to background runs.
-- **Loop guard** — on session-context requests for matching models, repeated
-  identical `read` results collapse to a pointer to the first, and repeated
-  identical calls gain warning/correction notes at `repeatDetection.warnAt` /
-  `correctAt`. `observeOnly` reports without modifying requests; the optional
-  verdict log writes daily JSONL files (tool names, counts, IDs only).
+Notes and todos are session-local: no ancestor resolution, no group state.
 
 ## otti-identity
 
 When `identity.enabled` is true and both the registry file and its sibling
-wrapper directory exist, the plugin:
+wrapper directory exist, the plugin puts the wrapper directory first on the
+shell `PATH` and exports the registry path, workspace root, wrapper bin
+directory, and configured workspace paths — under both `OTTI_HARNESS_ROOT`
+and `OTTI_IDENTITY_ROOT` (plugin package root) so wrapper scripts written
+against either name keep working.
 
-- puts the wrapper directory first on the shell `PATH` and exports the
-  registry path, workspace root, wrapper bin directory, configured workspace
-  paths, and the merge policy derived from the `task` section — under both
-  `OTTI_HARNESS_ROOT` and `OTTI_IDENTITY_ROOT` (plugin package root) so
-  wrapper scripts written against either name keep working;
-- on the workspace's main checkout, starts a throttled `agent-identity sync`
-  when the plugin activates and before tool calls.
-
-The wrappers execute `$OTTI_IDENTITY_ROOT/src/identity/cli.ts` or
-`agent-exec.ts` (for `git`, `gh`, `gt`). The resolver requires a selected agent
-identity for writes, injects commit author and forge credentials, and borrows
-repo credential helpers only through the wrapper. Merges are guarded at the
-command layer by the identity merge guard (review/CI/policy checks from the
-exported merge policy); there is no agents-side merge preflight or
-direct-merge text guard any more.
+The wrappers (`git`, `gh`, `gt`) resolve the checkout's selected identity for
+the effective directory (`git -C`/`--git-dir` aware), inject the commit author
+and forge credentials (gitea env/config entries, GitHub App token via
+`GH_TOKEN`/`GH_HOST`, gitea `GITEA_CLI_USER`), and exec the real tool with all
+arguments untouched. When no identity resolves — or resolution fails — the
+command runs unchanged, so `gh`/`gt auth`, `git config` writes, `git remote`
+changes, and `gh api` writes all pass through. The identity layer configures
+and never blocks.
 
 ## Configuration reference
-
-### `task` (otti-agents)
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `enabled` | `true` | Enable the group tools and hooks (guards still register). |
-| `baseBranch` | `"main"` | Local branch new group worktrees start from. |
-| `worktreeRoot` | `".worktrees"` | Directory under the workspace root holding group worktrees. |
-| `discussionAgents` | `["plan"]` | Agent names treated as read-only discussion mode. |
-| `deterministicTruncation` | `true` | Render compaction summaries from the Context store. |
-
-### `task` (otti-identity)
-
-The identity plugin parses the same `task` section to build the merge-policy
-environment its wrappers enforce. Fields the merge policy reads:
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `baseBranch` | `"main"` | Base branch merges must target. |
-| `requirePlan` | `true` | Require a recorded plan in the task issue. |
-| `requireReview` | `true` | Require an approving review at the merge head. |
-| `requireCi` | `true` | Require green CI checks. |
-| `requiredChecks` | `[]` | Exact commit-status context names required. |
-| `requireBranchProtection` | `true` | Require branch protection on the base branch. |
-| `priorArtHeading` | `"## Prior art"` | Heading that must be non-empty in the latest plan comment. |
-| `protectedPaths` | generic list | Glob patterns that block merges. |
-| `repositoryProtectedPaths` | `{}` | Per-repository glob patterns keyed by repository directory name. |
-| `generatedPaths` | generic list | Glob patterns excluded from changed-line counting and skip-marker checks. |
-| `maxChangedLines` | `800` | Maximum changed non-generated lines per merge. |
-| `protectTests` | `true` | Block deletion of test files. |
-| `needsHumanLabels` | `["needs-human"]` | Labels that block merges. |
-
-`otti-agents` parses (and validates) the same fields but uses only its subset
-above; keep the two copies in sync if you rely on the merge policy.
-
-### `guards` (otti-agents)
-
-| Option | Default | Description |
-| --- | --- | --- |
-| `compactionCap.enabled` | `true` | Enable the model input-window cap. |
-| `compactionCap.inputLimit` | `235000` | Input window cap in tokens. |
-| `compactionCap.exclude` | `[]` | Models to leave unchanged, as `providerID/modelID`. |
-| `backgroundShell.enabled` | `true` | Enable automatic backgrounding. |
-| `backgroundShell.maxForegroundTimeoutMs` | `120000` | Timeout above which a shell call moves to the background. |
-| `backgroundShell.minimumSleepSeconds` | `30` | Sleep duration that moves a shell call to the background. |
-| `loopGuard.enabled` | `true` | Enable the loop guard. |
-| `loopGuard.modelPattern` | `".*"` | Case-insensitive regex matched against `providerID/modelID`. |
-| `loopGuard.observeOnly` | `false` | Report verdicts without modifying requests. |
-| `loopGuard.readDeduplication.enabled` | `true` | Replace duplicate reads with a pointer. |
-| `loopGuard.readDeduplication.tools` | `["read"]` | Tools treated as reads. |
-| `loopGuard.repeatDetection.enabled` | `true` | Annotate repeated identical calls. |
-| `loopGuard.repeatDetection.warnAt` | `2` | Consecutive identical results before a warning. |
-| `loopGuard.repeatDetection.correctAt` | `3` | Consecutive identical results before a correction. |
-| `loopGuard.repeatDetection.exemptTools` | `["question"]` | Tools excluded from repeat detection. |
-| `loopGuard.messages.*` | built-in text | Message templates using `{tool}` and `{count}`. |
-| `loopGuard.verdictLog.enabled` | `false` | Write verdicts to daily JSONL files. |
-| `loopGuard.verdictLog.directory` | `"~/.local/share/opencode/otti-harness"` | Verdict log directory; a leading `~/` is expanded. |
-| `loopGuard.verdictLog.retentionDays` | `30` | Days of verdict files to keep. |
 
 ### `identity` (otti-identity)
 
@@ -229,31 +114,22 @@ expands to the home directory.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `enabled` | `true` | Enable the identity wrapper hook, workspace sync, and identity environment export. |
+| `enabled` | `true` | Enable the identity wrapper hook and environment export. |
 | `registryPath` | `".opencode/identities.yaml"` | Identity registry file; its sibling `bin/` directory holds the wrappers. |
 | `workspaceLayoutPath` | `"workspace.yaml"` | Workspace layout file used to resolve host addresses and checkouts. |
 | `ingressRoutesPath` | `"routes.yaml"` | Ingress routes file used to resolve host web domains. |
-| `prPolicyCheckerPath` | `"pr_policy.py"` | PR policy checker run before `gh pr create` / `gt pr create`. |
-| `sync` | `true` | Fast-forward clean workspace checkouts through `agent-identity sync`. |
 
-### Other otti-agents options
+### otti-agents options
 
-| Option | Default | Description |
-| --- | --- | --- |
-| `codingRules.enabled` | `true` | Inject the bundled coding-rules instructions into every session. |
-| `reviewers.agents` | `{}` | Agent IDs treated as reviewers regardless of session model name; also the reviewer family fallback when the session reports none (a known session family wins). |
-| `reviewers.providerFamilies` | `{}` | Map a provider ID to a model family; unmapped providers use the provider ID as the family. |
-| `binaries.git` | `"git"` | Git executable used for group worktrees. |
-| `binaries.gh` | `"gh"` | Accepted for compatibility; otti-agents itself never calls a forge CLI. |
-| `binaries.gt` | `"gt"` | Accepted for compatibility; otti-agents itself never calls a forge CLI. |
+`otti-agents` takes no options. `subagents` entries are accepted for
+compatibility and ignored; subagent roles are matched by agent name.
 
 ## Scope
 
 The package is intentionally generic:
 
-- `otti-agents` is forge-free. Forge access happens through whatever
-  identity-wrapped `git`/`gh`/`gt` the workspace configures; the plugin only
-  talks to local git for worktrees.
+- `otti-agents` is forge-free and stores nothing forge-shaped; per-session
+  notes and todos live in plugin storage.
 - `otti-identity` manages git identity wrappers and forge credential providers
   from a workspace registry, while machine-specific hosts, keys, and paths
   stay in local configuration.
