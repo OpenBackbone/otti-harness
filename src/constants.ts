@@ -6,17 +6,14 @@ export const LOG_PREFIX = `${PLUGIN_ID}:`
 
 /** Namespace of the task workflow tools: effective tool IDs are `otti_<name>`. */
 export const TOOL_NAMESPACE = "otti"
+/** Storage key prefix under which per-session Context records are stored. */
+export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
+/** Description of the otti-agents tool namespace shown to the model. */
+export const NOTE_TOOL_NAMESPACE_DESCRIPTION = "otti-agents per-session notes over the plugin Context"
 export const TOOL_NAMES = {
-  taskStart: "task_start",
-  taskPlan: "task_plan",
-  taskTodo: "task_todo",
-  taskNote: "task_note",
-  taskCheckpoint: "task_checkpoint",
-  taskOpenPr: "task_open_pr",
-  taskReview: "task_review",
-  taskMerge: "task_merge",
-  taskFinish: "task_finish",
-  taskStatus: "task_status",
+  noteAdd: "note_add",
+  noteList: "note_list",
+  noteSupersede: "note_supersede",
 } as const
 
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */

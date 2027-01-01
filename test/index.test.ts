@@ -66,6 +66,19 @@ describe("plugin setup", () => {
     expect(fake.instructionRemoves).toEqual([])
   })
 
+  test("otti-agents registers note tools that write to the session Context", async () => {
+    const fake = createFakeContext()
+    await setupAgents(fake)
+    expect([...fake.tools.keys()].sort()).toEqual(["otti_note_add", "otti_note_list", "otti_note_supersede"])
+    const context = { sessionID: "s1", agent: "build" }
+    const added = await fake.tools.get("otti_note_add")!.execute({ note: "hello", kind: "decision" }, context)
+    expect(added.content).toContain("N1 [decision] hello")
+    const listed = await fake.tools.get("otti_note_list")!.execute({}, context)
+    expect(listed.content).toContain("N1 [decision] hello")
+    const replaced = await fake.tools.get("otti_note_supersede")!.execute({ id: "N1", note: "hello again" }, context)
+    expect(replaced.content).toContain("N2 [decision] hello again (supersedes N1)")
+  })
+
   test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {
     const fake = createFakeContext()
     await setupAgents(fake)
