@@ -1,23 +1,9 @@
 import type { CommandResult, CommandRunner } from "../src/command"
-import { GROUP_TASK_KIND_PR_DELIVERY, SUBAGENT_ROLE_REVIEWER, fullToolName } from "../src/constants"
-import {
-  createTaskGroup,
-  startTaskGroup,
-  type CreateTaskGroupInput,
-  type GroupTaskReview,
-  type TaskGroup,
-} from "../src/agents/group"
+import { fullToolName } from "../src/constants"
 import type { KeyValueStorage } from "../src/storage"
-import type { ToolResultValue } from "../src/guards/loop-guard/request"
-import {
-  TEST_DEFINITION_OF_DONE,
-  TEST_FAMILY_B,
-  TEST_GROUP_TASK_TITLE,
-  TEST_GROUP_TASK_TITLE_B,
-  TEST_GROUP_TITLE,
-  TEST_NOW,
-  TEST_REVIEWER_AGENT,
-} from "./constants"
+
+/** Tool-result payload shape used by exchange fixtures. */
+export type ToolResultValue = { type: string; value: string }
 
 export interface RecordedCommand {
   command: string
@@ -93,67 +79,7 @@ export function toolExchange(
   ]
 }
 
-/** Two identical text reads with the same result, used to test read deduplication. */
-export function duplicateReadExchange(): [ToolExchangeMessage, ToolExchangeMessage] {
-  const calls = [
-    { id: "c1", name: "read", input: { path: "a.ts" } },
-    { id: "c2", name: "read", input: { path: "a.ts" } },
-  ]
-  const results = [
-    { id: "c1", name: "read", result: { type: "text", value: "same" } },
-    { id: "c2", name: "read", result: { type: "text", value: "same" } },
-  ]
-  return toolExchange(calls, results)
-}
 
-/** Builds a minimal active task state in the planned stage for instruction and plugin tests. */
-/** Builds a drafted two-task group for agents core tests. */
-export function buildDraftGroup(): TaskGroup {
-  return createTaskGroup(
-    {
-      title: TEST_GROUP_TITLE,
-      tasks: [
-        { title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE },
-        { title: TEST_GROUP_TASK_TITLE_B, definitionOfDone: TEST_DEFINITION_OF_DONE },
-      ],
-    },
-    TEST_NOW,
-  )
-}
-
-/** Builds a locked two-task group for agents core tests. */
-export function buildLockedGroup(): TaskGroup {
-  return startTaskGroup(buildDraftGroup(), TEST_NOW)
-}
-
-/** Builds a one-task pr-delivery group input for tests. */
-export function buildPrDeliveryGroupInput(prRef?: string): CreateTaskGroupInput {
-  return {
-    title: TEST_GROUP_TITLE,
-    tasks: [
-      {
-        title: TEST_GROUP_TASK_TITLE,
-        definitionOfDone: TEST_DEFINITION_OF_DONE,
-        kind: GROUP_TASK_KIND_PR_DELIVERY,
-        ...(prRef !== undefined ? { prRef } : {}),
-      },
-    ],
-  }
-}
-
-/** Builds a locked one-task pr-delivery group for tests. */
-export function buildLockedPrDeliveryGroup(prRef?: string): TaskGroup {
-  return startTaskGroup(createTaskGroup(buildPrDeliveryGroupInput(prRef), TEST_NOW), TEST_NOW)
-}
-
-/** Builds an independent reviewer verdict for group lifecycle tests. */
-export function buildReviewerReview(
-  verdict: GroupTaskReview["verdict"],
-  family = TEST_FAMILY_B,
-  role: string = SUBAGENT_ROLE_REVIEWER,
-): GroupTaskReview {
-  return { agentID: TEST_REVIEWER_AGENT, family, role, verdict }
-}
 
 export type Hook = (event: Record<string, unknown>) => Promise<void> | void
 

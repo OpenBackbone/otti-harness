@@ -1,13 +1,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
-  DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
-  DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
   DEFAULT_BASE_BRANCH,
-  DEFAULT_BINARIES,
-  DEFAULT_COMPACTION_INPUT_LIMIT,
-  DEFAULT_DETERMINISTIC_TRUNCATION,
-  DEFAULT_DISCUSSION_AGENTS,
   DEFAULT_GENERATED_PATHS,
   DEFAULT_IDENTITY_ENABLED,
   DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
@@ -15,14 +9,6 @@ import {
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_SYNC,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
-  DEFAULT_LOOP_GUARD_CORRECT_AT,
-  DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
-  DEFAULT_LOOP_GUARD_MESSAGES,
-  DEFAULT_LOOP_GUARD_MODEL_PATTERN,
-  DEFAULT_LOOP_GUARD_READ_TOOLS,
-  DEFAULT_LOOP_GUARD_RETENTION_DAYS,
-  DEFAULT_LOOP_GUARD_VERDICT_DIRECTORY,
-  DEFAULT_LOOP_GUARD_WARN_AT,
   LOG_PREFIX,
   DEFAULT_MAX_CHANGED_LINES,
   DEFAULT_NEEDS_HUMAN_LABELS,
@@ -30,10 +16,10 @@ import {
   DEFAULT_PROTECTED_PATHS,
   DEFAULT_REQUIRE_BRANCH_PROTECTION,
   DEFAULT_WORKTREE_ROOT,
+  DEFAULT_DISCUSSION_AGENTS,
+  DEFAULT_DETERMINISTIC_TRUNCATION,
   FIRST_REPEAT_COUNT,
   HOME_DIRECTORY_PREFIX,
-  LOOP_GUARD_MODEL_FLAGS,
-  MIN_RETENTION_DAYS,
 } from "./constants"
 import type { PluginContext } from "./plugin-root"
 
@@ -57,57 +43,18 @@ export interface TaskOptions {
   deterministicTruncation: boolean
 }
 
-export interface ReviewersOptions {
-  /** Maps a task reviewer agent ID to a fallback model family when the session does not report one. */
-  agents: Record<string, string>
-  /** Maps a pr reviewer agent ID to its fallback model family; pr reviewers approve PRs and never close tasks. */
-  prReviewerAgents: Record<string, string>
-  /** Maps a provider ID to its model family; an unmapped provider is its own family. */
-  providerFamilies: Record<string, string>
+/** Per-subagent overrides the otti-agents plugin applies to a pre-declared agent of the same name. */
+export interface SubagentOptions {
+  /** Model reference ("providerID/modelID") assigned to the agent; omit to keep the declared model. */
+  model?: string
+  /** Model variant assigned together with `model`; omit to keep the declared variant. */
+  variant?: string
+  /** System prompt text replacing the bundled role brief; omit to use the bundled brief. */
+  system?: string
 }
 
-export interface BinariesOptions {
-  git: string
-  gh: string
-  gt: string
-}
-
-export interface CompactionCapOptions {
-  enabled: boolean
-  inputLimit: number
-  exclude: string[]
-}
-
-export interface BackgroundShellOptions {
-  enabled: boolean
-  maxForegroundTimeoutMs: number
-  minimumSleepSeconds: number
-}
-
-export interface LoopGuardOptions {
-  enabled: boolean
-  modelPattern: RegExp
-  observeOnly: boolean
-  readDeduplication: { enabled: boolean; tools: ReadonlySet<string> }
-  repeatDetection: {
-    enabled: boolean
-    warnAt: number
-    correctAt: number
-    exemptTools: ReadonlySet<string>
-  }
-  messages: { unchangedRead: string; repeatWarning: string; repeatCorrection: string }
-  verdictLog: { enabled: boolean; directory: string; retentionDays: number }
-}
-
-export interface GuardsOptions {
-  compactionCap: CompactionCapOptions
-  backgroundShell: BackgroundShellOptions
-  loopGuard: LoopGuardOptions
-}
-
-export interface CodingRulesOptions {
-  enabled: boolean
-}
+/** otti-agents subagent definitions keyed by agent name; only worker, errand-runner, and pr-reviewer are recognized. */
+export type SubagentsOptions = Record<string, SubagentOptions>
 
 export interface IdentityOptions {
   enabled: boolean
@@ -117,13 +64,10 @@ export interface IdentityOptions {
   prPolicyCheckerPath: string
   sync: boolean
 }
-/** Options owned by the otti-agents plugin: task groups, guards, reviewers, and binaries. */
+
+/** Options owned by the otti-agents plugin. */
 export interface AgentsOptions {
-  task: TaskOptions
-  guards: GuardsOptions
-  codingRules: CodingRulesOptions
-  reviewers: ReviewersOptions
-  binaries: BinariesOptions
+  subagents: SubagentsOptions
 }
 
 /**
@@ -305,155 +249,7 @@ function parseTaskOptions(raw: unknown): TaskOptions {
   return parsed
 }
 
-function parseReviewersOptions(raw: unknown): ReviewersOptions {
-  const options = readRecord(raw, "reviewers")
-  const parsed = {
-    agents: readStringMap(options.agents, "reviewers.agents"),
-    prReviewerAgents: readStringMap(options.prReviewerAgents, "reviewers.prReviewerAgents"),
-    providerFamilies: readStringMap(options.providerFamilies, "reviewers.providerFamilies"),
-  }
-  rejectUnknownOptionKeys(options, parsed, "reviewers")
-  return parsed
-}
-
-function parseBinariesOptions(raw: unknown): BinariesOptions {
-  const options = readRecord(raw, "binaries")
-  const parsed = {
-    git: readString(options.git, "binaries.git", DEFAULT_BINARIES.git),
-    gh: readString(options.gh, "binaries.gh", DEFAULT_BINARIES.gh),
-    gt: readString(options.gt, "binaries.gt", DEFAULT_BINARIES.gt),
-  }
-  rejectUnknownOptionKeys(options, parsed, "binaries")
-  return parsed
-}
-
-function parseCompactionCapOptions(raw: unknown): CompactionCapOptions {
-  const options = readRecord(raw, "guards.compactionCap")
-  const parsed = {
-    enabled: readBoolean(options.enabled, "guards.compactionCap.enabled", true),
-    inputLimit: readInteger(
-      options.inputLimit,
-      "guards.compactionCap.inputLimit",
-      DEFAULT_COMPACTION_INPUT_LIMIT,
-      1,
-    ),
-    exclude: readStringArray(options.exclude, "guards.compactionCap.exclude", []),
-  }
-  rejectUnknownOptionKeys(options, parsed, "guards.compactionCap")
-  return parsed
-}
-
-function parseBackgroundShellOptions(raw: unknown): BackgroundShellOptions {
-  const options = readRecord(raw, "guards.backgroundShell")
-  const parsed = {
-    enabled: readBoolean(options.enabled, "guards.backgroundShell.enabled", true),
-    maxForegroundTimeoutMs: readInteger(
-      options.maxForegroundTimeoutMs,
-      "guards.backgroundShell.maxForegroundTimeoutMs",
-      DEFAULT_BACKGROUND_MAX_FOREGROUND_TIMEOUT_MS,
-      1,
-    ),
-    minimumSleepSeconds: readInteger(
-      options.minimumSleepSeconds,
-      "guards.backgroundShell.minimumSleepSeconds",
-      DEFAULT_BACKGROUND_MINIMUM_SLEEP_SECONDS,
-      1,
-    ),
-  }
-  rejectUnknownOptionKeys(options, parsed, "guards.backgroundShell")
-  return parsed
-}
-
-function parseLoopGuardOptions(raw: unknown): LoopGuardOptions {
-  const options = readRecord(raw, "guards.loopGuard")
-  const read = readRecord(options.readDeduplication, "guards.loopGuard.readDeduplication")
-  const repeat = readRecord(options.repeatDetection, "guards.loopGuard.repeatDetection")
-  const messages = readRecord(options.messages, "guards.loopGuard.messages")
-  const log = readRecord(options.verdictLog, "guards.loopGuard.verdictLog")
-  const warnAt = readInteger(
-    repeat.warnAt,
-    "guards.loopGuard.repeatDetection.warnAt",
-    DEFAULT_LOOP_GUARD_WARN_AT,
-    FIRST_REPEAT_COUNT,
-  )
-  const correctAt = readInteger(
-    repeat.correctAt,
-    "guards.loopGuard.repeatDetection.correctAt",
-    DEFAULT_LOOP_GUARD_CORRECT_AT,
-    FIRST_REPEAT_COUNT,
-  )
-  if (correctAt < warnAt) {
-    throw new InvalidOptionsError("guards.loopGuard.repeatDetection.correctAt must not be below warnAt")
-  }
-  const parsed = {
-    enabled: readBoolean(options.enabled, "guards.loopGuard.enabled", true),
-    modelPattern: readRegex(
-      options.modelPattern,
-      "guards.loopGuard.modelPattern",
-      DEFAULT_LOOP_GUARD_MODEL_PATTERN,
-      LOOP_GUARD_MODEL_FLAGS,
-    ),
-    observeOnly: readBoolean(options.observeOnly, "guards.loopGuard.observeOnly", false),
-    readDeduplication: {
-      enabled: readBoolean(read.enabled, "guards.loopGuard.readDeduplication.enabled", true),
-      tools: new Set(
-        readStringArray(read.tools, "guards.loopGuard.readDeduplication.tools", DEFAULT_LOOP_GUARD_READ_TOOLS),
-      ),
-    },
-    repeatDetection: {
-      enabled: readBoolean(repeat.enabled, "guards.loopGuard.repeatDetection.enabled", true),
-      warnAt,
-      correctAt,
-      exemptTools: new Set(
-        readStringArray(
-          repeat.exemptTools,
-          "guards.loopGuard.repeatDetection.exemptTools",
-          DEFAULT_LOOP_GUARD_EXEMPT_TOOLS,
-        ),
-      ),
-    },
-    messages: {
-      unchangedRead: readString(
-        messages.unchangedRead,
-        "guards.loopGuard.messages.unchangedRead",
-        DEFAULT_LOOP_GUARD_MESSAGES.unchangedRead,
-      ),
-      repeatWarning: readString(
-        messages.repeatWarning,
-        "guards.loopGuard.messages.repeatWarning",
-        DEFAULT_LOOP_GUARD_MESSAGES.repeatWarning,
-      ),
-      repeatCorrection: readString(
-        messages.repeatCorrection,
-        "guards.loopGuard.messages.repeatCorrection",
-        DEFAULT_LOOP_GUARD_MESSAGES.repeatCorrection,
-      ),
-    },
-    verdictLog: {
-      enabled: readBoolean(log.enabled, "guards.loopGuard.verdictLog.enabled", false),
-      directory: expandHomeDirectory(
-        readString(
-          log.directory,
-          "guards.loopGuard.verdictLog.directory",
-          DEFAULT_LOOP_GUARD_VERDICT_DIRECTORY,
-        ),
-      ),
-      retentionDays: readInteger(
-        log.retentionDays,
-        "guards.loopGuard.verdictLog.retentionDays",
-        DEFAULT_LOOP_GUARD_RETENTION_DAYS,
-        MIN_RETENTION_DAYS,
-      ),
-    },
-  }
-  rejectUnknownOptionKeys(options, parsed, "guards.loopGuard")
-  rejectUnknownOptionKeys(read, parsed.readDeduplication, "guards.loopGuard.readDeduplication")
-  rejectUnknownOptionKeys(repeat, parsed.repeatDetection, "guards.loopGuard.repeatDetection")
-  rejectUnknownOptionKeys(messages, parsed.messages, "guards.loopGuard.messages")
-  rejectUnknownOptionKeys(log, parsed.verdictLog, "guards.loopGuard.verdictLog")
-  return parsed
-}
-
+/** Validates the identity options and fills every default. */
 function parseIdentityOptions(raw: unknown): IdentityOptions {
   const options = readRecord(raw, "identity")
   const parsed = {
@@ -487,30 +283,43 @@ function parseIdentityOptions(raw: unknown): IdentityOptions {
   rejectUnknownOptionKeys(options, parsed, "identity")
   return parsed
 }
-function parseGuardsOptions(raw: unknown): GuardsOptions {
-  const options = readRecord(raw, "guards")
-  const parsed = {
-    compactionCap: parseCompactionCapOptions(options.compactionCap),
-    backgroundShell: parseBackgroundShellOptions(options.backgroundShell),
-    loopGuard: parseLoopGuardOptions(options.loopGuard),
-  }
-  rejectUnknownOptionKeys(options, parsed, "guards")
+
+/** Validates one subagent override record; unknown keys are rejected. */
+function parseSubagentOptions(raw: unknown, field: string): SubagentOptions {
+  const record = readRecord(raw, field)
+  const parsed: SubagentOptions = {}
+  if (record.model !== undefined) parsed.model = readString(record.model, `${field}.model`, "")
+  if (record.variant !== undefined) parsed.variant = readString(record.variant, `${field}.variant`, "")
+  if (record.system !== undefined) parsed.system = readString(record.system, `${field}.system`, "")
+  rejectUnknownOptionKeys(record, parsed as Record<string, unknown>, field)
   return parsed
+}
+
+/** Validates the subagents map; agent names are caller keys subject to safe-key validation. */
+function parseSubagentsOptions(raw: unknown): SubagentsOptions {
+  const record = readRecord(raw, "subagents")
+  const result: SubagentsOptions = {}
+  for (const [name, value] of Object.entries(record)) {
+    if (!isSafeRecordKey(name)) {
+      throw new InvalidOptionsError(`subagents contains an invalid key: ${name}`)
+    }
+    Object.defineProperty(result, name, {
+      value: parseSubagentOptions(value, `subagents.${name}`),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return result
 }
 
 /** Validates the otti-agents plugin options and fills every default. */
 export function parseAgentsOptions(raw: unknown): AgentsOptions {
   const options = readRecord(raw, "options")
-  const codingRules = readRecord(options.codingRules, "codingRules")
   const parsed = {
-    task: parseTaskOptions(options.task),
-    guards: parseGuardsOptions(options.guards),
-    codingRules: { enabled: readBoolean(codingRules.enabled, "codingRules.enabled", true) },
-    reviewers: parseReviewersOptions(options.reviewers),
-    binaries: parseBinariesOptions(options.binaries),
+    subagents: parseSubagentsOptions(options.subagents),
   }
   rejectUnknownOptionKeys(options, parsed, "options")
-  rejectUnknownOptionKeys(codingRules, parsed.codingRules, "codingRules")
   return parsed
 }
 
