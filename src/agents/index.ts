@@ -3,6 +3,7 @@ import {
   AGENTS_INSTRUCTION_ENTRY_KEY,
   PERMISSION_ACTION_EDIT,
   PERMISSION_EFFECT_DENY,
+  NOTE_SEPARATOR,
   SESSION_PROMPT_HOOK,
   SUBAGENT_MODE,
   SUBAGENT_ROLE_ERRAND_RUNNER,
@@ -13,10 +14,12 @@ import { getParentSessionID, getSessionAgent, type PluginContext } from "../plug
 import {
   SUBAGENT_ROLES,
   createCachedAssetLoader,
+  createCodingRulesLoader,
   loadSubagentBrief,
   resolveSubagentRole,
   type SubagentRole,
 } from "../task/instructions"
+import { buildGuidelineInstruction, loadBehaviourGuidelines } from "./format"
 
 /** Creates warn-once cached brief loaders for every subagent role. */
 function createBriefLoaders(): Record<SubagentRole, () => string> {
@@ -52,21 +55,33 @@ async function registerRoleAgents(ctx: PluginContext): Promise<void> {
   })
 }
 
-/** Puts the role brief into the plugin-managed instruction entry for subagent sessions. */
-async function syncBriefInstruction(
+/** Loaders for the texts injected into the plugin-managed instruction entry. */
+interface InstructionLoaders {
+  briefs: Record<SubagentRole, () => string>
+  behaviour: () => string
+  codingRules: () => string
+}
+
+/** Puts the role brief (subagent sessions) plus behaviour and coding guidelines into the instruction entry. */
+async function syncSessionInstruction(
   ctx: PluginContext,
-  loadBriefs: Record<SubagentRole, () => string>,
+  loaders: InstructionLoaders,
   sessionID: string,
 ): Promise<void> {
   const agent = await getSessionAgent(ctx, sessionID)
   const parentID = await getParentSessionID(ctx, sessionID)
   const role = parentID ? resolveSubagentRole(agent) : undefined
+  const sections: string[] = []
+  if (role) sections.push(loaders.briefs[role]())
+  const guidelines = buildGuidelineInstruction(loaders.behaviour(), loaders.codingRules())
+  if (guidelines.trim().length > 0) sections.push(guidelines)
   const entry = { sessionID: sessionID as never, key: AGENTS_INSTRUCTION_ENTRY_KEY }
-  if (!role) {
+  const value = sections.join(NOTE_SEPARATOR)
+  if (value.trim().length === 0) {
     await ctx.session.instructions.entry.remove(entry)
     return
   }
-  await ctx.session.instructions.entry.put({ ...entry, value: loadBriefs[role]() })
+  await ctx.session.instructions.entry.put({ ...entry, value })
 }
 
 /** Entry point for the otti-agents plugin: subagent registration and brief injection. */
@@ -76,9 +91,13 @@ export default Plugin.define({
     const options = loadAgentsOptions(ctx)
     if (!options) return
     await registerRoleAgents(ctx)
-    const loadBriefs = createBriefLoaders()
+    const loaders: InstructionLoaders = {
+      briefs: createBriefLoaders(),
+      behaviour: createCachedAssetLoader(loadBehaviourGuidelines, "behaviour guidelines"),
+      codingRules: createCodingRulesLoader(),
+    }
     await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
-      await syncBriefInstruction(ctx, loadBriefs, event.sessionID)
+      await syncSessionInstruction(ctx, loaders, event.sessionID)
     })
   },
 })

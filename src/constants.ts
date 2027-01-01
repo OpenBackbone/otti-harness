@@ -71,6 +71,12 @@ export const PERMISSION_EFFECT_DENY = "deny"
 export const SESSION_PROMPT_HOOK = "prompt"
 /** Key of the plugin-managed session instruction entry carrying briefs. */
 export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
+/** Bundled behaviour-guidelines asset injected into every session. */
+export const BEHAVIOUR_GUIDELINES_RELATIVE_PATH = "src/agents/prompts/behaviour-guidelines.md"
+/** Heading above the behaviour-guidelines section of the injected instruction. */
+export const BEHAVIOUR_GUIDELINES_HEADING = "## Behaviour guidelines"
+/** Heading above the coding-guidelines section of the injected instruction. */
+export const CODING_GUIDELINES_HEADING = "## Coding guidelines"
 
 /** Marker and schema version for the harness-managed issue state comment. */
 export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
