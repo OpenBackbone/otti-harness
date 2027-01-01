@@ -37,14 +37,40 @@ export async function loadContextRecord(storage: KeyValueStorage, sessionID: str
   if (!isRecord(record)) throw new HarnessError(`stored Context record for session ${sessionID} is malformed`)
   const prefix = `stored Context record for session ${sessionID}`
   return {
-    notes: parseStoredNotes(record.notes ?? [], prefix),
-    todos: parseStoredTodos(record.todos ?? [], prefix),
+    notes: parseStoredNotes(record.notes === undefined ? [] : record.notes, prefix),
+    todos: parseStoredTodos(record.todos === undefined ? [] : record.todos, prefix),
   }
 }
 
 /** Persists a session's Context record. */
 export async function saveContextRecord(storage: KeyValueStorage, sessionID: string, record: ContextRecord): Promise<void> {
   await storage.set(`${STORAGE_KEY_CONTEXT}:${sessionID}`, { notes: record.notes, todos: record.todos })
+}
+
+/** Per-session promise chains serializing Context read-modify-write operations. */
+const contextSessionLocks = new Map<string, Promise<void>>()
+
+/** Runs `operation` exclusively for one session, across note and todo stores sharing the process. */
+export async function withContextSessionLock<T>(sessionID: string, operation: () => Promise<T>): Promise<T> {
+  const previous = contextSessionLocks.get(sessionID) ?? Promise.resolve()
+  let releaseCurrent!: () => void
+  const current = new Promise<void>((resolveRelease) => {
+    releaseCurrent = resolveRelease
+  })
+  const queued = previous.then(() => current)
+  contextSessionLocks.set(sessionID, queued)
+  await previous
+  try {
+    return await operation()
+  } finally {
+    releaseCurrent()
+    if (contextSessionLocks.get(sessionID) === queued) contextSessionLocks.delete(sessionID)
+  }
+}
+
+/** Fails unless the text is non-blank, so rejected writes never poison the stored record. */
+export function requireContextText(text: string, field: string): void {
+  if (text.trim().length === 0) throw new HarnessError(`${field} must be non-empty`)
 }
 
 /** Per-session durable notes over the plugin Context storage. */
@@ -72,37 +98,45 @@ export class SessionNoteStore {
 
   /** Appends a note and returns it as stored. */
   async add(sessionID: string, text: string, kind: string = NOTE_KIND_NOTE): Promise<StoredNote> {
+    requireContextText(text, "note text")
     if (!(NOTE_KINDS as readonly string[]).includes(kind)) {
       throw new HarnessError(`unknown note kind '${kind}'`)
     }
-    const notes = await this.list(sessionID)
-    const note: StoredNote = {
-      id: getNextSequentialId(notes.map((candidate) => candidate.id), NOTE_ID_PREFIX),
-      at: this.now(),
-      text,
-      kind: kind as StoredNote["kind"],
-      status: NOTE_STATUS_ACTIVE,
-    }
-    await this.save(sessionID, [...notes, note])
-    return note
+    return withContextSessionLock(sessionID, async () => {
+      const record = await loadContextRecord(this.storage, sessionID)
+      const note: StoredNote = {
+        id: getNextSequentialId(record.notes.map((candidate) => candidate.id), NOTE_ID_PREFIX),
+        at: this.now(),
+        text,
+        kind: kind as StoredNote["kind"],
+        status: NOTE_STATUS_ACTIVE,
+      }
+      await saveContextRecord(this.storage, sessionID, { notes: [...record.notes, note], todos: record.todos })
+      return note
+    })
   }
 
   /** Supersedes an active note with a replacement carrying the same kind. */
   async supersede(sessionID: string, id: string, text: string): Promise<StoredNote> {
-    const notes = await this.list(sessionID)
-    const target = notes.find((note) => note.id === id && note.status === NOTE_STATUS_ACTIVE)
-    if (!target) throw new HarnessError(`no active note '${id}' in this session`)
-    const replacement: StoredNote = {
-      id: getNextSequentialId(notes.map((candidate) => candidate.id), NOTE_ID_PREFIX),
-      at: this.now(),
-      text,
-      kind: target.kind,
-      status: NOTE_STATUS_ACTIVE,
-      supersedes: target.id,
-    }
-    const updated = notes.map((note) => (note.id === target.id ? { ...note, status: NOTE_STATUS_SUPERSEDED as StoredNote["status"] } : note))
-    await this.save(sessionID, [...updated, replacement])
-    return replacement
+    requireContextText(text, "note text")
+    return withContextSessionLock(sessionID, async () => {
+      const record = await loadContextRecord(this.storage, sessionID)
+      const target = record.notes.find((note) => note.id === id && note.status === NOTE_STATUS_ACTIVE)
+      if (!target) throw new HarnessError(`no active note '${id}' in this session`)
+      const replacement: StoredNote = {
+        id: getNextSequentialId(record.notes.map((candidate) => candidate.id), NOTE_ID_PREFIX),
+        at: this.now(),
+        text,
+        kind: target.kind,
+        status: NOTE_STATUS_ACTIVE,
+        supersedes: target.id,
+      }
+      const updated = record.notes.map((note) =>
+        note.id === target.id ? { ...note, status: NOTE_STATUS_SUPERSEDED as StoredNote["status"] } : note,
+      )
+      await saveContextRecord(this.storage, sessionID, { notes: [...updated, replacement], todos: record.todos })
+      return replacement
+    })
   }
 }
 

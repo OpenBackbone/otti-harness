@@ -44,3 +44,13 @@ describe("SessionTodoStore", () => {
     expect(renderTodos(await store.list("s1"))).toBe("(no todos)")
   })
 })
+
+describe("SessionTodoStore validation", () => {
+  test("rejects empty text without poisoning existing data", async () => {
+    const { storage } = createMapStorage()
+    const store = new SessionTodoStore(storage)
+    await store.add("s1", "kept")
+    await expect(store.add("s1", "  ")).rejects.toThrow("todo text must be non-empty")
+    expect((await store.list("s1")).map((todo) => todo.text)).toEqual(["kept"])
+  })
+})

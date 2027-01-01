@@ -2,7 +2,7 @@ import { LINE_SEPARATOR, TODO_ID_PREFIX, TODO_STATUSES, TODO_STATUS_PENDING } fr
 import { HarnessError } from "../errors"
 import { getNextSequentialId } from "../sequential-id"
 import type { KeyValueStorage, StoredTodo } from "../storage"
-import { loadContextRecord, saveContextRecord } from "./notes"
+import { loadContextRecord, requireContextText, saveContextRecord, withContextSessionLock } from "./notes"
 
 /** Renders one todo as a single line for tool results and status output. */
 export function renderTodo(todo: StoredTodo): string {
@@ -23,15 +23,18 @@ export class SessionTodoStore {
 
   /** Appends a pending todo and returns it as stored. */
   async add(sessionID: string, text: string): Promise<StoredTodo> {
-    const record = await loadContextRecord(this.storage, sessionID)
-    const todo: StoredTodo = {
-      id: getNextSequentialId(record.todos.map((candidate) => candidate.id), TODO_ID_PREFIX),
-      at: this.now(),
-      text,
-      status: TODO_STATUS_PENDING,
-    }
-    await saveContextRecord(this.storage, sessionID, { notes: record.notes, todos: [...record.todos, todo] })
-    return todo
+    requireContextText(text, "todo text")
+    return withContextSessionLock(sessionID, async () => {
+      const record = await loadContextRecord(this.storage, sessionID)
+      const todo: StoredTodo = {
+        id: getNextSequentialId(record.todos.map((candidate) => candidate.id), TODO_ID_PREFIX),
+        at: this.now(),
+        text,
+        status: TODO_STATUS_PENDING,
+      }
+      await saveContextRecord(this.storage, sessionID, { notes: record.notes, todos: [...record.todos, todo] })
+      return todo
+    })
   }
 
   /** Sets a todo's status, failing on unknown status or ID. */
@@ -39,15 +42,17 @@ export class SessionTodoStore {
     if (!(TODO_STATUSES as readonly string[]).includes(status)) {
       throw new HarnessError(`unknown todo status '${status}'`)
     }
-    const record = await loadContextRecord(this.storage, sessionID)
-    const target = record.todos.find((todo) => todo.id === id)
-    if (!target) throw new HarnessError(`no todo '${id}' in this session`)
-    const updated: StoredTodo = { ...target, status: status as StoredTodo["status"] }
-    await saveContextRecord(this.storage, sessionID, {
-      notes: record.notes,
-      todos: record.todos.map((todo) => (todo.id === id ? updated : todo)),
+    return withContextSessionLock(sessionID, async () => {
+      const record = await loadContextRecord(this.storage, sessionID)
+      const target = record.todos.find((todo) => todo.id === id)
+      if (!target) throw new HarnessError(`no todo '${id}' in this session`)
+      const updated: StoredTodo = { ...target, status: status as StoredTodo["status"] }
+      await saveContextRecord(this.storage, sessionID, {
+        notes: record.notes,
+        todos: record.todos.map((todo) => (todo.id === id ? updated : todo)),
+      })
+      return updated
     })
-    return updated
   }
 }
 
