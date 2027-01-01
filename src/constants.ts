@@ -256,6 +256,14 @@ export const PUSH_CURRENT_BRANCH_HINT = "push the current branch instead";
 export const PUSH_HELP_FLAGS = ["--help", "-h"];
 /** Flags that only print help or a version, which every wrapper passes through. */
 export const HELP_FLAGS = ["--version", ...PUSH_HELP_FLAGS];
+/** `git -C <dir>` changes the working directory before the subcommand runs. */
+export const GIT_CHANGE_DIRECTORY_OPTION = "-C";
+/** `git --git-dir=<dir>` selects the repository metadata without changing the working directory. */
+export const GIT_DIR_OPTION = "--git-dir";
+/** Global git options taking a separate value argument, skipped when scanning for `-C`. */
+export const GIT_GLOBAL_OPTIONS_WITH_VALUES = ["-c", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"];
+/** Argument ending git's global options; everything after it is the subcommand's. */
+export const GIT_END_OF_OPTIONS = "--";
 /** The only host gh may talk to. */
 
 /** Real tools the wrappers stand in for. */

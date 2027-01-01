@@ -4,13 +4,18 @@ import {
   ACTIVE_TOOL_ENV,
   BIN_DIR_ENV,
   GH_TOOL,
+  GIT_CHANGE_DIRECTORY_OPTION,
+  GIT_DIR_OPTION,
+  GIT_DIRECTORY_NAME,
+  GIT_END_OF_OPTIONS,
+  GIT_GLOBAL_OPTIONS_WITH_VALUES,
   GITHUB_HOSTNAME,
   GIT_CONFIG_COUNT_ENV,
   GIT_TOOL,
   GT_TOOL,
   HELP_FLAGS,
 } from "../constants";
-import { resolve as resolvePath } from "node:path";
+import { basename, dirname, resolve as resolvePath } from "node:path";
 import { findTool } from "./git";
 import { giteaGitEnv, giteaToolEnv } from "./providers/gitea";
 import { githubGitEnv, mintToken } from "./providers/github-app";
@@ -70,38 +75,44 @@ function isHelpInvocation(values: string[]): boolean {
   return values.slice(0, 2).some((arg) => HELP_FLAGS.includes(arg));
 }
 
-/** Resolves the directory `git -C` (and `--git-dir`) would run in, preserving the original arguments for exec. */
+/** Resolves the repository directory for identity lookup from git's global options.
+ * `-C` changes the working directory (chained in order); `--git-dir` selects the
+ * repository metadata without changing it, so it is tracked separately and a
+ * later `-C` does not move it. Other global options taking a separate value are
+ * skipped. The original arguments are preserved for exec. */
 function effectiveCwd(values: string[], cwd: string): string {
   let dir = cwd;
+  let gitDir: string | undefined;
   for (let index = 0; index < values.length; index++) {
     const arg = values[index]!;
-    if (arg === "--") break;
-    if (arg === "-C") {
+    if (arg === GIT_END_OF_OPTIONS) break;
+    if (arg === GIT_CHANGE_DIRECTORY_OPTION) {
       const next = values[++index];
       if (next) dir = resolvePath(dir, next);
       continue;
     }
-    if (arg.startsWith("-C") && arg.length > 2) {
-      dir = resolvePath(dir, arg.slice(2));
+    if (arg.startsWith(GIT_CHANGE_DIRECTORY_OPTION) && arg.length > GIT_CHANGE_DIRECTORY_OPTION.length) {
+      dir = resolvePath(dir, arg.slice(GIT_CHANGE_DIRECTORY_OPTION.length));
       continue;
     }
-    if (arg === "-c") {
+    if (arg === GIT_DIR_OPTION) {
+      const next = values[++index];
+      if (next) gitDir = resolvePath(dir, next);
+      continue;
+    }
+    if (arg.startsWith(`${GIT_DIR_OPTION}=`)) {
+      gitDir = resolvePath(dir, arg.slice(GIT_DIR_OPTION.length + 1));
+      continue;
+    }
+    if (GIT_GLOBAL_OPTIONS_WITH_VALUES.includes(arg)) {
       index++;
-      continue;
-    }
-    if (arg === "--git-dir") {
-      const next = values[++index];
-      if (next) dir = resolvePath(dir, next);
-      continue;
-    }
-    if (arg.startsWith("--git-dir=")) {
-      dir = resolvePath(dir, arg.slice("--git-dir=".length));
       continue;
     }
     if (arg.startsWith("-")) continue;
     break;
   }
-  return dir;
+  if (gitDir === undefined) return dir;
+  return basename(gitDir) === GIT_DIRECTORY_NAME ? dirname(gitDir) : gitDir;
 }
 
 function applyEnv(

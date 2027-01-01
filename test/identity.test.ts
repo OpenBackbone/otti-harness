@@ -712,6 +712,19 @@ describe("configured workspace environment", () => {
 });
 
 
+/** Commits via agent-exec from outside the checkout and returns the commit author. */
+function commitViaAgentExec(root: string, environment: ToolEnvironment, checkout: string, globalArgs: string[]): string {
+  mkdirSync(checkout, { recursive: true });
+  runGit(checkout, GIT_INIT_ARGUMENTS);
+  runGit(checkout, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
+  environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
+  writeFileSync(join(checkout, "tracked.txt"), "content\n");
+  runGit(checkout, ["add", "tracked.txt"]);
+  const agentExec = join(import.meta.dir, "..", "src", "identity", "agent-exec.ts");
+  execFileSync("bun", [agentExec, "git", ...globalArgs, "commit", "-q", "-m", "init"], { cwd: root });
+  return execFileSync(findTool(GIT_TOOL), ["-C", checkout, "log", "-1", "--format=%an <%ae>"]).toString().trim();
+}
+
 describe("selection", () => {
   test("uses and reads a selection in a temporary checkout", async () => {
     await withTemporaryDirectory(async (root, environment) => {
@@ -740,17 +753,25 @@ describe("selection", () => {
   test("injects the -C checkout identity when run from outside it", async () => {
     await withTemporaryDirectory(async (root, environment) => {
       const checkout = join(root, "checkout");
-      mkdirSync(checkout, { recursive: true });
-      runGit(checkout, GIT_INIT_ARGUMENTS);
-      runGit(checkout, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-      writeFileSync(join(checkout, "tracked.txt"), "content\n");
-      runGit(checkout, ["add", "tracked.txt"]);
+      expect(commitViaAgentExec(root, environment, checkout, ["-C", checkout])).toBe(
+        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
+      );
+    });
+  });
 
-      const agentExec = join(import.meta.dir, "..", "src", "identity", "agent-exec.ts");
-      execFileSync("bun", [agentExec, "git", "-C", checkout, "commit", "-q", "-m", "init"], { cwd: root });
+  test("injects identity when global options with separate values precede -C", async () => {
+    await withTemporaryDirectory(async (root, environment) => {
+      const checkout = join(root, "checkout");
+      expect(commitViaAgentExec(root, environment, checkout, ["--work-tree", checkout, "-C", checkout])).toBe(
+        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
+      );
+    });
+  });
 
-      expect(execFileSync(findTool(GIT_TOOL), ["-C", checkout, "log", "-1", "--format=%an <%ae>"]).toString().trim()).toBe(
+  test("injects identity from --git-dir even when a later -C points elsewhere", async () => {
+    await withTemporaryDirectory(async (root, environment) => {
+      const checkout = join(root, "checkout");
+      expect(commitViaAgentExec(root, environment, checkout, ["--git-dir", join(checkout, GIT_DIRECTORY_NAME), "--work-tree", checkout, "-C", root])).toBe(
         "OpenCode Agent <example-agent@noreply.gitea.example.test>",
       );
     });
