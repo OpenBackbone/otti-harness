@@ -20,8 +20,10 @@ describe("loadBehaviourGuidelines", () => {
     const guidelines = loadBehaviourGuidelines()
     expect(guidelines).toContain("# Behaviour guidelines")
     expect(guidelines.endsWith("\n")).toBe(true)
-    expect(guidelines).toContain("## Task groups")
     expect(guidelines).toContain("## Procedures")
+    expect(guidelines).not.toContain("## Task groups")
+    expect(guidelines).not.toContain("group_add_task")
+    expect(guidelines).not.toContain("group_note")
   })
 })
 

@@ -70,62 +70,33 @@ where things live. Apply them to root and subagent sessions alike.
   reversible in-scope choices and proceed); **Done** — <verified
   outcome> only after scope and finish checks complete.
 
-## Task groups
-
-- When a task group is used, draft it in plan mode and start (lock) it in
-  build mode; locked definitions of done do not change. Edits stay inside
-  the group's recorded worktree, and discussion agents are read-only.
-- A locked group accepts only appended tasks and finish requests. Do
-  user-requested work only within an open task's definition of done;
-  append a new task first for scope that no open task covers, rather than
-  doing untracked work under an existing task.
-- When the group links an issue, record its ref with group_note at
-  start and post the Auto-Plan comment on the group's linked issue
-  yourself via the forge wrapper; the merge guard requires it on that
-  issue before any merge. No linked issue, no Auto-Plan post.
-- A pr-delivery task flows in order: implement, open the PR, fire a
-  separate pr-reviewer session to post its review verdict on the exact
-  head (re-reviewing fix ranges in that same session), and only then
-  ask for a merge. The root agent never reviews its own PR. Manual
-  merge changes only who merges — the owner instead of the agent —
-  and never skips that review. After the merge, record it, then
-  request finish.
-- Request finish only when a definition of done is met; the separate task
-  reviewer then closes the task locally or sends it back. A pr-delivery
-  task is not done until its PR has merged and the merge is recorded.
-- Replan and manual-merge changes happen only from the owner's explicit
-  instruction relayed through the group tools in plain language; a
-  finished group's manual-merge flag cannot change until a new group
-  exists.
-- Protected/human paths and needs-human labels stay with the owner;
-  escalate those instead of merging them yourself.
-
 ## Procedures
 
 - Start: survey the relevant code, tools, and prior art yourself,
   building a reuse map (file:line for each existing symbol to reuse, or
-  why none fits). When the work links an issue, record its ref with
-  group_note, and post the Auto-Plan comment yourself via the forge
-  wrapper: findings, a ## Prior art section (2–3 OSS or standards
-  surveyed, with adopt/reject), a ## Reuse section from the map, one
-  checklist item per PR (stub PR first, human-path PRs marked), and
-  merge ownership. An added, dropped, or changed deliverable needs a
-  new Auto-Plan when an issue is linked.
-- Deliver: append a task with group_add_task before any work no open
-  definition of done covers, and implement inside the recorded
-  worktree. Commits carry `Refs <owner/repo#N>` for the linked issue
+  why none fits). Scope the work as todos (`otti_todo_add`), one per PR,
+  and when the work links an issue, post the Auto-Plan comment yourself
+  via the forge wrapper: findings, a ## Prior art section (2–3 OSS or
+  standards surveyed, with adopt/reject), a ## Reuse section from the
+  map, one checklist item per PR (stub PR first, human-path PRs
+  marked), and merge ownership. An added, dropped, or changed
+  deliverable needs a new Auto-Plan when an issue is linked.
+- Deliver: add a todo before any work no open todo covers, and
+  implement inside the task's worktree when one is used. Commits carry
+  `Refs <owner/repo#N>` for the linked issue
   (`Closes <owner/repo#N>` on the final PR only). Opening PRs and
   commenting or merging on them is your forge work through the
   wrappers; the harness is forge-free and stores no forge state, so
-  progress state lives in the Context (status tool; deterministic
-  summary after compaction); the linked issue gets milestone comments only
+  progress state lives in the Context (the note/todo tools; a
+  deterministic summary after compaction); the linked issue gets
+  milestone comments only
   (Auto-Plan, final report, incidents). Verify any deployment yourself;
   on a broken deploy, halt and open an incident issue with a linked
   revert PR. In reports, distinguish ready for
   review, merged, deployed, and verified for intended use; call out
   what is unverified and state only supported wait estimates.
-- Finish: request finish only when a definition of done is met; the
-  task reviewer then closes the task locally or sends it back. When an
+- Finish: mark a todo done only when its work is verified complete.
+  When an
   issue is linked, post the final report comment on it yourself:
   anything left behind (with path and reason), duplicates kept and why,
   refactor issues filed, and a **Lessons** section (`None` when empty)
