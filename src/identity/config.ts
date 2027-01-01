@@ -68,27 +68,6 @@ function isStringList(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-/** Reports whether a value is a non-empty list of non-empty strings. */
-function isNonEmptyStringList(value: unknown): value is string[] {
-  return isStringList(value) && value.length > 0 && value.every((item) => item.length > 0);
-}
-
-/** Validates optional per-checkout push guard arguments keyed by `host/owner/name`. */
-function validatePushGuardArgs(pushGuardArgs: unknown, where: string): void {
-  if (pushGuardArgs === undefined) return;
-  if (!pushGuardArgs || typeof pushGuardArgs !== "object" || Array.isArray(pushGuardArgs)) {
-    throw new LayerError(`${where}: push_guard_args must be a mapping`);
-  }
-  for (const [remote, args] of Object.entries(pushGuardArgs)) {
-    if (!CHECKOUT_REMOTE_PATTERN.test(remote)) {
-      throw new LayerError(`${where}: push_guard_args.${remote} key must be host/owner/name`);
-    }
-    if (!isNonEmptyStringList(args)) {
-      throw new LayerError(`${where}: push_guard_args.${remote} must be a non-empty list of strings`);
-    }
-  }
-}
-
 function validateHost(id: string, host: HostConfig, where: string): void {
   if (!host || typeof host !== "object") {
     throw new LayerError(`${where}: hosts.${id} must be a mapping`);
