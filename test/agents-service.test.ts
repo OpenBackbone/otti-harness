@@ -102,8 +102,8 @@ function workerFamilies(): Record<string, string> {
 }
 
 /** Builds a started standard group whose first task awaits reviewer verification. */
-async function buildVerifyingService(families: Record<string, string>) {
-  const { service, store } = buildService(families)
+async function buildVerifyingService(families: Record<string, string>, sessionRoles: Record<string, SubagentRole> = {}) {
+  const { service, store } = buildService(families, {}, sessionRoles)
   await draftStandardGroup(service)
   await service.startGroup(BUILD_CONTEXT)
   await service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
@@ -178,10 +178,9 @@ describe("group service", () => {
   })
 
   test("denies task adjudication to a reviewer session marked for pr review", async () => {
-    const { service } = buildService(standardFamilies(), {}, { [TEST_SESSION_ID_B]: SUBAGENT_ROLE_PR_REVIEWER })
-    await draftStandardGroup(service)
-    await service.startGroup(BUILD_CONTEXT)
-    await service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
+    const { service } = await buildVerifyingService(standardFamilies(), {
+      [TEST_SESSION_ID_B]: SUBAGENT_ROLE_PR_REVIEWER,
+    })
     await expect(
       service.reviewTask({ taskID: TEST_TODO_ID_1, verdict: VERDICT_APPROVE }, REVIEWER_CONTEXT),
     ).rejects.toThrow(`has role '${SUBAGENT_ROLE_PR_REVIEWER}'; only a reviewer may adjudicate`)
