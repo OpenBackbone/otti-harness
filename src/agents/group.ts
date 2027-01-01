@@ -1,5 +1,6 @@
 import {
   DELIVERY_MERGED,
+  DELIVERY_READY_FOR_REVIEW,
   DELIVERY_STATES,
   GROUP_REPLAN_DECISION_CLOSE_GROUP,
   GROUP_REPLAN_DECISION_DENY,
@@ -293,6 +294,11 @@ export function assertGroupInvariants(group: TaskGroup): void {
       ) {
         throw new HarnessError(`group task ${task.id} is ${task.delivery} but its PR has not merged`)
       }
+      if (task.delivery === DELIVERY_READY_FOR_REVIEW && task.prMerged) {
+        throw new HarnessError(
+          `group task ${task.id} is ${DELIVERY_READY_FOR_REVIEW} but its PR has already merged`,
+        )
+      }
     }
     if (
       task.kind === GROUP_TASK_KIND_PR_DELIVERY &&
@@ -549,7 +555,7 @@ export function applyGroupTaskReview(
   }
   const closed = withGroupTaskState(group, taskID, GROUP_TASK_STATE_CLOSED, now)
   const allClosed = closed.tasks.every((candidate) => candidate.state === GROUP_TASK_STATE_CLOSED)
-  return allClosed ? { ...closed, state: GROUP_STATE_FINISHED } : closed
+  return allClosed ? { ...closed, state: GROUP_STATE_FINISHED, stopRequest: undefined } : closed
 }
 
 /** Records a pr-delivery task's pull request as merged, optionally recording its reference for the first time. */
@@ -617,6 +623,7 @@ export function decideGroupReplan(group: TaskGroup, decision: GroupReplanDecisio
     state: GROUP_STATE_FINISHED,
     closedViaOwnerReplan: true,
     replanRequest: undefined,
+    stopRequest: undefined,
     updatedAt: now,
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   DELIVERY_MERGED,
+  DELIVERY_READY_FOR_REVIEW,
   GROUP_REPLAN_DECISION_CLOSE_GROUP,
   GROUP_REPLAN_DECISION_DENY,
   GROUP_STATE_DRAFT,
@@ -43,6 +44,7 @@ import {
   TEST_PR_REFERENCE,
   TEST_REPLAN_REASON,
   TEST_REVIEWER_AGENT,
+  TEST_STOP_REASON,
   TEST_TODO_ID_1,
   TEST_TODO_ID_2,
   TEST_UNKNOWN_GROUP_TASK_ID,
@@ -323,6 +325,46 @@ describe("task delivery kinds", () => {
     expect(() => assertGroupInvariants({ ...merged, tasks: merged.tasks.map((task) => ({ ...task, prMerged: false, state: GROUP_TASK_STATE_VERIFYING })) })).toThrow(
       "but its PR has not merged",
     )
+    expect(() =>
+      assertGroupInvariants({
+        ...merged,
+        tasks: merged.tasks.map((task) => ({ ...task, delivery: DELIVERY_READY_FOR_REVIEW })),
+      }),
+    ).toThrow("but its PR has already merged")
+  })
+
+  test("clears a stop request when the group finishes by completion or owner replan closure", () => {
+    const stopRequest = { reason: TEST_STOP_REASON, requestedAt: TEST_NOW }
+    const verifying = { ...createVerifyingGroup(), stopRequest }
+    const firstClosed = applyGroupTaskReview(
+      verifying,
+      TEST_TODO_ID_1,
+      buildReviewerReview(VERDICT_APPROVE),
+      TEST_FAMILY_A,
+      TEST_LATER,
+    )
+    expect(firstClosed.state).not.toBe(GROUP_STATE_FINISHED)
+    const secondVerifying = requestGroupTaskFinish(firstClosed, TEST_TODO_ID_2, TEST_LATER)
+    const finished = applyGroupTaskReview(
+      secondVerifying,
+      TEST_TODO_ID_2,
+      buildReviewerReview(VERDICT_APPROVE),
+      TEST_FAMILY_A,
+      TEST_LATER,
+    )
+    expect(finished.state).toBe(GROUP_STATE_FINISHED)
+    expect(finished.stopRequest).toBeUndefined()
+    expect(() => assertGroupInvariants(finished)).not.toThrow()
+
+    const replanned = requestGroupReplan(buildLockedGroup(), TEST_REPLAN_REASON, TEST_NOW)
+    const closedViaReplan = decideGroupReplan(
+      { ...replanned, stopRequest },
+      GROUP_REPLAN_DECISION_CLOSE_GROUP,
+      TEST_LATER,
+    )
+    expect(closedViaReplan.state).toBe(GROUP_STATE_FINISHED)
+    expect(closedViaReplan.stopRequest).toBeUndefined()
+    expect(() => assertGroupInvariants(closedViaReplan)).not.toThrow()
   })
 })
 
