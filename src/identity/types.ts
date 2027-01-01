@@ -55,14 +55,6 @@ export interface Config {
   version: number;
   hosts: Record<string, HostConfig>;
   checkouts?: Record<string, string>;
-  /**
-   * Command that vets the HEAD tree of a checkout under `checkouts` before a
-   * push sends anything, refusing the push when it fails; the extracted HEAD
-   * tree directory is appended.
-   */
-  push_guard?: string[];
-  /** Extra arguments appended to `push_guard` for matching checkout remote labels (`host/owner/name`). */
-  push_guard_args?: Record<string, string[]>;
   identities: Identity[];
 }
 

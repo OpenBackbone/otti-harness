@@ -1,47 +1,15 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import {
-  DEFAULT_BASE_BRANCH,
-  DEFAULT_GENERATED_PATHS,
   DEFAULT_IDENTITY_ENABLED,
   DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
-  DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
   DEFAULT_IDENTITY_REGISTRY_PATH,
-  DEFAULT_IDENTITY_SYNC,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
   LOG_PREFIX,
-  DEFAULT_MAX_CHANGED_LINES,
-  DEFAULT_NEEDS_HUMAN_LABELS,
-  DEFAULT_PRIOR_ART_HEADING,
-  DEFAULT_PROTECTED_PATHS,
-  DEFAULT_REQUIRE_BRANCH_PROTECTION,
-  DEFAULT_WORKTREE_ROOT,
-  DEFAULT_DISCUSSION_AGENTS,
-  DEFAULT_DETERMINISTIC_TRUNCATION,
   FIRST_REPEAT_COUNT,
   HOME_DIRECTORY_PREFIX,
 } from "./constants"
 import type { PluginContext } from "./plugin-root"
-
-export interface TaskOptions {
-  enabled: boolean
-  baseBranch: string
-  worktreeRoot: string
-  requirePlan: boolean
-  requireReview: boolean
-  requireCi: boolean
-  requiredChecks: string[]
-  requireBranchProtection: boolean
-  priorArtHeading: string
-  protectedPaths: string[]
-  repositoryProtectedPaths: Record<string, string[]>
-  generatedPaths: string[]
-  maxChangedLines: number
-  protectTests: boolean
-  needsHumanLabels: string[]
-  discussionAgents: string[]
-  deterministicTruncation: boolean
-}
 
 /** Per-subagent overrides the otti-agents plugin applies to a pre-declared agent of the same name. */
 export interface SubagentOptions {
@@ -61,8 +29,6 @@ export interface IdentityOptions {
   registryPath: string
   workspaceLayoutPath: string
   ingressRoutesPath: string
-  prPolicyCheckerPath: string
-  sync: boolean
 }
 
 /** Options owned by the otti-agents plugin. */
@@ -70,13 +36,9 @@ export interface AgentsOptions {
   subagents: SubagentsOptions
 }
 
-/**
- * Options owned by the otti-identity plugin. The task section is parsed here
- * too because the identity wrappers carry the merge policy derived from it.
- */
+/** Options owned by the otti-identity plugin. */
 export interface IdentityPluginOptions {
   identity: IdentityOptions
-  task: TaskOptions
 }
 
 /** Raised when plugin options are missing a field or hold a value of the wrong type. */
@@ -196,59 +158,6 @@ export function expandHomeDirectory(directory: string): string {
   return join(homedir(), directory.slice(HOME_DIRECTORY_PREFIX.length))
 }
 
-function parseTaskOptions(raw: unknown): TaskOptions {
-  const options = readRecord(raw, "task")
-  const parsed = {
-    enabled: readBoolean(options.enabled, "task.enabled", true),
-    baseBranch: readString(options.baseBranch, "task.baseBranch", DEFAULT_BASE_BRANCH),
-    worktreeRoot: readString(options.worktreeRoot, "task.worktreeRoot", DEFAULT_WORKTREE_ROOT),
-    requirePlan: readBoolean(options.requirePlan, "task.requirePlan", true),
-    requireReview: readBoolean(options.requireReview, "task.requireReview", true),
-    requireCi: readBoolean(options.requireCi, "task.requireCi", true),
-    requiredChecks: readStringArray(options.requiredChecks, "task.requiredChecks", []),
-    requireBranchProtection: readBoolean(
-      options.requireBranchProtection,
-      "task.requireBranchProtection",
-      DEFAULT_REQUIRE_BRANCH_PROTECTION,
-    ),
-    priorArtHeading: readString(
-      options.priorArtHeading,
-      "task.priorArtHeading",
-      DEFAULT_PRIOR_ART_HEADING,
-    ),
-    protectedPaths: readStringArray(options.protectedPaths, "task.protectedPaths", DEFAULT_PROTECTED_PATHS),
-    repositoryProtectedPaths: readStringListMap(
-      options.repositoryProtectedPaths,
-      "task.repositoryProtectedPaths",
-    ),
-    generatedPaths: readStringArray(options.generatedPaths, "task.generatedPaths", DEFAULT_GENERATED_PATHS),
-    maxChangedLines: readInteger(
-      options.maxChangedLines,
-      "task.maxChangedLines",
-      DEFAULT_MAX_CHANGED_LINES,
-      1,
-    ),
-    protectTests: readBoolean(options.protectTests, "task.protectTests", true),
-    needsHumanLabels: readStringArray(
-      options.needsHumanLabels,
-      "task.needsHumanLabels",
-      DEFAULT_NEEDS_HUMAN_LABELS,
-    ),
-    discussionAgents: readStringArray(
-      options.discussionAgents,
-      "task.discussionAgents",
-      DEFAULT_DISCUSSION_AGENTS,
-    ),
-    deterministicTruncation: readBoolean(
-      options.deterministicTruncation,
-      "task.deterministicTruncation",
-      DEFAULT_DETERMINISTIC_TRUNCATION,
-    ),
-  }
-  rejectUnknownOptionKeys(options, parsed, "task")
-  return parsed
-}
-
 /** Validates the identity options and fills every default. */
 function parseIdentityOptions(raw: unknown): IdentityOptions {
   const options = readRecord(raw, "identity")
@@ -271,14 +180,6 @@ function parseIdentityOptions(raw: unknown): IdentityOptions {
         DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
       ),
     ),
-    prPolicyCheckerPath: expandHomeDirectory(
-      readString(
-        options.prPolicyCheckerPath,
-        "identity.prPolicyCheckerPath",
-        DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
-      ),
-    ),
-    sync: readBoolean(options.sync, "identity.sync", DEFAULT_IDENTITY_SYNC),
   }
   rejectUnknownOptionKeys(options, parsed, "identity")
   return parsed
@@ -328,7 +229,6 @@ export function parseIdentityPluginOptions(raw: unknown): IdentityPluginOptions 
   const options = readRecord(raw, "options")
   const parsed = {
     identity: parseIdentityOptions(options.identity),
-    task: parseTaskOptions(options.task),
   }
   rejectUnknownOptionKeys(options, parsed, "options")
   return parsed

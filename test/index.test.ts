@@ -7,9 +7,7 @@ import {
   BIN_DIR_LIST_ENV,
   CONFIG_PATH_ENV,
   INGRESS_ROUTES_PATH_ENV,
-  MERGE_POLICY_ENV,
   PLUGIN_ROOT_ENV,
-  PR_POLICY_CHECKER_PATH_ENV,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
 } from "../src/constants"
@@ -61,16 +59,9 @@ describe("plugin setup", () => {
       const fake = createFakeContext({
         locationDirectory: workspace,
         rawOptions: {
-          task: {
-            requiredChecks: ["ci / checks"],
-            requireBranchProtection: false,
-            priorArtHeading: "## Reuse",
-          },
           identity: {
-            sync: false,
             workspaceLayoutPath: "layout/workspace.yaml",
             ingressRoutesPath: "layout/routes.yaml",
-            prPolicyCheckerPath: "checks/pr_policy.py",
           },
         },
       })
@@ -87,16 +78,6 @@ describe("plugin setup", () => {
       expect(existsSync(join(shellEvent.env[PLUGIN_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
       expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe(join(workspace, "layout/workspace.yaml"))
       expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe(join(workspace, "layout/routes.yaml"))
-      expect(shellEvent.env[PR_POLICY_CHECKER_PATH_ENV]).toBe(join(workspace, "checks/pr_policy.py"))
-      expect(JSON.parse(shellEvent.env[MERGE_POLICY_ENV]!)).toMatchObject({
-        baseBranch: "main",
-        requirePlan: true,
-        requireReview: true,
-        requireCi: true,
-        requiredChecks: ["ci / checks"],
-        requireBranchProtection: false,
-        priorArtHeading: "## Reuse",
-      })
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }
@@ -117,7 +98,6 @@ describe("plugin setup", () => {
         [PLUGIN_ROOT_ENV]: join(import.meta.dir, ".."),
         [WORKSPACE_LAYOUT_PATH_ENV]: "workspace.yaml",
         [INGRESS_ROUTES_PATH_ENV]: "routes.yaml",
-        [PR_POLICY_CHECKER_PATH_ENV]: "pr_policy.py",
       }
       const environment = createIdentityCommandEnvironment(values, bin, ["git"])
       const runner = createBunCommandRunner(environment)

@@ -1,10 +1,9 @@
 import { formatCheck, hasErrors, runCheck } from "./check";
 import { getOptionValue, runMain } from "./command-line";
-import { SYNC_COMMAND, WORKSPACE_OPTION } from "../constants";
+import { WORKSPACE_OPTION } from "../constants";
 import { runMigrate } from "./migrate";
 import { mintToken } from "./providers/github-app";
 import { current, describe, getTargetLabel, selectedIdentity, useIdentity } from "./resolve";
-import { formatSync, hasSyncFailures, runSync } from "./sync";
 import { LayerError } from "./types";
 
 const [command, ...args] = process.argv.slice(2);
@@ -43,11 +42,6 @@ async function main(): Promise<void> {
       else for (const action of actions) console.log(`${dryRun ? "would " : ""}${action}`);
       return;
     }
-    case SYNC_COMMAND: {
-      const results = await runSync(workspace);
-      console.log(formatSync(results));
-      process.exit(hasSyncFailures(results) ? 1 : 0);
-    }
     case "credential": {
       const host = args[0];
       const action = args[1];
@@ -74,12 +68,11 @@ async function main(): Promise<void> {
                                      validate the registry, checkouts and local defaults
   agent-identity migrate [--dry-run] [--workspace PATH]
                                      normalize agent-alias remotes and remove repo-local overrides
-  agent-identity sync [--workspace PATH]
-                                     fast-forward clean workspace checkouts on their default branch
   agent-identity credential <host>   git credential helper (internal)
 
-The first write in a checkout requires "use"; the git/gh/gt wrappers then inject
-the author and credential. Owner identities are never injected.`);
+Run "use" in a checkout to select an agent identity; the git/gh/gt wrappers then
+inject its author and credential. With no identity selected, commands run
+unchanged. Owner identities are never injected.`);
       return;
     default:
       throw new LayerError(`unknown command: ${command}`);

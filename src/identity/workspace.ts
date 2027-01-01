@@ -90,21 +90,6 @@ function isInsideWorkspace(root: string, path: string): boolean {
   return path === root || path.startsWith(`${root}${sep}`);
 }
 
-/** Throws when a checkout inside the workspace is not a registered workspace repo. */
-export async function refuseUnregisteredCheckout(root: string, config: Config, repo: RepoInfo): Promise<void> {
-  const workspaceRootPath = getCanonicalPath(root);
-  const commonDir = getCommonDir(repo);
-  const candidates = [...new Set([getCanonicalPath(repo.root), getMainCheckoutRoot(repo, commonDir)])];
-  if (![...candidates, commonDir].some((candidate) => isInsideWorkspace(workspaceRootPath, candidate))) return;
-  const checkouts = await workspaceCheckouts(root, config);
-  const registered = new Set(checkouts.map((checkout) => getCanonicalPath(checkout.path)));
-  if (candidates.some((candidate) => registered.has(candidate) && sharesCommonDir(candidate, commonDir))) return;
-  const labelTarget = candidates.find((candidate) => isInsideWorkspace(workspaceRootPath, candidate)) ?? dirname(commonDir);
-  throw new LayerError(
-    `checkout ${getCheckoutLabel(workspaceRootPath, labelTarget)} ${UNREGISTERED_CHECKOUT_DETAIL}`,
-  );
-}
-
 /** Reads a checkout's repo state and push remote (falling back to origin) against the registry hosts. */
 export function inspectCheckout(path: string, config: Config): CheckoutInspection {
   if (!existsSync(path)) return { problem: "missing" };

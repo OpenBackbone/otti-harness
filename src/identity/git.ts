@@ -134,15 +134,6 @@ function resolvePushRemoteSetting(
   );
 }
 
-/** Resolves the remote a push targets: branch pushRemote, remote.pushDefault, branch remote, then origin. */
-export function resolvePushRemote(
-  cwd: string,
-  branch: string | undefined,
-  queryEnv?: NodeJS.ProcessEnv,
-): string {
-  return resolvePushRemoteSetting(cwd, branch, true, queryEnv);
-}
-
 export function repoInfo(cwd: string): RepoInfo | null {
   let directory = cwd;
   if (existsSync(directory) && statSync(directory).isFile()) directory = dirname(directory);
