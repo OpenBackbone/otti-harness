@@ -3,7 +3,6 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import {
   DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
-  DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
   LOG_PREFIX,
@@ -19,8 +18,6 @@ describe("plugin options", () => {
       registryPath: DEFAULT_IDENTITY_REGISTRY_PATH,
       workspaceLayoutPath: DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
       ingressRoutesPath: DEFAULT_IDENTITY_INGRESS_ROUTES_PATH,
-      prPolicyCheckerPath: DEFAULT_IDENTITY_PR_POLICY_CHECKER_PATH,
-      sync: true,
     })
   })
 
@@ -76,6 +73,7 @@ describe("plugin options", () => {
       { identity: { registryPath: "" } },
       { identity: { workspaceLayoutPath: 42 } },
       { identity: { sync: "no" } },
+      { identity: { prPolicyCheckerPath: "x.py" } },
       { task: { forge: "gitlab" } },
       { guards: {} },
       { reviewers: {} },

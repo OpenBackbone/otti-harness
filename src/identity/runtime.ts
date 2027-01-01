@@ -1,10 +1,8 @@
-import { execFile } from "node:child_process"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
-  CLI_NAME,
   COMMON_DIR_FILE_NAME,
   CONFIG_PATH_ENV,
   GITDIR_FILE_PREFIX,
@@ -13,18 +11,11 @@ import {
   INGRESS_ROUTES_PATH_ENV,
   HOME_DIRECTORY_PREFIX,
   IDENTITY_ROOT_ENV,
-  MERGE_POLICY_ENV,
   PLUGIN_ROOT_ENV,
-  PR_POLICY_CHECKER_PATH_ENV,
-  SYNC_COMMAND,
-  SYNC_INTERVAL_MILLISECONDS,
-  SYNC_LOG_PREFIX,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
-  WORKSPACE_OPTION,
 } from "../constants"
-import { expandHomeDirectory, type IdentityOptions, type TaskOptions } from "../options"
-import type { MergePolicy } from "./config"
+import { expandHomeDirectory, type IdentityOptions } from "../options"
 import { splitBinDirectoryList } from "./git"
 
 /** Returns the names of all identity wrapper commands in the wrapper directory. */
@@ -109,29 +100,9 @@ export function getIdentityWorkspaceRoot(location: string, registryPath: string)
   }
 }
 
-/** Extracts the merge-guard policy fields from validated task options. */
-export function buildMergePolicy(task: TaskOptions): MergePolicy {
-  return {
-    baseBranch: task.baseBranch,
-    requirePlan: task.requirePlan,
-    requireReview: task.requireReview,
-    requireCi: task.requireCi,
-    requiredChecks: task.requiredChecks,
-    requireBranchProtection: task.requireBranchProtection,
-    priorArtHeading: task.priorArtHeading,
-    protectedPaths: task.protectedPaths,
-    repositoryProtectedPaths: task.repositoryProtectedPaths,
-    generatedPaths: task.generatedPaths,
-    maxChangedLines: task.maxChangedLines,
-    protectTests: task.protectTests,
-    needsHumanLabels: task.needsHumanLabels,
-  }
-}
-
-/** Returns the environment values the identity layer needs in shells and sync runs. */
+/** Returns the environment values the identity layer needs in shells. */
 export function getIdentityEnvironmentValues(
   options: IdentityOptions,
-  task: TaskOptions,
   registryPath: string,
   bin: string,
   workspace: string,
@@ -145,8 +116,6 @@ export function getIdentityEnvironmentValues(
     [IDENTITY_ROOT_ENV]: pluginRoot,
     [WORKSPACE_LAYOUT_PATH_ENV]: resolve(workspace, expandHomeDirectory(options.workspaceLayoutPath)),
     [INGRESS_ROUTES_PATH_ENV]: resolve(workspace, expandHomeDirectory(options.ingressRoutesPath)),
-    [PR_POLICY_CHECKER_PATH_ENV]: resolve(workspace, expandHomeDirectory(options.prPolicyCheckerPath)),
-    [MERGE_POLICY_ENV]: JSON.stringify(buildMergePolicy(task)),
   }
 }
 
@@ -175,39 +144,4 @@ export function createIdentityCommandEnvironment(
   const environment: Record<string, string | undefined> = {}
   applyIdentityShellEnvironment(environment, bin, wrapperNames, values)
   return environment as Record<string, string>
-}
-
-/** Runs throttled workspace syncs through the installed plugin's CLI wrapper. */
-export class WorkspaceSync {
-  private running = false
-  private lastSyncStart = 0
-
-  constructor(
-    private readonly workspace: string,
-    private readonly bin: string,
-    private readonly environment: Record<string, string>,
-  ) {}
-
-  /** Starts a sync if none is running and the throttle interval has elapsed. */
-  start(): void {
-    if (this.running || Date.now() - this.lastSyncStart < SYNC_INTERVAL_MILLISECONDS) return
-    this.running = true
-    this.lastSyncStart = Date.now()
-    execFile(
-      join(this.bin, CLI_NAME),
-      [SYNC_COMMAND, WORKSPACE_OPTION, this.workspace],
-      { env: { ...process.env, ...this.environment } },
-      (error, stdout, stderr) => this.report(error, stdout, stderr),
-    )
-  }
-
-  private report(error: Error | null, stdout: string, stderr: string): void {
-    this.running = false
-    const output = `${stdout}${stderr}`.trim()
-    if (error) {
-      console.warn(`${SYNC_LOG_PREFIX} ${output || error.message}`)
-      return
-    }
-    console.log(`${SYNC_LOG_PREFIX} ${output}`)
-  }
 }

@@ -61,8 +61,6 @@ export const TEST_CUSTOM_IDENTITY_OPTIONS = {
   registryPath: ".config/identities.yaml",
   workspaceLayoutPath: "layout/workspace.yaml",
   ingressRoutesPath: "layout/routes.yaml",
-  prPolicyCheckerPath: "checks/policy.py",
-  sync: false,
 };
 
 /** Registry with one Gitea agent and one owner identity. */

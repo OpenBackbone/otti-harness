@@ -9,10 +9,7 @@ import {
   HOME_ENV,
   INGRESS_ROUTES_PATH,
   INGRESS_ROUTES_PATH_ENV,
-  MERGE_POLICY_ENV,
   OPENCODE_DIRECTORY_NAME,
-  PR_POLICY_CHECKER_PATH,
-  PR_POLICY_CHECKER_PATH_ENV,
   REGISTRY_FILE_NAME,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH,
@@ -21,23 +18,6 @@ import {
 } from "../constants";
 import { isNonEmptyStringArray, isPlainRecord, isSafeRecordKey } from "../options";
 import { LayerError, type Config, type HostConfig, type Identity, USES } from "./types";
-
-/** Task merge policy serialized from plugin options for the merge guard. */
-export interface MergePolicy {
-  baseBranch: string;
-  requirePlan: boolean;
-  requireReview: boolean;
-  requireCi: boolean;
-  requiredChecks: string[];
-  requireBranchProtection: boolean;
-  priorArtHeading: string;
-  protectedPaths: string[];
-  repositoryProtectedPaths: Record<string, string[]>;
-  generatedPaths: string[];
-  maxChangedLines: number;
-  protectTests: boolean;
-  needsHumanLabels: string[];
-}
 
 /** Pattern for a checkout remote label (`host/owner/name`). */
 const CHECKOUT_REMOTE_PATTERN = /^[^/]+\/[^/]+\/[^/]+$/;
@@ -83,114 +63,59 @@ export function getWorkspaceLayoutPath(root = getWorkspaceRoot()): string {
   return resolve(root, getWorkspaceLayoutPathSetting());
 }
 
+/** Reports whether a value is a list of strings. */
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** Reports whether a value is a non-empty list of non-empty strings. */
+function isNonEmptyStringList(value: unknown): value is string[] {
+  return isStringList(value) && value.length > 0 && value.every((item) => item.length > 0);
+}
+
+/** Validates optional per-checkout push guard arguments keyed by `host/owner/name`. */
+function validatePushGuardArgs(pushGuardArgs: unknown, where: string): void {
+  if (pushGuardArgs === undefined) return;
+  if (!pushGuardArgs || typeof pushGuardArgs !== "object" || Array.isArray(pushGuardArgs)) {
+    throw new LayerError(`${where}: push_guard_args must be a mapping`);
+  }
+  for (const [remote, args] of Object.entries(pushGuardArgs)) {
+    if (!CHECKOUT_REMOTE_PATTERN.test(remote)) {
+      throw new LayerError(`${where}: push_guard_args.${remote} key must be host/owner/name`);
+    }
+    if (!isNonEmptyStringList(args)) {
+      throw new LayerError(`${where}: push_guard_args.${remote} must be a non-empty list of strings`);
+    }
+  }
+}
+
+function validateHost(id: string, host: HostConfig, where: string): void {
+  if (!host || typeof host !== "object") {
+    throw new LayerError(`${where}: hosts.${id} must be a mapping`);
+  }
+  if (host.aliases && !isStringList(host.aliases)) {
+    throw new LayerError(`${where}: hosts.${id}.aliases must be a list of strings`);
+  }
+  if (host.model && typeof host.model !== "string") {
+    throw new LayerError(`${where}: hosts.${id}.model must be a string`);
+  }
+  if (host.canonical && typeof host.canonical !== "string") {
+    throw new LayerError(`${where}: hosts.${id}.canonical must be a string`);
+  }
+  if (host.ssh_alias && typeof host.ssh_alias !== "string") {
+    throw new LayerError(`${where}: hosts.${id}.ssh_alias must be a string`);
+  }
+  if (host.gt_user && typeof host.gt_user !== "string") {
+    throw new LayerError(`${where}: hosts.${id}.gt_user must be a string`);
+  }
+}
+
+
 /** Resolves the ingress routes file against a workspace root. */
 export function getIngressRoutesPath(root = getWorkspaceRoot()): string {
   return resolve(root, getIngressRoutesPathSetting());
 }
 
-/** Resolves the PR policy checker path against a workspace root. */
-export function getPrPolicyCheckerPath(root = getWorkspaceRoot()): string {
-  return resolve(root, getPathSetting(PR_POLICY_CHECKER_PATH_ENV, PR_POLICY_CHECKER_PATH));
-}
-
-const REQUIRED_MERGE_POLICY_KEYS = [
-  "baseBranch",
-  "requirePlan",
-  "requireReview",
-  "requireCi",
-  "requiredChecks",
-  "requireBranchProtection",
-  "priorArtHeading",
-  "protectedPaths",
-  "repositoryProtectedPaths",
-  "generatedPaths",
-  "maxChangedLines",
-  "protectTests",
-  "needsHumanLabels",
-] as const;
-
-/** Validates a parsed merge policy object loaded from the environment. */
-export function parseMergePolicy(raw: unknown): MergePolicy {
-  if (!isPlainRecord(raw)) {
-    throw new LayerError(`${MERGE_POLICY_ENV} must be a JSON object`);
-  }
-  for (const key of REQUIRED_MERGE_POLICY_KEYS) {
-    if (!Object.hasOwn(raw, key)) {
-      throw new LayerError(`${MERGE_POLICY_ENV} contains invalid merge policy fields`);
-    }
-  }
-  const repoPaths = raw.repositoryProtectedPaths;
-  if (!isPlainRecord(repoPaths)) {
-    throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths must be a mapping`);
-  }
-  const repositoryProtectedPaths: Record<string, string[]> = {};
-  for (const [key, entry] of Object.entries(repoPaths)) {
-    if (!isSafeRecordKey(key)) {
-      throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths contains an invalid key: ${key}`);
-    }
-    if (!isNonEmptyStringArray(entry)) {
-      throw new LayerError(`${MERGE_POLICY_ENV}.repositoryProtectedPaths.${key} must be a non-empty string list`);
-    }
-    Object.defineProperty(repositoryProtectedPaths, key, {
-      value: [...entry],
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  if (
-    typeof raw.baseBranch !== "string" ||
-    raw.baseBranch.length === 0 ||
-    typeof raw.priorArtHeading !== "string" ||
-    raw.priorArtHeading.length === 0 ||
-    typeof raw.requirePlan !== "boolean" ||
-    typeof raw.requireReview !== "boolean" ||
-    typeof raw.requireCi !== "boolean" ||
-    typeof raw.requireBranchProtection !== "boolean" ||
-    typeof raw.protectTests !== "boolean" ||
-    typeof raw.maxChangedLines !== "number" ||
-    !Number.isInteger(raw.maxChangedLines) ||
-    raw.maxChangedLines < 0 ||
-    !isNonEmptyStringArray(raw.requiredChecks) ||
-    !isNonEmptyStringArray(raw.protectedPaths) ||
-    !isNonEmptyStringArray(raw.generatedPaths) ||
-    !isNonEmptyStringArray(raw.needsHumanLabels)
-  ) {
-    throw new LayerError(`${MERGE_POLICY_ENV} contains invalid merge policy fields`);
-  }
-  return {
-    baseBranch: raw.baseBranch,
-    requirePlan: raw.requirePlan,
-    requireReview: raw.requireReview,
-    requireCi: raw.requireCi,
-    requiredChecks: [...raw.requiredChecks],
-    requireBranchProtection: raw.requireBranchProtection,
-    priorArtHeading: raw.priorArtHeading,
-    protectedPaths: [...raw.protectedPaths],
-    repositoryProtectedPaths,
-    generatedPaths: [...raw.generatedPaths],
-    maxChangedLines: raw.maxChangedLines,
-    protectTests: raw.protectTests,
-    needsHumanLabels: [...raw.needsHumanLabels],
-  };
-}
-
-/** Reads and validates the task merge policy from the environment; fails closed when unset. */
-export function getMergePolicy(env: NodeJS.ProcessEnv = process.env): MergePolicy {
-  const raw = env[MERGE_POLICY_ENV];
-  if (!raw) {
-    throw new LayerError(`merge guard policy missing; set ${MERGE_POLICY_ENV}`);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new LayerError(`cannot parse ${MERGE_POLICY_ENV}: ${(error as Error).message}`);
-  }
-  return parseMergePolicy(parsed);
-}
-
-/** Expands `~` and resolves relative paths against `baseDirectory` (defaulting to the workspace root). */
 export function expandHome(path: string, baseDirectory = getWorkspaceRoot()): string {
   const home = process.env[HOME_ENV] || homedir();
   if (path === HOME_DIRECTORY_SYMBOL) return home;
@@ -345,64 +270,7 @@ export function validateConfig(raw: unknown, path: string): Config {
     }
   }
 
-  validatePushGuard(config.push_guard, where);
-  validatePushGuardArgs(config.push_guard_args, where);
   return config;
-}
-
-/** Reports whether a value is a list of strings. */
-function isStringList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-/** Reports whether a value is a non-empty list of non-empty strings. */
-function isNonEmptyStringList(value: unknown): value is string[] {
-  return isStringList(value) && value.length > 0 && value.every((item) => item.length > 0);
-}
-
-/** Validates the optional push guard command: a non-empty list of non-empty strings. */
-function validatePushGuard(pushGuard: unknown, where: string): void {
-  if (pushGuard === undefined) return;
-  if (!isNonEmptyStringList(pushGuard)) {
-    throw new LayerError(`${where}: push_guard must be a non-empty list of strings`);
-  }
-}
-
-/** Validates optional per-checkout push guard arguments keyed by `host/owner/name`. */
-function validatePushGuardArgs(pushGuardArgs: unknown, where: string): void {
-  if (pushGuardArgs === undefined) return;
-  if (!pushGuardArgs || typeof pushGuardArgs !== "object" || Array.isArray(pushGuardArgs)) {
-    throw new LayerError(`${where}: push_guard_args must be a mapping`);
-  }
-  for (const [remote, args] of Object.entries(pushGuardArgs)) {
-    if (!CHECKOUT_REMOTE_PATTERN.test(remote)) {
-      throw new LayerError(`${where}: push_guard_args.${remote} key must be host/owner/name`);
-    }
-    if (!isNonEmptyStringList(args)) {
-      throw new LayerError(`${where}: push_guard_args.${remote} must be a non-empty list of strings`);
-    }
-  }
-}
-
-function validateHost(id: string, host: HostConfig, where: string): void {
-  if (!host || typeof host !== "object") {
-    throw new LayerError(`${where}: hosts.${id} must be a mapping`);
-  }
-  if (host.aliases && !isStringList(host.aliases)) {
-    throw new LayerError(`${where}: hosts.${id}.aliases must be a list of strings`);
-  }
-  if (host.model && typeof host.model !== "string") {
-    throw new LayerError(`${where}: hosts.${id}.model must be a string`);
-  }
-  if (host.canonical && typeof host.canonical !== "string") {
-    throw new LayerError(`${where}: hosts.${id}.canonical must be a string`);
-  }
-  if (host.ssh_alias && typeof host.ssh_alias !== "string") {
-    throw new LayerError(`${where}: hosts.${id}.ssh_alias must be a string`);
-  }
-  if (host.gt_user && typeof host.gt_user !== "string") {
-    throw new LayerError(`${where}: hosts.${id}.gt_user must be a string`);
-  }
 }
 
 function validateAgent(identity: Identity, at: string): void {

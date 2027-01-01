@@ -23,7 +23,7 @@ function createIdentityWorkspace(): { workspace: string; opencodeDirectory: stri
 async function setupIdentityInWorkspace(workspace: string): Promise<ReturnType<typeof createFakeContext>> {
   const fake = createFakeContext({
     locationDirectory: workspace,
-    rawOptions: { identity: { sync: false } },
+    rawOptions: {},
   })
   await identityPlugin.setup(fake.context as never)
   return fake
