@@ -11,6 +11,7 @@ import {
 import { loadAgentsOptions } from "../options"
 import { getParentSessionID, getSessionAgent, type PluginContext } from "../plugin-root"
 import {
+  SUBAGENT_ROLES,
   createCachedAssetLoader,
   loadSubagentBrief,
   resolveSubagentRole,
@@ -19,19 +20,24 @@ import {
 
 /** Creates warn-once cached brief loaders for every subagent role. */
 function createBriefLoaders(): Record<SubagentRole, () => string> {
-  return {
-    worker: createCachedAssetLoader(() => loadSubagentBrief("worker"), "worker brief"),
-    "errand-runner": createCachedAssetLoader(() => loadSubagentBrief("errand-runner"), "errand-runner brief"),
-    "pr-reviewer": createCachedAssetLoader(() => loadSubagentBrief("pr-reviewer"), "pr-reviewer brief"),
+  const loaders = {} as Record<SubagentRole, () => string>
+  for (const role of SUBAGENT_ROLES) {
+    loaders[role] = createCachedAssetLoader(() => loadSubagentBrief(role), `${role} brief`)
   }
+  return loaders
 }
 
-/** Configures worker, errand-runner, and pr-reviewer agents as subagents; the read-only roles cannot edit. */
+/**
+ * Configures worker, errand-runner, and pr-reviewer agents as subagents; the
+ * read-only roles cannot edit. The agent editor cannot create agents, so the
+ * role agents must be defined in user config; any defined under a role name
+ * or ID is configured here.
+ */
 async function registerRoleAgents(ctx: PluginContext): Promise<void> {
   if (!ctx.agent?.transform) return
   await ctx.agent.transform((editor) => {
     for (const agent of editor.list()) {
-      const role = resolveSubagentRole(String(agent.name))
+      const role = resolveSubagentRole(String(agent.name)) ?? resolveSubagentRole(String(agent.id))
       if (!role) continue
       editor.update(agent.id, (draft) => {
         draft.mode = SUBAGENT_MODE

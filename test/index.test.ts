@@ -34,7 +34,11 @@ describe("plugin setup", () => {
         { id: "errand-runner" },
         { id: "pr-reviewer" },
       ],
-      sessions: { sub: { agent: "errand-runner", parentID: "root" } },
+      sessions: {
+        sub: { agent: "errand-runner", parentID: "root" },
+        primary: { agent: "build" },
+        unknown: { agent: "custom-agent", parentID: "root" },
+      },
     })
     await setupAgents(fake)
     const byId = new Map(fake.agents.map((agent) => [agent.id, agent]))
@@ -47,6 +51,24 @@ describe("plugin setup", () => {
     await fake.hooks.prompt!({ sessionID: "sub" })
     expect(fake.instructionPuts).toHaveLength(1)
     expect(String(fake.instructionPuts[0]?.value)).toContain("one read-only shell errand")
+    await fake.hooks.prompt!({ sessionID: "sub" })
+    expect(fake.instructionPuts).toHaveLength(2)
+    expect(String(fake.instructionPuts[1]?.value)).toContain("one read-only shell errand")
+    await fake.hooks.prompt!({ sessionID: "primary" })
+    await fake.hooks.prompt!({ sessionID: "unknown" })
+    expect(fake.instructionRemoves).toEqual([
+      { sessionID: "primary", key: "otti-harness.agents" },
+      { sessionID: "unknown", key: "otti-harness.agents" },
+    ])
+  })
+
+  test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {
+    const fake = createFakeContext()
+    await setupAgents(fake)
+    expect(fake.agents.map((agent) => [agent.id, agent.mode])).toEqual([
+      ["build", "primary"],
+      ["plan", "primary"],
+    ])
   })
 
   test("otti-agents stays inactive on invalid options and logs a warning", async () => {
