@@ -1,5 +1,5 @@
-import { createSign } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { SignJWT, importPKCS8 } from "jose";
 
 import { expandHome } from "../config";
 import { CLI_NAME } from "../../constants";
@@ -12,16 +12,14 @@ export interface InstallationToken {
   expiresAt: string;
 }
 
-export function signJwt(appId: number, privateKey: string, now = Math.floor(Date.now() / 1000)): string {
-  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const unsigned = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({
-    iat: now - 60,
-    exp: now + 540,
-    iss: appId,
-  })}`;
-  const signer = createSign("RSA-SHA256");
-  signer.update(unsigned);
-  return `${unsigned}.${signer.sign(privateKey, "base64url")}`;
+export async function signJwt(appId: number, privateKey: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
+  const key = await importPKCS8(privateKey, "RS256");
+  // GitHub accepts the app id as `iss`; jose types `iss` as a string.
+  return await new SignJWT({ iss: appId as unknown as string })
+    .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+    .setIssuedAt(now - 60)
+    .setExpirationTime(now + 540)
+    .sign(key);
 }
 
 export async function mintToken(
@@ -43,7 +41,7 @@ export async function mintToken(
     throw new LayerError(`GitHub App private key not found: ${keyPath}`);
   }
 
-  const jwt = signJwt(identity.app.id, privateKey);
+  const jwt = await signJwt(identity.app.id, privateKey);
   const response = await fetchImpl(
     `https://api.github.com/app/installations/${identity.app.installation}/access_tokens`,
     {

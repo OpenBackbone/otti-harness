@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import { BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, SHELL_CREATE_BEFORE_HOOK, WORKSPACE_ENV } from "../src/constants"
 import identityPlugin from "../src/identity/index"
+import { getOptionValue } from "../src/identity/command-line"
 import { createFakeContext } from "./helpers"
 
 /** Creates a temp workspace holding an identity registry and wrapper binaries. */
@@ -44,6 +45,12 @@ describe("otti-identity entrypoint", () => {
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }
+  })
+
+  test("extracts workspace option values from CLI arguments", () => {
+    expect(getOptionValue(["check", "--ci", "--workspace", "/tmp/ws"], ["--workspace"])).toBe("/tmp/ws")
+    expect(getOptionValue(["use", "id", "--workspace=/tmp/ws"], ["--workspace"])).toBe("/tmp/ws")
+    expect(getOptionValue(["status"], ["--workspace"])).toBeUndefined()
   })
 
   test("publishes the identity environment to the process for plugin-spawned commands", async () => {

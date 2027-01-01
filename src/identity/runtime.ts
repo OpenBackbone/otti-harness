@@ -40,15 +40,6 @@ export function buildWrapperPath(path: string, bin: string, wrapperNames: string
   return [bin, ...directories].join(delimiter)
 }
 
-/**
- * Reports whether this plugin copy sits in the workspace's main checkout; a linked
- * worktree's `.git` is a file, and its copy would sync paths that are not there.
- */
-export function isMainCheckout(workspace: string): boolean {
-  const gitPath = join(workspace, GIT_DIRECTORY_NAME)
-  return existsSync(gitPath) && statSync(gitPath).isDirectory()
-}
-
 /** Reports whether a directory is a linked worktree root (its `.git` entry is a file). */
 function isLinkedWorktreeRoot(directory: string): boolean {
   const gitPath = join(directory, GIT_DIRECTORY_NAME)
