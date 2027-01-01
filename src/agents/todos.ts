@@ -1,4 +1,4 @@
-import { LINE_SEPARATOR, TODO_ID_PREFIX, TODO_STATUSES, TODO_STATUS_PENDING } from "../constants"
+import { LINE_SEPARATOR, TODO_ID_PREFIX, TODO_STATUSES, TODO_STATUS_DONE, TODO_STATUS_PENDING } from "../constants"
 import { HarnessError } from "../errors"
 import { getNextSequentialId } from "../sequential-id"
 import type { KeyValueStorage, StoredTodo } from "../storage"
@@ -37,7 +37,10 @@ export class SessionTodoStore {
     })
   }
 
-  /** Sets a todo's status, failing on unknown status or ID. */
+  /**
+   * Sets a todo's status, failing on unknown status or ID. Once every todo is
+   * done the list closes and its Context (notes and todos) is emptied.
+   */
   async setStatus(sessionID: string, id: string, status: string): Promise<StoredTodo> {
     if (!(TODO_STATUSES as readonly string[]).includes(status)) {
       throw new HarnessError(`unknown todo status '${status}'`)
@@ -47,10 +50,13 @@ export class SessionTodoStore {
       const target = record.todos.find((todo) => todo.id === id)
       if (!target) throw new HarnessError(`no todo '${id}' in this session`)
       const updated: StoredTodo = { ...target, status: status as StoredTodo["status"] }
-      await saveContextRecord(this.storage, sessionID, {
-        notes: record.notes,
-        todos: record.todos.map((todo) => (todo.id === id ? updated : todo)),
-      })
+      const todos = record.todos.map((todo) => (todo.id === id ? updated : todo))
+      const closed = todos.length > 0 && todos.every((todo) => todo.status === TODO_STATUS_DONE)
+      await saveContextRecord(
+        this.storage,
+        sessionID,
+        closed ? { notes: [], todos: [] } : { notes: record.notes, todos },
+      )
       return updated
     })
   }
