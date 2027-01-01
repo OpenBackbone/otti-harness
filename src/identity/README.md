@@ -39,9 +39,9 @@ but `use` refuses them.
 
 ## Files
 
-Paths are relative to the workspace root; registry and wrapper locations are
-plugin options, defaulting to `.opencode/identities.yaml` and its sibling `bin/`
-directory.
+Paths are relative to the workspace root. The registry location is a plugin
+option (default `.opencode/identities.yaml`); the wrapper `bin/` directory is
+derived as its sibling, not an option.
 
 - `identities.yaml` — hosts, checkouts, identities, uses and providers.
 - `bin/` — the `agent-identity`, `git`, `gh` and `gt` wrapper entry points.
@@ -65,8 +65,8 @@ exec bun "$OTTI_HARNESS_ROOT/src/identity/agent-exec.ts" git "$@"
 ## Commands
 
 ```sh
-agent-identity status [--workspace PATH]
-agent-identity use <identity-id> [--workspace PATH]
+agent-identity status [--json]
+agent-identity use <identity-id>
 agent-identity check [--ci] [--workspace PATH]
 agent-identity migrate [--dry-run] [--workspace PATH]
 ```
