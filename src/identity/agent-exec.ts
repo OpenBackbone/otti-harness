@@ -76,13 +76,14 @@ function isHelpInvocation(values: string[]): boolean {
 }
 
 /** Resolves the repository directory for identity lookup from git's global options.
- * `-C` changes the working directory (chained in order); `--git-dir` selects the
- * repository metadata without changing it, so it is tracked separately and a
- * later `-C` does not move it. Other global options taking a separate value are
- * skipped. The original arguments are preserved for exec. */
+ * `-C` changes the working directory (chained in order). `--git-dir` selects the
+ * repository metadata without changing it, and git resolves a relative value
+ * against the working directory after all `-C` options, so its resolution is
+ * deferred until the scan ends. Other global options taking a separate value
+ * are skipped. The original arguments are preserved for exec. */
 function effectiveCwd(values: string[], cwd: string): string {
   let dir = cwd;
-  let gitDir: string | undefined;
+  let gitDirValue: string | undefined;
   for (let index = 0; index < values.length; index++) {
     const arg = values[index]!;
     if (arg === GIT_END_OF_OPTIONS) break;
@@ -97,11 +98,11 @@ function effectiveCwd(values: string[], cwd: string): string {
     }
     if (arg === GIT_DIR_OPTION) {
       const next = values[++index];
-      if (next) gitDir = resolvePath(dir, next);
+      if (next) gitDirValue = next;
       continue;
     }
     if (arg.startsWith(`${GIT_DIR_OPTION}=`)) {
-      gitDir = resolvePath(dir, arg.slice(GIT_DIR_OPTION.length + 1));
+      gitDirValue = arg.slice(GIT_DIR_OPTION.length + 1);
       continue;
     }
     if (GIT_GLOBAL_OPTIONS_WITH_VALUES.includes(arg)) {
@@ -111,7 +112,8 @@ function effectiveCwd(values: string[], cwd: string): string {
     if (arg.startsWith("-")) continue;
     break;
   }
-  if (gitDir === undefined) return dir;
+  if (gitDirValue === undefined) return dir;
+  const gitDir = resolvePath(dir, gitDirValue);
   return basename(gitDir) === GIT_DIRECTORY_NAME ? dirname(gitDir) : gitDir;
 }
 

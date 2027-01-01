@@ -777,6 +777,15 @@ describe("selection", () => {
     });
   });
 
+  test("resolves a relative --git-dir against the directory after -C", async () => {
+    await withTemporaryDirectory(async (root, environment) => {
+      const checkout = join(root, "checkout");
+      expect(commitViaAgentExec(root, environment, checkout, ["--git-dir", GIT_DIRECTORY_NAME, "-C", checkout])).toBe(
+        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
+      );
+    });
+  });
+
   test("does not auto-select over an unreadable selection file", async () => {
     await withTemporaryDirectory(async (root, environment) => {
       initGiteaCheckout(root, environment);
