@@ -10,6 +10,7 @@ import {
   GT_TOOL,
   HELP_FLAGS,
 } from "../constants";
+import { resolve as resolvePath } from "node:path";
 import { findTool } from "./git";
 import { giteaGitEnv, giteaToolEnv } from "./providers/gitea";
 import { githubGitEnv, mintToken } from "./providers/github-app";
@@ -35,12 +36,12 @@ runMain(main);
  * identity resolves or injection fails, the command runs unchanged.
  */
 async function main(): Promise<void> {
-  if (args.some((arg) => HELP_FLAGS.includes(arg))) {
+  if (isHelpInvocation(args)) {
     exec(tool, args);
   }
   try {
     const config = await loadConfig();
-    const resolved = resolve(config, process.cwd());
+    const resolved = resolve(config, tool === GIT_TOOL ? effectiveCwd(args, process.cwd()) : process.cwd());
     const identity = resolved.selected;
     if (!identity) {
       exec(tool, args);
@@ -62,6 +63,45 @@ async function main(): Promise<void> {
   } catch {
     exec(tool, args);
   }
+}
+
+/** Reports whether the invocation only asks for help or the version, where git itself handles it. */
+function isHelpInvocation(values: string[]): boolean {
+  return values.slice(0, 2).some((arg) => HELP_FLAGS.includes(arg));
+}
+
+/** Resolves the directory `git -C` (and `--git-dir`) would run in, preserving the original arguments for exec. */
+function effectiveCwd(values: string[], cwd: string): string {
+  let dir = cwd;
+  for (let index = 0; index < values.length; index++) {
+    const arg = values[index]!;
+    if (arg === "--") break;
+    if (arg === "-C") {
+      const next = values[++index];
+      if (next) dir = resolvePath(dir, next);
+      continue;
+    }
+    if (arg.startsWith("-C") && arg.length > 2) {
+      dir = resolvePath(dir, arg.slice(2));
+      continue;
+    }
+    if (arg === "-c") {
+      index++;
+      continue;
+    }
+    if (arg === "--git-dir") {
+      const next = values[++index];
+      if (next) dir = resolvePath(dir, next);
+      continue;
+    }
+    if (arg.startsWith("--git-dir=")) {
+      dir = resolvePath(dir, arg.slice("--git-dir=".length));
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    break;
+  }
+  return dir;
 }
 
 function applyEnv(

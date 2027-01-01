@@ -737,6 +737,25 @@ describe("selection", () => {
     });
   });
 
+  test("injects the -C checkout identity when run from outside it", async () => {
+    await withTemporaryDirectory(async (root, environment) => {
+      const checkout = join(root, "checkout");
+      mkdirSync(checkout, { recursive: true });
+      runGit(checkout, GIT_INIT_ARGUMENTS);
+      runGit(checkout, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
+      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
+      writeFileSync(join(checkout, "tracked.txt"), "content\n");
+      runGit(checkout, ["add", "tracked.txt"]);
+
+      const agentExec = join(import.meta.dir, "..", "src", "identity", "agent-exec.ts");
+      execFileSync("bun", [agentExec, "git", "-C", checkout, "commit", "-q", "-m", "init"], { cwd: root });
+
+      expect(execFileSync(findTool(GIT_TOOL), ["-C", checkout, "log", "-1", "--format=%an <%ae>"]).toString().trim()).toBe(
+        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
+      );
+    });
+  });
+
   test("does not auto-select over an unreadable selection file", async () => {
     await withTemporaryDirectory(async (root, environment) => {
       initGiteaCheckout(root, environment);
