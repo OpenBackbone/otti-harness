@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_PR_REVIEWER,
   SUBAGENT_ROLE_WORKER,
 } from "../src/constants"
-import { loadCodingRulesInstructions, loadSubagentBrief, readPromptAsset, resolveSubagentRole, type SubagentRole } from "../src/task/instructions"
+import { createCachedAssetLoader, loadCodingRulesInstructions, loadSubagentBrief, readPromptAsset, resolveSubagentRole, type SubagentRole } from "../src/task/instructions"
 
 describe("resolveSubagentRole", () => {
   test("maps the configured agent names to their roles", () => {
@@ -50,5 +50,36 @@ describe("loadCodingRulesInstructions", () => {
     expect(instructions).toContain("# Coding rules")
     expect(instructions).toContain("# Rust")
     expect(instructions.endsWith("\n")).toBe(true)
+  })
+})
+
+describe("createCachedAssetLoader", () => {
+  test("warns once and yields empty text when the asset cannot load", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      let loads = 0
+      const load = createCachedAssetLoader(() => {
+        loads++
+        throw new Error("missing asset")
+      }, "test asset")
+      expect(load()).toBe("")
+      expect(load()).toBe("")
+      expect(loads).toBe(1)
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("test asset unavailable"))
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  test("caches a successful load", () => {
+    let loads = 0
+    const load = createCachedAssetLoader(() => {
+      loads++
+      return "asset text"
+    }, "test asset")
+    expect(load()).toBe("asset text")
+    expect(load()).toBe("asset text")
+    expect(loads).toBe(1)
   })
 })

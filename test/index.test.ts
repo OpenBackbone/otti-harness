@@ -51,15 +51,19 @@ describe("plugin setup", () => {
     await fake.hooks.prompt!({ sessionID: "sub" })
     expect(fake.instructionPuts).toHaveLength(1)
     expect(String(fake.instructionPuts[0]?.value)).toContain("one read-only shell errand")
+    expect(String(fake.instructionPuts[0]?.value)).toContain("## Behaviour guidelines")
+    expect(String(fake.instructionPuts[0]?.value)).toContain("## Coding guidelines")
     await fake.hooks.prompt!({ sessionID: "sub" })
     expect(fake.instructionPuts).toHaveLength(2)
     expect(String(fake.instructionPuts[1]?.value)).toContain("one read-only shell errand")
     await fake.hooks.prompt!({ sessionID: "primary" })
     await fake.hooks.prompt!({ sessionID: "unknown" })
-    expect(fake.instructionRemoves).toEqual([
-      { sessionID: "primary", key: "otti-harness.agents" },
-      { sessionID: "unknown", key: "otti-harness.agents" },
-    ])
+    expect(fake.instructionPuts).toHaveLength(4)
+    expect(String(fake.instructionPuts[2]?.value)).toContain("## Behaviour guidelines")
+    expect(String(fake.instructionPuts[2]?.value)).not.toContain("one read-only shell errand")
+    expect(String(fake.instructionPuts[3]?.value)).toContain("## Behaviour guidelines")
+    expect(String(fake.instructionPuts[3]?.value)).not.toContain("one read-only shell errand")
+    expect(fake.instructionRemoves).toEqual([])
   })
 
   test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {
