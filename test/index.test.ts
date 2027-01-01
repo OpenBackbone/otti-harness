@@ -26,13 +26,49 @@ async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promis
 }
 
 describe("plugin setup", () => {
-  test("otti-agents stub registers nothing yet", async () => {
+  test("otti-agents registers subagent roles and brief injection", async () => {
+    const fake = createFakeContext({
+      agents: [
+        { id: "build" },
+        { id: "worker" },
+        { id: "errand-runner" },
+        { id: "pr-reviewer" },
+      ],
+      sessions: {
+        sub: { agent: "errand-runner", parentID: "root" },
+        primary: { agent: "build" },
+        unknown: { agent: "custom-agent", parentID: "root" },
+      },
+    })
+    await setupAgents(fake)
+    const byId = new Map(fake.agents.map((agent) => [agent.id, agent]))
+    expect(byId.get("build")?.mode).toBe("primary")
+    expect(byId.get("worker")?.mode).toBe("subagent")
+    expect(byId.get("worker")?.permissions).toEqual([])
+    expect(byId.get("errand-runner")?.mode).toBe("subagent")
+    expect(byId.get("errand-runner")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
+    expect(byId.get("pr-reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
+    await fake.hooks.prompt!({ sessionID: "sub" })
+    expect(fake.instructionPuts).toHaveLength(1)
+    expect(String(fake.instructionPuts[0]?.value)).toContain("one read-only shell errand")
+    await fake.hooks.prompt!({ sessionID: "sub" })
+    expect(fake.instructionPuts).toHaveLength(2)
+    expect(String(fake.instructionPuts[1]?.value)).toContain("one read-only shell errand")
+    await fake.hooks.prompt!({ sessionID: "primary" })
+    await fake.hooks.prompt!({ sessionID: "unknown" })
+    expect(fake.instructionRemoves).toEqual([
+      { sessionID: "primary", key: "otti-harness.agents" },
+      { sessionID: "unknown", key: "otti-harness.agents" },
+    ])
+  })
+
+  test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {
     const fake = createFakeContext()
     await setupAgents(fake)
-    expect(fake.skills).toEqual([])
-    expect(fake.commands.size).toBe(0)
-    expect(fake.tools.size).toBe(0)
-    expect(fake.models[0]?.limit.input).toBe(500_000)
+    expect(fake.agents.map((agent) => [agent.id, agent.mode])).toEqual([
+      ["build", "primary"],
+      ["plan", "primary"],
+    ])
   })
 
   test("otti-agents stays inactive on invalid options and logs a warning", async () => {

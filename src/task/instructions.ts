@@ -11,53 +11,35 @@ import {
   REVIEWER_BRIEF_RELATIVE_PATH,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_PR_REVIEWER,
-  SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
-  TOOL_NAMES,
   WORKER_BRIEF_RELATIVE_PATH,
-  fullToolName,
 } from "../constants"
 import { HarnessError } from "../errors"
 import { getPluginRoot } from "../plugin-root"
 
 export { getPluginRoot } from "../plugin-root"
 
-/** Recognized subagent roles that receive harness-injected briefs. */
+/** Recognized subagent roles the plugin configures; there is no task reviewer. */
 export type SubagentRole =
-  | typeof SUBAGENT_ROLE_REVIEWER
   | typeof SUBAGENT_ROLE_PR_REVIEWER
   | typeof SUBAGENT_ROLE_WORKER
   | typeof SUBAGENT_ROLE_ERRAND_RUNNER
 
-const TASK_LINE_PLACEHOLDER = "{taskLine}"
-const STATUS_TOOL_PLACEHOLDER = "{statusTool}"
-const REVIEW_TOOL_PLACEHOLDER = "{reviewTool}"
+/** Every subagent role to configure, in registration order. */
+export const SUBAGENT_ROLES: readonly SubagentRole[] = [
+  SUBAGENT_ROLE_WORKER,
+  SUBAGENT_ROLE_ERRAND_RUNNER,
+  SUBAGENT_ROLE_PR_REVIEWER,
+]
+
 const BRIEF_ASSETS: Record<SubagentRole, string> = {
-  [SUBAGENT_ROLE_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_PR_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_WORKER]: WORKER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_ERRAND_RUNNER]: ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
 }
 
-/** Formats a role-specific brief injected into a reviewer, worker, or errand-runner subagent. */
-export function formatSubagentBrief(role: SubagentRole, overrides?: { taskLine?: string; statusTool?: string; reviewTool?: string; template?: string }): string {
-  const taskLine = overrides?.taskLine ?? "Task: (none recorded)."
-  const template = (overrides?.template ?? readPromptAsset(getPluginRoot(), BRIEF_ASSETS[role])).trimEnd()
-  return template
-    .replaceAll(TASK_LINE_PLACEHOLDER, taskLine)
-    .replaceAll(STATUS_TOOL_PLACEHOLDER, overrides?.statusTool ?? fullToolName(TOOL_NAMES.taskStatus))
-    .replaceAll(REVIEW_TOOL_PLACEHOLDER, overrides?.reviewTool ?? fullToolName(TOOL_NAMES.taskReview))
-}
-
-/**
- * Resolves an agent identifier to a known subagent role, if any. A configured task
- * reviewer wins over the pr-reviewer map when an agent appears in both.
- */
-export function resolveSubagentRole(
-  agent: string,
-  configuredReviewerAgents: Readonly<Record<string, string>>,
-  configuredPrReviewerAgents: Readonly<Record<string, string>> = {},
-): SubagentRole | undefined {
+/** Resolves an agent name to a configured subagent role, if any. */
+export function resolveSubagentRole(agent: string): SubagentRole | undefined {
   switch (agent) {
     case SUBAGENT_ROLE_WORKER:
       return SUBAGENT_ROLE_WORKER
@@ -65,13 +47,9 @@ export function resolveSubagentRole(
       return SUBAGENT_ROLE_ERRAND_RUNNER
     case SUBAGENT_ROLE_PR_REVIEWER:
       return SUBAGENT_ROLE_PR_REVIEWER
-    case SUBAGENT_ROLE_REVIEWER:
-      return SUBAGENT_ROLE_REVIEWER
+    default:
+      return undefined
   }
-  if (Object.prototype.hasOwnProperty.call(configuredReviewerAgents, agent)) return SUBAGENT_ROLE_REVIEWER
-  return Object.prototype.hasOwnProperty.call(configuredPrReviewerAgents, agent)
-    ? SUBAGENT_ROLE_PR_REVIEWER
-    : undefined
 }
 
 /** Reads one bundled prompt asset from the plugin package, naming the file on failure. */
@@ -83,6 +61,11 @@ export function readPromptAsset(pluginRoot: string, relativePath: string): strin
     const detail = error instanceof Error ? error.message : String(error)
     throw new HarnessError(`cannot load bundled prompt asset ${relativePath} (${detail})`)
   }
+}
+
+/** Loads the bundled brief text for one subagent role. */
+export function loadSubagentBrief(role: SubagentRole, pluginRoot?: string): string {
+  return readPromptAsset(pluginRoot ?? getPluginRoot(), BRIEF_ASSETS[role]).trimEnd()
 }
 
 /** Loads the bundled coding-rules prompt assets injected into build and review sessions. */
