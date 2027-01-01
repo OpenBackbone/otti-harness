@@ -9,6 +9,7 @@ import {
   PERMISSION_ACTION_EDIT,
   PERMISSION_EFFECT_DENY,
   NOTE_SEPARATOR,
+  SESSION_COMPACTION_HOOK,
   SESSION_PROMPT_HOOK,
   SUBAGENT_MODE,
   SUBAGENT_ROLE_ERRAND_RUNNER,
@@ -24,8 +25,8 @@ import {
   resolveSubagentRole,
   type SubagentRole,
 } from "../task/instructions"
-import { buildGuidelineInstruction, loadBehaviourGuidelines } from "./format"
-import { SessionNoteStore, renderActiveNotes, renderNote } from "./notes"
+import { buildGuidelineInstruction, formatContextTruncation, loadBehaviourGuidelines } from "./format"
+import { SessionNoteStore, loadContextRecord, renderActiveNotes, renderNote } from "./notes"
 import { SessionTodoStore, renderTodo, renderTodos } from "./todos"
 import {
   EMPTY_INPUT_SCHEMA,
@@ -193,6 +194,10 @@ export default Plugin.define({
     }
     await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
       await syncSessionInstruction(ctx, loaders, event.sessionID)
+    })
+    await ctx.session.hook(SESSION_COMPACTION_HOOK, async (event) => {
+      const record = await loadContextRecord(ctx.storage, event.sessionID)
+      event.result = { summary: formatContextTruncation(record) }
     })
   },
 })
