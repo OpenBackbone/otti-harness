@@ -1,32 +1,23 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { delimiter, join, resolve } from "node:path"
+import { delimiter, join } from "node:path"
 import { tmpdir } from "node:os"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
   CONFIG_PATH_ENV,
-  GROUP_TOOL_NAMES,
-  IDENTITY_ROOT_ENV,
   INGRESS_ROUTES_PATH_ENV,
   MERGE_POLICY_ENV,
   PLUGIN_ROOT_ENV,
   PR_POLICY_CHECKER_PATH_ENV,
   WORKSPACE_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
-  fullToolName,
 } from "../src/constants"
 import { createBunCommandRunner, registerSharedCommandEnvironment } from "../src/command"
 import agentsPlugin from "../src/agents/index"
 import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
-import {
-  TEST_DEFINITION_OF_DONE,
-  TEST_GROUP_TASK_TITLE,
-  TEST_GROUP_TITLE,
-  TEST_SESSION_ID,
-} from "./constants"
-import { createFakeContext, duplicateReadExchange } from "./helpers"
+import { createFakeContext } from "./helpers"
 
 async function setupAgents(fake: ReturnType<typeof createFakeContext>): Promise<void> {
   await agentsPlugin.setup(fake.context as never)
@@ -37,42 +28,25 @@ async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promis
 }
 
 describe("plugin setup", () => {
-  test("wires guards and group tools from options via otti-agents", async () => {
+  test("otti-agents stub registers nothing yet", async () => {
     const fake = createFakeContext()
     await setupAgents(fake)
     expect(fake.skills).toEqual([])
     expect(fake.commands.size).toBe(0)
-    expect(fake.tools.size).toBeGreaterThan(0)
-    expect(fake.models[0]?.limit.input).toBe(235_000)
-    expect(fake.models[1]?.limit.input).toBe(10_000)
-    expect(fake.hooks.context).toBeDefined()
-    expect(fake.hooks["execute.before"]).toBeDefined()
-
-    const shellEvent: Record<string, unknown> = {
-      tool: "shell",
-      input: { command: "sleep 60", timeout: 5000 },
-    }
-    await fake.hooks["execute.before"]!(shellEvent)
-    expect(shellEvent.input).toEqual({ command: "sleep 60", background: true })
-    const otherEvent: Record<string, unknown> = {
-      tool: "read",
-      input: { command: "sleep 60" },
-    }
-    await fake.hooks["execute.before"]!(otherEvent)
-    expect(otherEvent.input).toEqual({ command: "sleep 60" })
+    expect(fake.tools.size).toBe(0)
+    expect(fake.models[0]?.limit.input).toBe(500_000)
   })
 
-  test("runs the loop guard in the session context hook", async () => {
-    const fake = createFakeContext()
-    await setupAgents(fake)
-    const messages = duplicateReadExchange()
-    await fake.hooks.context!({
-      sessionID: TEST_SESSION_ID,
-      model: { providerID: "p", id: "m" },
-      messages,
-    })
-    const second = (messages[1]!.content[1] as { result: { type: string; value: string } }).result
-    expect(second.value).toContain("Same read result")
+  test("otti-agents stays inactive on invalid options and logs a warning", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const fake = createFakeContext({ rawOptions: { task: { enabled: true } } })
+      await setupAgents(fake)
+      expect(fake.tools.size).toBe(0)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid options"))
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test("registers identity shell PATH and environment hooks when a registry and wrappers exist", async () => {
@@ -170,80 +144,6 @@ describe("plugin setup", () => {
       expect(explicit.stdout).toBe(explicitRoot)
     } finally {
       rmSync(workspace, { recursive: true, force: true })
-    }
-  })
-
-  test("group start creates its worktree through wrapper git with the plugin root env", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-agents-group-start-"))
-    try {
-      const expectedPluginRoot = resolve(import.meta.dir, "..")
-      const fakeGit = join(workspace, "fake-git")
-      writeFileSync(
-        fakeGit,
-        [
-          "#!/bin/sh",
-          `if [ -z "$${IDENTITY_ROOT_ENV}" ] || [ -z "$${PLUGIN_ROOT_ENV}" ]; then echo "plugin root env missing" >&2; exit 1; fi`,
-          `if [ "$${IDENTITY_ROOT_ENV}" != "${expectedPluginRoot}" ] || [ "$${PLUGIN_ROOT_ENV}" != "${expectedPluginRoot}" ]; then echo "plugin root env mismatch" >&2; exit 1; fi`,
-          `mkdir -p "$3"`,
-          "",
-        ].join("\n"),
-      )
-      chmodSync(fakeGit, 0o755)
-      const fake = createFakeContext({
-        rawOptions: { binaries: { git: fakeGit } },
-        locationDirectory: workspace,
-        sessions: { [TEST_SESSION_ID]: { agent: "build" } },
-      })
-      await setupAgents(fake)
-      const context = { sessionID: TEST_SESSION_ID, agent: "build" }
-      const draftTool = fake.tools.get(fullToolName(GROUP_TOOL_NAMES.groupDraft))!
-      await draftTool.execute(
-        { title: TEST_GROUP_TITLE, tasks: [{ title: TEST_GROUP_TASK_TITLE, definitionOfDone: TEST_DEFINITION_OF_DONE }] },
-        context,
-      )
-      const startTool = fake.tools.get(fullToolName(GROUP_TOOL_NAMES.groupStart))!
-      const result = (await startTool.execute({}, context)) as { content: string }
-      expect(result.content).toContain("Started task group")
-      const stored = [...fake.storage.values()].find((value) => typeof value === "object" && value !== null && "group" in value) as
-        | { group?: { state: string }; worktreePath?: string }
-        | undefined
-      expect(stored?.worktreePath).toBeDefined()
-      expect(existsSync(stored!.worktreePath!)).toBe(true)
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
-  })
-
-  test("honors guard disable flags", async () => {
-    const fake = createFakeContext({
-      rawOptions: {
-        codingRules: { enabled: false },
-        guards: {
-          compactionCap: { enabled: false },
-          backgroundShell: { enabled: false },
-          loopGuard: { enabled: false },
-        },
-        task: { enabled: false },
-      },
-    })
-    await setupAgents(fake)
-    expect(fake.skills).toEqual([])
-    expect(fake.commands.size).toBe(0)
-    expect(fake.models[0]?.limit.input).toBe(500_000)
-    expect(fake.hooks.context).toBeUndefined()
-    expect(fake.hooks["execute.before"]).toBeUndefined()
-  })
-
-  test("stays inactive on invalid options and logs a warning", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      const fake = createFakeContext({ rawOptions: { task: { forge: "invalid" } } })
-      await setupAgents(fake)
-      expect(fake.skills).toEqual([])
-      expect(fake.tools.size).toBe(0)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid options"))
-    } finally {
-      warn.mockRestore()
     }
   })
 })
