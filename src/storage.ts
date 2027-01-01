@@ -4,6 +4,9 @@ import {
   NOTE_KIND_NOTE,
   NOTE_STATUSES,
   NOTE_STATUS_ACTIVE,
+  TODO_ID_PREFIX,
+  TODO_STATUSES,
+  TODO_STATUS_PENDING,
 } from "./constants"
 import { HarnessError } from "./errors"
 import { getNextSequentialId } from "./sequential-id"
@@ -105,4 +108,49 @@ export async function resolveSessionRecord<T>(
     current = getParentSessionID ? await getParentSessionID(current) : undefined
   }
   return undefined
+}
+
+/** One durable todo as persisted inside a stored session record. */
+export interface StoredTodo {
+  at: string
+  text: string
+  /** Sequential todo ID (T1, T2, ...), assigned at parse or append time. */
+  id: string
+  status: (typeof TODO_STATUSES)[number]
+}
+
+/** Parses a stored todo list, failing on any malformed entry; legacy todos gain sequential IDs and pending status. */
+export function parseStoredTodos(value: unknown, invalidPrefix: string): StoredTodo[] {
+  if (!Array.isArray(value)) {
+    throw new HarnessError(`${invalidPrefix}: todos must be a list`)
+  }
+  const todos: StoredTodo[] = []
+  for (const [index, item] of value.entries()) {
+    const field = `todos[${index}]`
+    if (!isRecord(item)) throw new HarnessError(`${invalidPrefix}: ${field}`)
+    const status =
+      item.status === undefined
+        ? TODO_STATUS_PENDING
+        : requireStoredString(item.status, invalidPrefix, `${field}.status`)
+    if (!(TODO_STATUSES as readonly string[]).includes(status)) {
+      throw new HarnessError(`${invalidPrefix}: ${field}.status`)
+    }
+    const id =
+      item.id === undefined
+        ? getNextSequentialId(
+            todos.map((todo) => todo.id),
+            TODO_ID_PREFIX,
+          )
+        : requireStoredString(item.id, invalidPrefix, `${field}.id`)
+    if (todos.some((todo) => todo.id === id)) {
+      throw new HarnessError(`${invalidPrefix}: ${field}.id duplicates an earlier todo`)
+    }
+    todos.push({
+      at: requireStoredString(item.at, invalidPrefix, `${field}.at`),
+      text: requireStoredString(item.text, invalidPrefix, `${field}.text`),
+      id,
+      status: status as StoredTodo["status"],
+    })
+  }
+  return todos
 }

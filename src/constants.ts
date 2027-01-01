@@ -6,17 +6,17 @@ export const LOG_PREFIX = `${PLUGIN_ID}:`
 
 /** Namespace of the task workflow tools: effective tool IDs are `otti_<name>`. */
 export const TOOL_NAMESPACE = "otti"
+/** Storage key prefix under which per-session Context records are stored. */
+export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
+/** Description of the otti-agents tool namespace shown to the model. */
+export const NOTE_TOOL_NAMESPACE_DESCRIPTION = "otti-agents per-session notes over the plugin Context"
 export const TOOL_NAMES = {
-  taskStart: "task_start",
-  taskPlan: "task_plan",
-  taskTodo: "task_todo",
-  taskNote: "task_note",
-  taskCheckpoint: "task_checkpoint",
-  taskOpenPr: "task_open_pr",
-  taskReview: "task_review",
-  taskMerge: "task_merge",
-  taskFinish: "task_finish",
-  taskStatus: "task_status",
+  noteAdd: "note_add",
+  noteList: "note_list",
+  noteSupersede: "note_supersede",
+  todoAdd: "todo_add",
+  todoList: "todo_list",
+  todoSet: "todo_set",
 } as const
 
 /** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
@@ -26,8 +26,13 @@ export function fullToolName(name: string): string {
 
 export const STAGE_FINISHED = "finished"
 
-/** First-class task todo statuses, sources, and ID prefix. */
+/** First-class session todo statuses and ID prefix. */
 export const TODO_STATUS_PENDING = "pending"
+export const TODO_STATUS_IN_PROGRESS = "in_progress"
+export const TODO_STATUS_DONE = "done"
+export const TODO_STATUS_BLOCKED = "blocked"
+export const TODO_STATUSES = [TODO_STATUS_PENDING, TODO_STATUS_IN_PROGRESS, TODO_STATUS_DONE, TODO_STATUS_BLOCKED] as const
+export const TODO_ID_PREFIX = "T"
 
 /** Kinds of durable Context notes; freeform notes are the default kind. */
 export const NOTE_KIND_NOTE = "note"

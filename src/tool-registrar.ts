@@ -2,19 +2,19 @@ import { TOOL_NAMESPACE, fullToolName } from "./constants"
 import { HarnessError } from "./errors"
 import { isRecord } from "./validation"
 
-/** The subset of the OpenCode tool editor the task tools need. */
+/** The subset of the OpenCode tool editor the otti tools need. */
 export interface TaskToolEditor {
   namespace(namespace: { name: string; description: string }): void
   add(tool: TaskToolDefinition): void
 }
 
-/** The context fields a task tool reads from OpenCode. */
+/** The context fields an otti tool reads from OpenCode. */
 export interface TaskToolCallContext {
   sessionID: string
   agent: string
 }
 
-/** The result shape a task tool returns. */
+/** The result shape an otti tool returns. */
 export interface TaskToolResult {
   content: string
   metadata?: Record<string, unknown>
@@ -29,6 +29,7 @@ export interface TaskToolDefinition {
   execute: (input: unknown, context: TaskToolCallContext) => Promise<TaskToolResult>
 }
 
+/** Input schema for tools that take no arguments. */
 export const EMPTY_INPUT_SCHEMA = {
   type: "object",
   properties: {},
@@ -56,13 +57,9 @@ export function getRequiredString(input: Record<string, unknown>, field: string)
   return value
 }
 
-/** Called after a task tool succeeds, so the host can refresh session instructions. */
-export type TaskToolCompletedHook = (context: TaskToolCallContext) => Promise<void> | void
-
 /** Builds the shared add-tool closure used by every otti tool registrar. */
 export function createToolRegistrar(
   editor: TaskToolEditor,
-  onCompleted?: TaskToolCompletedHook,
 ): (
   name: string,
   description: string,
@@ -77,7 +74,6 @@ export function createToolRegistrar(
       options: { namespace: TOOL_NAMESPACE },
       execute: async (rawInput, context) => {
         const content = await handler(readInputObject(rawInput), context)
-        await onCompleted?.(context)
         return { content, metadata: { tool: fullToolName(name) } }
       },
     })

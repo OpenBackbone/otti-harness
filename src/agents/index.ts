@@ -1,6 +1,11 @@
 import { Plugin } from "@opencode/plugin"
 import {
   AGENTS_INSTRUCTION_ENTRY_KEY,
+  NOTE_KINDS,
+  NOTE_TOOL_NAMESPACE_DESCRIPTION,
+  TOOL_NAMES,
+  TOOL_NAMESPACE,
+  TODO_STATUSES,
   PERMISSION_ACTION_EDIT,
   PERMISSION_EFFECT_DENY,
   NOTE_SEPARATOR,
@@ -20,6 +25,15 @@ import {
   type SubagentRole,
 } from "../task/instructions"
 import { buildGuidelineInstruction, loadBehaviourGuidelines } from "./format"
+import { SessionNoteStore, renderActiveNotes, renderNote } from "./notes"
+import { SessionTodoStore, renderTodo, renderTodos } from "./todos"
+import {
+  EMPTY_INPUT_SCHEMA,
+  createToolRegistrar,
+  getOptionalString,
+  getRequiredString,
+  type TaskToolEditor,
+} from "../tool-registrar"
 
 /** Creates warn-once cached brief loaders for every subagent role. */
 function createBriefLoaders(): Record<SubagentRole, () => string> {
@@ -52,6 +66,85 @@ async function registerRoleAgents(ctx: PluginContext): Promise<void> {
         }
       })
     }
+  })
+}
+
+/** Registers the per-session todo tools (add, list, set status) over the Context store. */
+async function registerTodoTools(ctx: PluginContext): Promise<void> {
+  const store = new SessionTodoStore(ctx.storage)
+  await ctx.tool.transform((editor) => {
+    const addTool = createToolRegistrar(editor as unknown as TaskToolEditor)
+    addTool(
+      TOOL_NAMES.todoAdd,
+      "Adds a todo to this session's Context",
+      {
+        type: "object",
+        properties: { todo: { type: "string", description: "Todo text" } },
+        required: ["todo"],
+        additionalProperties: false,
+      },
+      async (input, context) => renderTodo(await store.add(context.sessionID, getRequiredString(input, "todo"))),
+    )
+    addTool(TOOL_NAMES.todoList, "Lists this session's Context todos", EMPTY_INPUT_SCHEMA, async (_input, context) =>
+      renderTodos(await store.list(context.sessionID)),
+    )
+    addTool(
+      TOOL_NAMES.todoSet,
+      "Sets a todo's status in this session's Context",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "ID of the todo to update" },
+          status: { type: "string", enum: [...TODO_STATUSES], description: "New todo status" },
+        },
+        required: ["id", "status"],
+        additionalProperties: false,
+      },
+      async (input, context) =>
+        renderTodo(await store.setStatus(context.sessionID, getRequiredString(input, "id"), getRequiredString(input, "status"))),
+    )
+  })
+}
+
+/** Registers the per-session note tools (add, list, supersede) over the Context store. */
+async function registerNoteTools(ctx: PluginContext): Promise<void> {
+  const store = new SessionNoteStore(ctx.storage)
+  await ctx.tool.transform((editor) => {
+    const toolEditor = editor as unknown as TaskToolEditor
+    toolEditor.namespace({ name: TOOL_NAMESPACE, description: NOTE_TOOL_NAMESPACE_DESCRIPTION })
+    const addTool = createToolRegistrar(toolEditor)
+    addTool(
+      TOOL_NAMES.noteAdd,
+      "Adds a durable note to this session's Context",
+      {
+        type: "object",
+        properties: {
+          note: { type: "string", description: "Note text" },
+          kind: { type: "string", enum: [...NOTE_KINDS], description: "Note kind; defaults to note" },
+        },
+        required: ["note"],
+        additionalProperties: false,
+      },
+      async (input, context) => renderNote(await store.add(context.sessionID, getRequiredString(input, "note"), getOptionalString(input, "kind"))),
+    )
+    addTool(TOOL_NAMES.noteList, "Lists this session's active Context notes", EMPTY_INPUT_SCHEMA, async (_input, context) =>
+      renderActiveNotes(await store.listActive(context.sessionID)),
+    )
+    addTool(
+      TOOL_NAMES.noteSupersede,
+      "Replaces an active note, marking the original superseded",
+      {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "ID of the active note to supersede" },
+          note: { type: "string", description: "Replacement note text" },
+        },
+        required: ["id", "note"],
+        additionalProperties: false,
+      },
+      async (input, context) =>
+        renderNote(await store.supersede(context.sessionID, getRequiredString(input, "id"), getRequiredString(input, "note"))),
+    )
   })
 }
 
@@ -91,6 +184,8 @@ export default Plugin.define({
     const options = loadAgentsOptions(ctx)
     if (!options) return
     await registerRoleAgents(ctx)
+    await registerNoteTools(ctx)
+    await registerTodoTools(ctx)
     const loaders: InstructionLoaders = {
       briefs: createBriefLoaders(),
       behaviour: createCachedAssetLoader(loadBehaviourGuidelines, "behaviour guidelines"),
