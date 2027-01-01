@@ -604,12 +604,41 @@ describe("workspace path overrides", () => {
   });
 
 });
+/** Writes an empty registry file at the default path under a workspace root. */
+function writeRegistryFile(root: string): string {
+  const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
+  mkdirSync(dirname(registry), { recursive: true });
+  writeFileSync(registry, "");
+  return registry;
+}
+
+/** Initializes a git checkout with the gitea test remote and points the config env at the fixture registry. */
+function initGiteaCheckout(root: string, environment: ToolEnvironment): void {
+  runGit(root, GIT_INIT_ARGUMENTS);
+  runGit(root, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
+  environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
+}
+
+/** Points the environment at the fixture registry and the given gitea CLI fixture. */
+function checkEnvironment(environment: ToolEnvironment, fixture: string): void {
+  environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
+  environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, fixture));
+}
+
+/** Creates a checkout defining one skill under the given skills-directory candidate. */
+function createSkillCheckout(root: string, candidateIndex: number): string {
+  createWorkspaceLayoutFile(root, [SKILL_TEST_CHECKOUT_PATH]);
+  const checkout = createCheckout(root, SKILL_TEST_CHECKOUT_PATH, SKILL_TEST_REMOTE_URL);
+  const skillDirectory = join(checkout, SKILL_DIRECTORY_CANDIDATES[candidateIndex]);
+  mkdirSync(join(skillDirectory, SKILL_TEST_ID), { recursive: true });
+  writeFileSync(join(skillDirectory, SKILL_TEST_ID, SKILL_ENTRY_FILENAME), TEST_SKILL_CONTENT);
+  return skillDirectory;
+}
+
 describe("identity workspace root", () => {
   test("finds the registry root above a linked-worktree session directory", async () => {
     await withTemporaryDirectory(async (root) => {
-      const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
-      mkdirSync(dirname(registry), { recursive: true });
-      writeFileSync(registry, "");
+      writeRegistryFile(root);
       const worktree = join(root, ".worktrees", "task", "repo", "nested");
       mkdirSync(worktree, { recursive: true });
       const registryPath = DEFAULT_IDENTITY_REGISTRY_PATH;
@@ -628,18 +657,14 @@ describe("identity workspace root", () => {
 
   test("returns the session directory for absolute registry paths", async () => {
     await withTemporaryDirectory(async (root) => {
-      const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
-      mkdirSync(dirname(registry), { recursive: true });
-      writeFileSync(registry, "");
+      const registry = writeRegistryFile(root);
       expect(getIdentityWorkspaceRoot(root, registry)).toBe(root);
     });
   });
 
   test("skips a linked worktree holding a tracked registry copy", async () => {
     await withTemporaryDirectory(async (root) => {
-      const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
-      mkdirSync(dirname(registry), { recursive: true });
-      writeFileSync(registry, "");
+      const registry = writeRegistryFile(root);
       const gitDirectory = join(root, GIT_DIRECTORY_NAME, "worktrees", "task");
       mkdirSync(gitDirectory, { recursive: true });
       writeFileSync(join(gitDirectory, COMMON_DIR_FILE_NAME), "../..\n");
@@ -690,9 +715,7 @@ describe("configured workspace environment", () => {
 describe("selection", () => {
   test("uses and reads a selection in a temporary checkout", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      runGit(root, GIT_INIT_ARGUMENTS);
-      runGit(root, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
+      initGiteaCheckout(root, environment);
 
       const before = resolve(await loadConfig(), root);
       expect(before.agent.map((identity) => identity.id)).toContain(GITEA_AGENT_IDENTITY_ID);
@@ -716,9 +739,7 @@ describe("selection", () => {
 
   test("does not auto-select over an unreadable selection file", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      runGit(root, GIT_INIT_ARGUMENTS);
-      runGit(root, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
+      initGiteaCheckout(root, environment);
       writeFileSync(selectionPath(repoInfo(root)!.gitDir), INVALID_SELECTION_CONTENT);
 
       const resolved = resolve(await loadConfig(), root);
@@ -731,8 +752,7 @@ describe("selection", () => {
 describe("check", () => {
   test("reports a missing gitea ssh_host mapping", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-      environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, GITEA_CLI_MISSING_FIXTURE));
+      checkEnvironment(environment, GITEA_CLI_MISSING_FIXTURE);
       const issues = await runCheck(root);
       expect(issues).toContainEqual({
         level: "error",
@@ -745,21 +765,15 @@ describe("check", () => {
 
   test("accepts the gitea-bot ssh_host mapping", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-      environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, GITEA_CLI_VALID_FIXTURE));
+      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
       expect(await runCheck(root)).toEqual([]);
     });
   });
 
   test("reports checkout skill directories missing from opencode.json and pudu.toml", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-      environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, GITEA_CLI_VALID_FIXTURE));
-      createWorkspaceLayoutFile(root, [SKILL_TEST_CHECKOUT_PATH]);
-      const checkout = createCheckout(root, SKILL_TEST_CHECKOUT_PATH, SKILL_TEST_REMOTE_URL);
-      const skillDirectory = join(checkout, SKILL_DIRECTORY_CANDIDATES[1]);
-      mkdirSync(join(skillDirectory, SKILL_TEST_ID), { recursive: true });
-      writeFileSync(join(skillDirectory, SKILL_TEST_ID, SKILL_ENTRY_FILENAME), TEST_SKILL_CONTENT);
+      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
+      const skillDirectory = createSkillCheckout(root, 1);
       writeFileSync(join(root, OPENCODE_CONFIG_FILENAME), JSON.stringify({ skills: [TEST_HTTP_SKILL_CATALOG_URL] }));
       writeFileSync(join(root, PUDU_CONFIG_FILENAME), formatPuduSkillsToml([]));
 
@@ -780,13 +794,8 @@ describe("check", () => {
 
   test("reports missing opencode.json and pudu.toml when a checkout defines skills", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-      environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, GITEA_CLI_VALID_FIXTURE));
-      createWorkspaceLayoutFile(root, [SKILL_TEST_CHECKOUT_PATH]);
-      const checkout = createCheckout(root, SKILL_TEST_CHECKOUT_PATH, SKILL_TEST_REMOTE_URL);
-      const skillDirectory = join(checkout, SKILL_DIRECTORY_CANDIDATES[2]);
-      mkdirSync(join(skillDirectory, SKILL_TEST_ID), { recursive: true });
-      writeFileSync(join(skillDirectory, SKILL_TEST_ID, SKILL_ENTRY_FILENAME), TEST_SKILL_CONTENT);
+      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
+      const skillDirectory = createSkillCheckout(root, 2);
 
       const issues = await runCheck(root);
       expect(issues).toContainEqual({
@@ -804,8 +813,7 @@ describe("check", () => {
 
   test("accepts home-relative skill paths, ignores empty skill folders and non-directory files named skills", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-      environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, GITEA_CLI_VALID_FIXTURE));
+      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
       environment.set(HOME_ENV, dirname(root));
       createWorkspaceLayoutFile(root, [SKILL_TEST_CHECKOUT_PATH]);
       const checkout = createCheckout(root, SKILL_TEST_CHECKOUT_PATH, SKILL_TEST_REMOTE_URL);
