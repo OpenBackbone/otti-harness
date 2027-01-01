@@ -58,10 +58,19 @@ export const NOTE_STATUSES = [NOTE_STATUS_ACTIVE, NOTE_STATUS_SUPERSEDED] as con
 export const NOTE_ID_PREFIX = "N"
 
 /** Subagent roles recognized when injecting harness briefs. */
-export const SUBAGENT_ROLE_REVIEWER = "reviewer"
 export const SUBAGENT_ROLE_PR_REVIEWER = "pr-reviewer"
 export const SUBAGENT_ROLE_WORKER = "worker"
 export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
+/** Agent mode the plugin assigns to configured subagent roles. */
+export const SUBAGENT_MODE = "subagent"
+/** Permission action denied to read-only subagent roles. */
+export const PERMISSION_ACTION_EDIT = "edit"
+/** Permission effect denying an action. */
+export const PERMISSION_EFFECT_DENY = "deny"
+/** Session hook fired before a prompt runs; briefs are synced there. */
+export const SESSION_PROMPT_HOOK = "prompt"
+/** Key of the plugin-managed session instruction entry carrying briefs. */
+export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
 
 /** Marker and schema version for the harness-managed issue state comment. */
 export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"

@@ -26,13 +26,27 @@ async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promis
 }
 
 describe("plugin setup", () => {
-  test("otti-agents stub registers nothing yet", async () => {
-    const fake = createFakeContext()
+  test("otti-agents registers subagent roles and brief injection", async () => {
+    const fake = createFakeContext({
+      agents: [
+        { id: "build" },
+        { id: "worker" },
+        { id: "errand-runner" },
+        { id: "pr-reviewer" },
+      ],
+      sessions: { sub: { agent: "errand-runner", parentID: "root" } },
+    })
     await setupAgents(fake)
-    expect(fake.skills).toEqual([])
-    expect(fake.commands.size).toBe(0)
-    expect(fake.tools.size).toBe(0)
-    expect(fake.models[0]?.limit.input).toBe(500_000)
+    const byId = new Map(fake.agents.map((agent) => [agent.id, agent]))
+    expect(byId.get("build")?.mode).toBe("primary")
+    expect(byId.get("worker")?.mode).toBe("subagent")
+    expect(byId.get("worker")?.permissions).toEqual([])
+    expect(byId.get("errand-runner")?.mode).toBe("subagent")
+    expect(byId.get("errand-runner")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
+    expect(byId.get("pr-reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
+    await fake.hooks.prompt!({ sessionID: "sub" })
+    expect(fake.instructionPuts).toHaveLength(1)
+    expect(String(fake.instructionPuts[0]?.value)).toContain("one read-only shell errand")
   })
 
   test("otti-agents stays inactive on invalid options and logs a warning", async () => {
