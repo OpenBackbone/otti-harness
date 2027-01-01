@@ -11,7 +11,7 @@ import {
 } from "../constants"
 import { HarnessError } from "../errors"
 import { collectAncestorAgents } from "../plugin-root"
-import { resolveSubagentRole } from "../task/instructions"
+import { resolveSubagentRole, type SubagentRole } from "../task/instructions"
 import {
   ContextStore,
   appendContextNote,
@@ -62,6 +62,8 @@ export interface GroupServiceDeps {
   getParentSessionID?: (sessionID: string) => Promise<string | undefined>
   getSessionAgent?: (sessionID: string) => Promise<string | undefined>
   getSessionFamily?: (sessionID: string) => Promise<string | undefined>
+  /** Session-purpose role recorded at prompt time; a pr-review session never adjudicates tasks. */
+  getSessionRole?: (sessionID: string) => SubagentRole | undefined
   /** Creates the local worktree for a group being started; absent keeps start storage-only. */
   createGroupWorktree?: (group: TaskGroup, ownerSessionID: string) => Promise<string>
   now?: () => string
@@ -249,7 +251,9 @@ export class GroupService {
       throw new HarnessError(`unknown group task verdict: ${input.verdict}`)
     }
     const verdict = input.verdict
-    const role = resolveSubagentRole(context.agent, this.deps.reviewerAgents, this.deps.prReviewerAgents ?? {})
+    const role =
+      this.deps.getSessionRole?.(context.sessionID) ??
+      resolveSubagentRole(context.agent, this.deps.reviewerAgents, this.deps.prReviewerAgents ?? {})
     if (role !== SUBAGENT_ROLE_REVIEWER) {
       throw new HarnessError(
         `agent '${context.agent}' has role '${role ?? "none"}'; only a reviewer may adjudicate group tasks`,

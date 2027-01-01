@@ -8,6 +8,7 @@ import {
   LINE_SEPARATOR,
   LOG_PREFIX,
   NOTE_SEPARATOR,
+  PR_REVIEW_PROMPT_MARKER,
   REVIEWER_BRIEF_RELATIVE_PATH,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_PR_REVIEWER,
@@ -49,14 +50,22 @@ export function formatSubagentBrief(role: SubagentRole, overrides?: { taskLine?:
     .replaceAll(REVIEW_TOOL_PLACEHOLDER, overrides?.reviewTool ?? fullToolName(TOOL_NAMES.taskReview))
 }
 
+/** Returns whether a spawn prompt declares pull-request review as the session purpose. */
+export function promptMarksPrReview(promptText: string | undefined): boolean {
+  return promptText !== undefined && promptText.includes(PR_REVIEW_PROMPT_MARKER)
+}
+
 /**
- * Resolves an agent identifier to a known subagent role, if any. A configured task
- * reviewer wins over the pr-reviewer map when an agent appears in both.
+ * Resolves an agent identifier to a known subagent role, if any. A prompt carrying the
+ * pr-review marker resolves a configured reviewer agent to the pr-reviewer role for that
+ * session, even when the same agent is also (or only) mapped as a task reviewer; without
+ * the marker a configured task reviewer wins over the pr-reviewer map.
  */
 export function resolveSubagentRole(
   agent: string,
   configuredReviewerAgents: Readonly<Record<string, string>>,
   configuredPrReviewerAgents: Readonly<Record<string, string>> = {},
+  promptText?: string,
 ): SubagentRole | undefined {
   switch (agent) {
     case SUBAGENT_ROLE_WORKER:
@@ -68,10 +77,11 @@ export function resolveSubagentRole(
     case SUBAGENT_ROLE_REVIEWER:
       return SUBAGENT_ROLE_REVIEWER
   }
-  if (Object.prototype.hasOwnProperty.call(configuredReviewerAgents, agent)) return SUBAGENT_ROLE_REVIEWER
-  return Object.prototype.hasOwnProperty.call(configuredPrReviewerAgents, agent)
-    ? SUBAGENT_ROLE_PR_REVIEWER
-    : undefined
+  const inReviewerMap = Object.prototype.hasOwnProperty.call(configuredReviewerAgents, agent)
+  const inPrReviewerMap = Object.prototype.hasOwnProperty.call(configuredPrReviewerAgents, agent)
+  if (promptMarksPrReview(promptText) && (inReviewerMap || inPrReviewerMap)) return SUBAGENT_ROLE_PR_REVIEWER
+  if (inReviewerMap) return SUBAGENT_ROLE_REVIEWER
+  return inPrReviewerMap ? SUBAGENT_ROLE_PR_REVIEWER : undefined
 }
 
 /** Reads one bundled prompt asset from the plugin package, naming the file on failure. */

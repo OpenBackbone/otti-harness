@@ -29,6 +29,7 @@ export const TEST_GITEA_HOST = "git.example.test"
 export const TEST_GITEA_URL = `ssh://git@${TEST_GITEA_HOST}/acme/widget.git`
 export const TEST_TEMP_PREFIX = "otti-harness-test-"
 export const TEST_REVIEWER_AGENT = "reviewer"
+export const TEST_CUSTOM_REVIEWER_AGENT = "reviewer-astra-test"
 export const TEST_IMPLEMENTER_AGENT = "implementer"
 export const TEST_FAMILY_A = "deepseek"
 export const TEST_FAMILY_B = "openai"

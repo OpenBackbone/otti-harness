@@ -38,7 +38,11 @@ import { registerGroupTools, type GroupToolEditor } from "./tools"
 import { createGroupWorktree } from "./worktree"
 
 /** Builds the group service for one plugin context from its validated options. */
-function createGroupService(ctx: PluginContext, options: AgentsOptions): GroupService {
+function createGroupService(
+  ctx: PluginContext,
+  options: AgentsOptions,
+  sessionRoles: ReadonlyMap<string, SubagentRole>,
+): GroupService {
   // Wrapper git needs the plugin root in its env; the shell hook sets it for shells, so the plugin runner passes it itself.
   const runner = createBunCommandRunner({
     [IDENTITY_ROOT_ENV]: getPluginRoot(),
@@ -52,6 +56,7 @@ function createGroupService(ctx: PluginContext, options: AgentsOptions): GroupSe
     getParentSessionID: (sessionID) => getParentSessionID(ctx, sessionID),
     getSessionAgent: (sessionID) => getSessionAgent(ctx, sessionID),
     getSessionFamily: (sessionID) => getSessionFamily(ctx, options.reviewers.providerFamilies, sessionID),
+    getSessionRole: (sessionID) => sessionRoles.get(sessionID),
     createGroupWorktree: (group, ownerSessionID) =>
       createGroupWorktree(runner, options.binaries, ctx.location.directory, options.task.worktreeRoot, options.task.baseBranch, group, ownerSessionID),
   })
@@ -62,6 +67,8 @@ interface AgentsHooks {
   store: ContextStore
   getCodingRules: () => string
   loadBehaviour: () => string
+  /** Role resolved per session at prompt time, keyed by session ID; prompt purpose wins over agent maps. */
+  sessionRoles: Map<string, SubagentRole>
 }
 
 /** Formats the role brief for one subagent session, bound to the group tools and its Context. */
@@ -93,10 +100,17 @@ async function syncGuidelineInstruction(
   options: AgentsOptions,
   hooks: AgentsHooks,
   sessionID: string,
+  promptText?: string,
 ): Promise<void> {
   const agent = await getSessionAgent(ctx, sessionID)
   const parentID = await getParentSessionID(ctx, sessionID)
-  const role = parentID ? resolveSubagentRole(agent, options.reviewers.agents, options.reviewers.prReviewerAgents) : undefined
+  const role = parentID
+    ? resolveSubagentRole(agent, options.reviewers.agents, options.reviewers.prReviewerAgents, promptText)
+    : undefined
+  if (parentID) {
+    if (role) hooks.sessionRoles.set(sessionID, role)
+    else hooks.sessionRoles.delete(sessionID)
+  }
   const resolved = await hooks.store.resolve(sessionID, (id) => getParentSessionID(ctx, id))
   const coding = options.codingRules.enabled ? hooks.getCodingRules() : ""
   const sections: string[] = []
@@ -139,7 +153,8 @@ async function registerGroupHooks(
   hooks: AgentsHooks,
 ): Promise<void> {
   await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
-    await syncGuidelineInstruction(ctx, options, hooks, event.sessionID)
+    const promptText = typeof event.prompt?.text === "string" ? event.prompt.text : undefined
+    await syncGuidelineInstruction(ctx, options, hooks, event.sessionID, promptText)
   })
 
   if (options.task.deterministicTruncation) {
@@ -157,7 +172,10 @@ async function registerGroupHooks(
     const parentID = await getParentSessionID(ctx, event.sessionID)
     const ancestors = await collectAncestorAgents((id) => getParentSessionID(ctx, id), (id) => getSessionAgent(ctx, id), event.sessionID, agent)
     const discussionAgent = ancestors.find((candidate) => isDiscussionAgent(candidate, options.task.discussionAgents))
-    const role = parentID ? resolveSubagentRole(agent, options.reviewers.agents, options.reviewers.prReviewerAgents) : undefined
+    const role = parentID
+      ? (hooks.sessionRoles.get(event.sessionID) ??
+        resolveSubagentRole(agent, options.reviewers.agents, options.reviewers.prReviewerAgents))
+      : undefined
     if (event.action === PERMISSION_ACTION_SHELL) {
       if (discussionAgent) {
         event.effect = PERMISSION_EFFECT_DENY
@@ -205,11 +223,13 @@ export default Plugin.define({
     if (!options) return
     await registerGuards(ctx, options.guards)
     if (!options.task.enabled) return
-    const service = createGroupService(ctx, options)
+    const sessionRoles = new Map<string, SubagentRole>()
+    const service = createGroupService(ctx, options, sessionRoles)
     const hooks: AgentsHooks = {
       store: new ContextStore(ctx.storage),
       getCodingRules: createCodingRulesLoader(),
       loadBehaviour: createCachedAssetLoader(loadBehaviourGuidelines, "behaviour guidelines"),
+      sessionRoles,
     }
     await ctx.tool.transform((editor) => {
       registerGroupTools(editor as unknown as GroupToolEditor, service)

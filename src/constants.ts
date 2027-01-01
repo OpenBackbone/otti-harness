@@ -191,6 +191,9 @@ export const WAIT_STATES = [
   WAIT_STATE_TIMED_OUT,
 ] as const
 
+/** Prompt marker declaring a reviewer session's purpose is pull-request review, not task adjudication. */
+export const PR_REVIEW_PROMPT_MARKER = "otti-harness:pr-review"
+
 /** Subagent roles recognized when injecting harness briefs. */
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
 export const SUBAGENT_ROLE_PR_REVIEWER = "pr-reviewer"

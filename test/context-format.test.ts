@@ -8,6 +8,7 @@ import {
   GROUP_TASK_STATE_CLOSED,
   GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
+  PR_REVIEW_PROMPT_MARKER,
   VERDICT_APPROVE,
 } from "../src/constants"
 import {
@@ -163,6 +164,7 @@ describe("guideline instruction formatting", () => {
     expect(instruction).toContain("append a new task first")
     expect(instruction).toContain("Auto-Plan comment on the group's linked issue")
     expect(instruction).toContain("separate pr-reviewer session to post its review verdict on the exact")
+    expect(instruction).toContain(PR_REVIEW_PROMPT_MARKER)
     expect(instruction).toContain("ask for a merge")
     expect(instruction).toContain("never reviews its own PR")
     expect(instruction).toContain("task is not done until its PR has merged")

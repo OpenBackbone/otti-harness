@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import {
   CODING_RULES_RUST_RELATIVE_PATH,
   CODING_RULES_PROMPT_RELATIVE_PATH,
+  PR_REVIEW_PROMPT_MARKER,
   SUBAGENT_ROLE_ERRAND_RUNNER,
   SUBAGENT_ROLE_PR_REVIEWER,
   SUBAGENT_ROLE_REVIEWER,
@@ -12,8 +13,14 @@ import {
   TOOL_NAMES,
   fullToolName,
 } from "../src/constants"
-import { formatSubagentBrief, loadCodingRulesInstructions, resolveSubagentRole } from "../src/task/instructions"
 import {
+  formatSubagentBrief,
+  loadCodingRulesInstructions,
+  promptMarksPrReview,
+  resolveSubagentRole,
+} from "../src/task/instructions"
+import {
+  TEST_CUSTOM_REVIEWER_AGENT,
   TEST_FAMILY_B,
   TEST_IMPLEMENTER_AGENT,
   TEST_PR_REVIEWER_AGENT,
@@ -71,6 +78,29 @@ describe("resolveSubagentRole", () => {
     expect(resolveSubagentRole(TEST_PR_REVIEWER_AGENT, {})).toBeUndefined()
     const both = { [TEST_PR_REVIEWER_AGENT]: TEST_FAMILY_B }
     expect(resolveSubagentRole(TEST_PR_REVIEWER_AGENT, both, prConfigured)).toBe(SUBAGENT_ROLE_REVIEWER)
+  })
+
+  test("resolves a marked prompt to the pr-reviewer role for a task-mapped agent", () => {
+    const taskConfigured = { [TEST_CUSTOM_REVIEWER_AGENT]: TEST_FAMILY_B }
+    const markedPrompt = `${PR_REVIEW_PROMPT_MARKER} Review PR ${TEST_TASK_REF}`
+    expect(promptMarksPrReview(markedPrompt)).toBe(true)
+    expect(promptMarksPrReview(TEST_TASK_REF)).toBe(false)
+    expect(promptMarksPrReview(undefined)).toBe(false)
+    expect(resolveSubagentRole(TEST_CUSTOM_REVIEWER_AGENT, taskConfigured, {}, markedPrompt)).toBe(
+      SUBAGENT_ROLE_PR_REVIEWER,
+    )
+    expect(
+      resolveSubagentRole(
+        TEST_CUSTOM_REVIEWER_AGENT,
+        taskConfigured,
+        { [TEST_CUSTOM_REVIEWER_AGENT]: TEST_FAMILY_B },
+        markedPrompt,
+      ),
+    ).toBe(SUBAGENT_ROLE_PR_REVIEWER)
+    expect(resolveSubagentRole(TEST_CUSTOM_REVIEWER_AGENT, taskConfigured, {}, TEST_TASK_REF)).toBe(
+      SUBAGENT_ROLE_REVIEWER,
+    )
+    expect(resolveSubagentRole(TEST_IMPLEMENTER_AGENT, taskConfigured, {}, markedPrompt)).toBeUndefined()
   })
 })
 

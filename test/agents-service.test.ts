@@ -20,6 +20,7 @@ import {
 import agentsPlugin from "../src/agents/index"
 import { ContextStore } from "../src/agents/context"
 import { GroupService, type GroupToolContext } from "../src/agents/service"
+import type { SubagentRole } from "../src/task/instructions"
 import { buildPrDeliveryGroupInput, createFakeContext, createMapStorage } from "./helpers"
 import {
   TEST_CHILD_SESSION_ID,
@@ -46,7 +47,11 @@ const REVIEWER_CONTEXT: GroupToolContext = { sessionID: TEST_SESSION_ID_B, agent
 const WORKER_CONTEXT: GroupToolContext = { sessionID: TEST_SESSION_ID_B, agent: SUBAGENT_ROLE_WORKER }
 
 /** Builds a group service over in-memory storage with a fixed clock and session families. */
-function buildService(families: Record<string, string> = {}, agents: Record<string, string> = {}) {
+function buildService(
+  families: Record<string, string> = {},
+  agents: Record<string, string> = {},
+  sessionRoles: Record<string, SubagentRole> = {},
+) {
   const { storage } = createMapStorage()
   const store = new ContextStore(storage)
   const parents: Record<string, string> = {
@@ -67,6 +72,7 @@ function buildService(families: Record<string, string> = {}, agents: Record<stri
     getParentSessionID: async (id) => parents[id],
     getSessionAgent: async (id) => sessionAgents[id],
     getSessionFamily: async (id) => families[id],
+    getSessionRole: (id) => sessionRoles[id],
     now: () => TEST_NOW,
   })
   return { service, store }
@@ -169,6 +175,16 @@ describe("group service", () => {
     await expect(
       service.reviewTask({ taskID: TEST_TODO_ID_1, verdict: "maybe" }, REVIEWER_CONTEXT),
     ).rejects.toThrow("unknown group task verdict: maybe")
+  })
+
+  test("denies task adjudication to a reviewer session marked for pr review", async () => {
+    const { service } = buildService(standardFamilies(), {}, { [TEST_SESSION_ID_B]: SUBAGENT_ROLE_PR_REVIEWER })
+    await draftStandardGroup(service)
+    await service.startGroup(BUILD_CONTEXT)
+    await service.requestFinish({ taskID: TEST_TODO_ID_1 }, BUILD_CONTEXT)
+    await expect(
+      service.reviewTask({ taskID: TEST_TODO_ID_1, verdict: VERDICT_APPROVE }, REVIEWER_CONTEXT),
+    ).rejects.toThrow(`has role '${SUBAGENT_ROLE_PR_REVIEWER}'; only a reviewer may adjudicate`)
   })
 
   test("fails without a group, saves notes, and reports status from the Context", async () => {
