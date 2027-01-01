@@ -124,6 +124,73 @@ export const GROUP_REPLAN_DECISION_CLOSE_GROUP = "close-group"
 export const GROUP_REPLAN_DECISION_DENY = "deny"
 export const GROUP_REPLAN_DECISIONS = [GROUP_REPLAN_DECISION_CLOSE_GROUP, GROUP_REPLAN_DECISION_DENY] as const
 
+/** Verified delivery states of a pr-delivery task, in lifecycle order. */
+export const DELIVERY_READY_FOR_REVIEW = "ready-for-review"
+export const DELIVERY_MERGED = "merged"
+export const DELIVERY_DEPLOYED = "deployed"
+export const DELIVERY_VERIFIED = "verified"
+export const DELIVERY_STATES = [
+  DELIVERY_READY_FOR_REVIEW,
+  DELIVERY_MERGED,
+  DELIVERY_DEPLOYED,
+  DELIVERY_VERIFIED,
+] as const
+
+/** Kinds of durable Context notes; freeform notes are the default kind. */
+export const NOTE_KIND_NOTE = "note"
+export const NOTE_KIND_OWNER_INSTRUCTION = "owner_instruction"
+export const NOTE_KIND_REQUIREMENT = "requirement"
+export const NOTE_KIND_DECISION = "decision"
+export const NOTE_KIND_BLOCKER = "blocker"
+export const NOTE_KIND_OPEN_QUESTION = "open_question"
+export const NOTE_KIND_CAVEAT = "caveat"
+export const NOTE_KIND_FAILED_APPROACH = "failed_approach"
+export const NOTE_KINDS = [
+  NOTE_KIND_NOTE,
+  NOTE_KIND_OWNER_INSTRUCTION,
+  NOTE_KIND_REQUIREMENT,
+  NOTE_KIND_DECISION,
+  NOTE_KIND_BLOCKER,
+  NOTE_KIND_OPEN_QUESTION,
+  NOTE_KIND_CAVEAT,
+  NOTE_KIND_FAILED_APPROACH,
+] as const
+
+/** Lifecycle status of a Context note; superseded notes stay stored but stop rendering. */
+export const NOTE_STATUS_ACTIVE = "active"
+export const NOTE_STATUS_SUPERSEDED = "superseded"
+export const NOTE_STATUSES = [NOTE_STATUS_ACTIVE, NOTE_STATUS_SUPERSEDED] as const
+
+/** ID prefix for Context notes and registered waits. */
+export const NOTE_ID_PREFIX = "N"
+export const WAIT_ID_PREFIX = "W"
+
+/** Conditions a registered wait can block on. */
+export const WAIT_CONDITION_SHELL = "shell"
+export const WAIT_CONDITION_CI = "ci"
+export const WAIT_CONDITION_DEPLOY = "deploy"
+export const WAIT_CONDITION_REGISTRY = "registry"
+export const WAIT_CONDITION_REVIEW = "review"
+export const WAIT_CONDITIONS = [
+  WAIT_CONDITION_SHELL,
+  WAIT_CONDITION_CI,
+  WAIT_CONDITION_DEPLOY,
+  WAIT_CONDITION_REGISTRY,
+  WAIT_CONDITION_REVIEW,
+] as const
+
+/** States of a registered wait. */
+export const WAIT_STATE_WAITING = "waiting"
+export const WAIT_STATE_COMPLETED = "completed"
+export const WAIT_STATE_FAILED = "failed"
+export const WAIT_STATE_TIMED_OUT = "timed-out"
+export const WAIT_STATES = [
+  WAIT_STATE_WAITING,
+  WAIT_STATE_COMPLETED,
+  WAIT_STATE_FAILED,
+  WAIT_STATE_TIMED_OUT,
+] as const
+
 /** Subagent roles recognized when injecting harness briefs. */
 export const SUBAGENT_ROLE_REVIEWER = "reviewer"
 export const SUBAGENT_ROLE_PR_REVIEWER = "pr-reviewer"

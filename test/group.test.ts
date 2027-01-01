@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  DELIVERY_MERGED,
   GROUP_REPLAN_DECISION_CLOSE_GROUP,
   GROUP_REPLAN_DECISION_DENY,
   GROUP_STATE_DRAFT,
@@ -293,6 +294,7 @@ describe("task delivery kinds", () => {
     )
     const merged = markGroupTaskPrMerged(locked, TEST_TODO_ID_1, {}, TEST_LATER)
     expect(merged.tasks[0]?.prMerged).toBe(true)
+    expect(merged.tasks[0]?.delivery).toBe(DELIVERY_MERGED)
     expect(merged.tasks[0]?.prRef).toBe(TEST_PR_REFERENCE)
     const verifying = requestGroupTaskFinish(merged, TEST_TODO_ID_1, TEST_LATER)
     const unmergedVerifying: TaskGroup = {

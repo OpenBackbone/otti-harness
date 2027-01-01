@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import {
+  DELIVERY_DEPLOYED,
+  DELIVERY_MERGED,
+  DELIVERY_READY_FOR_REVIEW,
   GROUP_STATE_DRAFT,
   GROUP_STATE_FINISHED,
   GROUP_STATE_LOCKED,
@@ -8,7 +11,15 @@ import {
   GROUP_TASK_STATE_CLOSED,
   GROUP_TASK_STATE_PENDING,
   GROUP_TASK_STATE_VERIFYING,
+  NOTE_KIND_BLOCKER,
+  NOTE_KIND_NOTE,
+  NOTE_KIND_OWNER_INSTRUCTION,
+  NOTE_STATUS_ACTIVE,
+  NOTE_STATUS_SUPERSEDED,
   STORAGE_KEY_CONTEXT,
+  WAIT_CONDITION_CI,
+  WAIT_STATE_COMPLETED,
+  WAIT_STATE_WAITING,
 } from "../src/constants"
 import {
   ContextStore,
@@ -20,7 +31,7 @@ import {
   type SessionContext,
 } from "../src/agents/context"
 import { addGroupTask, createTaskGroup, type GroupTask, type TaskGroup } from "../src/agents/group"
-import { buildLockedGroup, createMapStorage } from "./helpers"
+import { buildLockedGroup, buildLockedPrDeliveryGroup, createMapStorage } from "./helpers"
 import {
   TEST_CHILD_SESSION_ID,
   TEST_CONTEXT_NOTE,
@@ -31,13 +42,22 @@ import {
   TEST_GROUP_TASK_TITLE,
   TEST_GROUP_TASK_TITLE_B,
   TEST_GROUP_TITLE,
+  TEST_BRANCH_NAME,
+  TEST_CI_URL,
   TEST_LATER,
+  TEST_NOTE_ID_1,
+  TEST_NOTE_ID_2,
+  TEST_NOTE_ID_3,
   TEST_NOW,
   TEST_PR_REFERENCE,
   TEST_SESSION_ID,
   TEST_SESSION_ID_A,
+  TEST_STOP_REASON,
   TEST_TODO_ID_1,
   TEST_TODO_ID_2,
+  TEST_WAIT_ID_1,
+  TEST_WAIT_ID_2,
+  TEST_WORKTREE_PATH,
 } from "./constants"
 
 /** Builds a drafted one-task group for Context tests. */
@@ -82,6 +102,8 @@ describe("session Context", () => {
   test("creates an empty Context with no group and no notes", () => {
     expect(createSessionContext(TEST_NOW)).toEqual({
       notes: [],
+      waits: [],
+      allocations: [],
       createdAt: TEST_NOW,
       updatedAt: TEST_NOW,
     })
@@ -90,7 +112,9 @@ describe("session Context", () => {
   test("appends a trimmed note without mutating the prior Context", () => {
     const initial = createSessionContext(TEST_NOW)
     const noted = appendContextNote(initial, `  ${TEST_CONTEXT_NOTE}  `, TEST_LATER)
-    expect(noted.notes).toEqual([{ at: TEST_LATER, text: TEST_CONTEXT_NOTE }])
+    expect(noted.notes).toEqual([
+      { at: TEST_LATER, text: TEST_CONTEXT_NOTE, id: TEST_NOTE_ID_1, kind: NOTE_KIND_NOTE, status: NOTE_STATUS_ACTIVE },
+    ])
     expect(noted.updatedAt).toBe(TEST_LATER)
     expect(initial.notes).toEqual([])
     const mutableNotes = noted as unknown as { notes: unknown[] }
@@ -102,6 +126,151 @@ describe("session Context", () => {
     expect(() => appendContextNote(createSessionContext(TEST_NOW), " ", TEST_LATER)).toThrow(
       "note must not be empty",
     )
+  })
+
+  test("reads legacy freeform notes and worktreePath as typed defaults with one allocation", () => {
+    const parsed = parseSessionContext({
+      notes: [
+        { at: TEST_NOW, text: TEST_CONTEXT_NOTE },
+        { at: TEST_LATER, text: TEST_CONTEXT_NOTE },
+      ],
+      worktreePath: TEST_WORKTREE_PATH,
+      createdAt: TEST_NOW,
+      updatedAt: TEST_LATER,
+    })
+    expect(parsed.notes.map((note) => note.id)).toEqual([TEST_NOTE_ID_1, TEST_NOTE_ID_2])
+    expect(parsed.notes.map((note) => note.kind)).toEqual([NOTE_KIND_NOTE, NOTE_KIND_NOTE])
+    expect(parsed.notes.map((note) => note.status)).toEqual([NOTE_STATUS_ACTIVE, NOTE_STATUS_ACTIVE])
+    expect(parsed.allocations).toEqual([{ path: TEST_WORKTREE_PATH, allocatedAt: TEST_NOW }])
+    expect(parsed.waits).toEqual([])
+    expect(appendContextNote(parsed, TEST_CONTEXT_NOTE, TEST_LATER).notes[2]?.id).toBe(TEST_NOTE_ID_3)
+  })
+
+  test("round-trips the full state vocabulary through parse and save", () => {
+    const stored = {
+      notes: [
+        { at: TEST_NOW, text: TEST_CONTEXT_NOTE, id: TEST_NOTE_ID_1, kind: NOTE_KIND_OWNER_INSTRUCTION, status: NOTE_STATUS_SUPERSEDED },
+        {
+          at: TEST_LATER,
+          text: TEST_CONTEXT_NOTE,
+          id: TEST_NOTE_ID_2,
+          kind: NOTE_KIND_BLOCKER,
+          status: NOTE_STATUS_ACTIVE,
+          supersedes: TEST_NOTE_ID_1,
+        },
+      ],
+      waits: [
+        {
+          id: TEST_WAIT_ID_1,
+          condition: WAIT_CONDITION_CI,
+          state: WAIT_STATE_COMPLETED,
+          requestedAt: TEST_NOW,
+          href: TEST_CI_URL,
+          completedAt: TEST_LATER,
+        },
+        { id: TEST_WAIT_ID_2, condition: WAIT_CONDITION_CI, state: WAIT_STATE_WAITING, requestedAt: TEST_NOW },
+      ],
+      allocations: [{ path: TEST_WORKTREE_PATH, allocatedAt: TEST_NOW, branch: TEST_BRANCH_NAME }],
+      worktreePath: TEST_WORKTREE_PATH,
+      group: storedGroup(
+        [
+          storedGroupTask({
+            kind: GROUP_TASK_KIND_PR_DELIVERY,
+            prRef: TEST_PR_REFERENCE,
+            prMerged: true,
+            delivery: DELIVERY_MERGED,
+          }),
+        ],
+        GROUP_STATE_LOCKED,
+      ),
+      createdAt: TEST_NOW,
+      updatedAt: TEST_LATER,
+    }
+    stored.group.stopRequest = { reason: TEST_STOP_REASON, requestedAt: TEST_LATER }
+    const parsed = parseSessionContext(stored)
+    expect(parsed.group?.stopRequest).toEqual({ reason: TEST_STOP_REASON, requestedAt: TEST_LATER })
+    expect(parsed.group?.tasks[0]?.delivery).toBe(DELIVERY_MERGED)
+    expect(parsed.waits[0]).toEqual({
+      id: TEST_WAIT_ID_1,
+      condition: WAIT_CONDITION_CI,
+      state: WAIT_STATE_COMPLETED,
+      requestedAt: TEST_NOW,
+      href: TEST_CI_URL,
+      completedAt: TEST_LATER,
+    })
+    expect(parsed.allocations[0]).toEqual({
+      path: TEST_WORKTREE_PATH,
+      allocatedAt: TEST_NOW,
+      branch: TEST_BRANCH_NAME,
+    })
+    expect(parseSessionContext(JSON.parse(JSON.stringify(parsed)) as unknown)).toEqual(parsed)
+  })
+
+  test("rejects malformed vocabulary in stored records", () => {
+    const base = { createdAt: TEST_NOW, updatedAt: TEST_NOW }
+    expect(() =>
+      parseSessionContext({ ...base, notes: [{ at: TEST_NOW, text: TEST_CONTEXT_NOTE, kind: "magic" }] }),
+    ).toThrow("notes[0].kind")
+    expect(() =>
+      parseSessionContext({ ...base, notes: [{ at: TEST_NOW, text: TEST_CONTEXT_NOTE, status: "magic" }] }),
+    ).toThrow("notes[0].status")
+    expect(() =>
+      parseSessionContext({
+        ...base,
+        notes: [
+          { at: TEST_NOW, text: TEST_CONTEXT_NOTE, id: TEST_NOTE_ID_1 },
+          { at: TEST_NOW, text: TEST_CONTEXT_NOTE, id: TEST_NOTE_ID_1 },
+        ],
+      }),
+    ).toThrow("duplicates an earlier note")
+    expect(() =>
+      parseSessionContext({
+        ...base,
+        waits: [{ id: TEST_WAIT_ID_1, condition: "magic", state: WAIT_STATE_WAITING, requestedAt: TEST_NOW }],
+      }),
+    ).toThrow("waits[0].condition")
+    expect(() =>
+      parseSessionContext(storedContextWithGroup(storedGroup([storedGroupTask({ delivery: "magic" })]))),
+    ).toThrow("group.tasks[0].delivery")
+    expect(() =>
+      parseSessionContext(
+        storedContextWithGroup(
+          storedGroup([storedGroupTask({ delivery: DELIVERY_READY_FOR_REVIEW })], GROUP_STATE_LOCKED),
+        ),
+      ),
+    ).toThrow("cannot record a delivery state")
+    expect(() =>
+      parseSessionContext(
+        storedContextWithGroup(
+          storedGroup(
+            [storedGroupTask({ kind: GROUP_TASK_KIND_PR_DELIVERY, prMerged: true, delivery: DELIVERY_DEPLOYED })],
+            GROUP_STATE_LOCKED,
+          ),
+        ),
+      ),
+    ).not.toThrow()
+    const draftWithStop = storedGroup([storedGroupTask()])
+    draftWithStop.stopRequest = { reason: TEST_STOP_REASON, requestedAt: TEST_NOW }
+    expect(() => parseSessionContext(storedContextWithGroup(draftWithStop))).toThrow(
+      "stop request is only valid on a locked group",
+    )
+  })
+
+  test("refuses delivery regression and stop request rewrites in successor snapshots", () => {
+    const locked = buildLockedPrDeliveryGroup(TEST_PR_REFERENCE)
+    const deployedTask: GroupTask = { ...locked.tasks[0]!, prMerged: true, delivery: DELIVERY_DEPLOYED }
+    const deployed: TaskGroup = { ...locked, tasks: locked.tasks.map((task) => (task.id === deployedTask.id ? deployedTask : task)) }
+    const context = applyContextGroup(createSessionContext(TEST_NOW), deployed, TEST_NOW)
+    const regressed: TaskGroup = {
+      ...deployed,
+      tasks: deployed.tasks.map((task) => (task.id === deployedTask.id ? { ...task, delivery: DELIVERY_MERGED } : task)),
+    }
+    expect(() => applyContextGroup(context, regressed, TEST_LATER)).toThrow("delivery cannot regress")
+    const stopped: TaskGroup = { ...locked, stopRequest: { reason: TEST_STOP_REASON, requestedAt: TEST_NOW } }
+    const stoppedContext = applyContextGroup(createSessionContext(TEST_NOW), stopped, TEST_NOW)
+    expect(() =>
+      applyContextGroup(stoppedContext, { ...stopped, stopRequest: { reason: TEST_CONTEXT_NOTE, requestedAt: TEST_NOW } }, TEST_LATER),
+    ).toThrow("recorded stop request cannot change")
   })
 
   test("appending a note does not alias the prior group snapshot", () => {
