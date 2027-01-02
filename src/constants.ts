@@ -4,106 +4,11 @@ import { join } from "node:path"
 export const PLUGIN_ID = "otti-harness"
 export const LOG_PREFIX = `${PLUGIN_ID}:`
 
-/** Namespace of the task workflow tools: effective tool IDs are `otti_<name>`. */
-export const TOOL_NAMESPACE = "otti"
-/** Storage key prefix under which per-session Context records are stored. */
-export const STORAGE_KEY_CONTEXT = `${PLUGIN_ID}.context`
-/** Description of the otti-agents tool namespace shown to the model. */
-export const NOTE_TOOL_NAMESPACE_DESCRIPTION = "otti-agents per-session notes over the plugin Context"
-export const TOOL_NAMES = {
-  noteAdd: "note_add",
-  noteList: "note_list",
-  noteSupersede: "note_supersede",
-  todoAdd: "todo_add",
-  todoList: "todo_list",
-  todoSet: "todo_set",
-} as const
-
-/** Returns the effective tool ID the model sees, e.g. `otti_task_start`. */
-export function fullToolName(name: string): string {
-  return `${TOOL_NAMESPACE}_${name}`
-}
-
-/** First-class session todo statuses and ID prefix. */
-export const TODO_STATUS_PENDING = "pending"
-export const TODO_STATUS_IN_PROGRESS = "in_progress"
-export const TODO_STATUS_DONE = "done"
-export const TODO_STATUS_BLOCKED = "blocked"
-export const TODO_STATUSES = [TODO_STATUS_PENDING, TODO_STATUS_IN_PROGRESS, TODO_STATUS_DONE, TODO_STATUS_BLOCKED] as const
-export const TODO_ID_PREFIX = "T"
-
-/** Kinds of durable Context notes; freeform notes are the default kind. */
-export const NOTE_KIND_NOTE = "note"
-export const NOTE_KIND_OWNER_INSTRUCTION = "owner_instruction"
-export const NOTE_KIND_REQUIREMENT = "requirement"
-export const NOTE_KIND_DECISION = "decision"
-export const NOTE_KIND_BLOCKER = "blocker"
-export const NOTE_KIND_OPEN_QUESTION = "open_question"
-export const NOTE_KIND_CAVEAT = "caveat"
-export const NOTE_KIND_FAILED_APPROACH = "failed_approach"
-export const NOTE_KINDS = [
-  NOTE_KIND_NOTE,
-  NOTE_KIND_OWNER_INSTRUCTION,
-  NOTE_KIND_REQUIREMENT,
-  NOTE_KIND_DECISION,
-  NOTE_KIND_BLOCKER,
-  NOTE_KIND_OPEN_QUESTION,
-  NOTE_KIND_CAVEAT,
-  NOTE_KIND_FAILED_APPROACH,
-] as const
-
-/** Lifecycle status of a Context note; superseded notes stay stored but stop rendering. */
-export const NOTE_STATUS_ACTIVE = "active"
-export const NOTE_STATUS_SUPERSEDED = "superseded"
-export const NOTE_STATUSES = [NOTE_STATUS_ACTIVE, NOTE_STATUS_SUPERSEDED] as const
-
-/** ID prefix for Context notes and registered waits. */
-export const NOTE_ID_PREFIX = "N"
-
-/** Subagent roles recognized when injecting harness briefs. */
-export const SUBAGENT_ROLE_REVIEWER = "reviewer"
-export const SUBAGENT_ROLE_WORKER = "worker"
-export const SUBAGENT_ROLE_ERRAND_RUNNER = "errand-runner"
-/** Agent mode the plugin assigns to configured subagent roles. */
-export const SUBAGENT_MODE = "subagent"
-/** Permission action denied to read-only subagent roles. */
-export const PERMISSION_ACTION_EDIT = "edit"
-/** Permission effect denying an action. */
-export const PERMISSION_EFFECT_DENY = "deny"
-/** Resource pattern matching every resource in a permission rule. */
-export const PERMISSION_RESOURCE_ALL = "*"
-/** Session hook fired before a prompt runs; briefs are synced there. */
-export const SESSION_PROMPT_HOOK = "prompt"
-/** Session hook fired on compaction; the deterministic summary is rendered there. */
-export const SESSION_COMPACTION_HOOK = "compaction"
-/** Bullet prefix for rendered Context lists. */
-export const LIST_BULLET_PREFIX = "-"
-/** Heading of the deterministic compaction summary. */
-export const CONTEXT_TRUNCATION_HEADING = "Deterministic session-context compaction (harness-generated; no model summary)."
-/** Closing line of the deterministic compaction summary. */
-export const CONTEXT_RESUME_LINE = "Resume from this state; reread the Context after compaction."
-/** Key of the plugin-managed session instruction entry carrying briefs. */
-export const AGENTS_INSTRUCTION_ENTRY_KEY = `${PLUGIN_ID}.agents`
-/** Bundled behaviour-guidelines asset injected into every session. */
-export const BEHAVIOUR_GUIDELINES_RELATIVE_PATH = "src/agents/prompts/behaviour-guidelines.md"
-/** Heading above the behaviour-guidelines section of the injected instruction. */
-export const BEHAVIOUR_GUIDELINES_HEADING = "## Behaviour guidelines"
-/** Heading above the coding-guidelines section of the injected instruction. */
-export const CODING_GUIDELINES_HEADING = "## Coding guidelines"
-
 export const GITHUB_HOSTNAME = "github.com"
 
-export const NOTE_SEPARATOR = "\n\n"
-export const FIRST_REPEAT_COUNT = 2
 export const LINE_SEPARATOR = "\n"
 export const HOME_DIRECTORY_PREFIX = "~/"
 
-export const CODING_RULES_PROMPT_RELATIVE_PATH = "src/task/prompts/coding-rules.md"
-export const CODING_RULES_RUST_RELATIVE_PATH = "src/task/prompts/rust.md"
-/** Brief for the reviewer role, which posts the Auto-Review verdict on the pull request itself. */
-export const REVIEWER_BRIEF_RELATIVE_PATH = "src/task/prompts/reviewer.md"
-export const WORKER_BRIEF_RELATIVE_PATH = "src/task/prompts/worker.md"
-export const ERRAND_RUNNER_BRIEF_RELATIVE_PATH = "src/task/prompts/errand-runner.md"
 export const FILE_ENCODING = "utf8"
 
 /** Command binary names used for missing-binary errors. */

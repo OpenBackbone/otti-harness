@@ -6,34 +6,15 @@ import {
   DEFAULT_IDENTITY_REGISTRY_PATH,
   DEFAULT_IDENTITY_WORKSPACE_LAYOUT_PATH,
   LOG_PREFIX,
-  FIRST_REPEAT_COUNT,
   HOME_DIRECTORY_PREFIX,
 } from "./constants"
 import type { PluginContext } from "./plugin-root"
-
-/** Per-subagent overrides the otti-agents plugin applies to a pre-declared agent of the same name. */
-export interface SubagentOptions {
-  /** Model reference ("providerID/modelID") assigned to the agent; omit to keep the declared model. */
-  model?: string
-  /** Model variant assigned together with `model`; omit to keep the declared variant. */
-  variant?: string
-  /** System prompt text replacing the bundled role brief; omit to use the bundled brief. */
-  system?: string
-}
-
-/** otti-agents subagent overrides keyed by role or agent name (worker, errand-runner, reviewer). */
-export type SubagentsOptions = Record<string, SubagentOptions>
 
 export interface IdentityOptions {
   enabled: boolean
   registryPath: string
   workspaceLayoutPath: string
   ingressRoutesPath: string
-}
-
-/** Options owned by the otti-agents plugin. */
-export interface AgentsOptions {
-  subagents: SubagentsOptions
 }
 
 /** Options owned by the otti-identity plugin. */
@@ -133,55 +114,6 @@ function parseIdentityOptions(raw: unknown): IdentityOptions {
   return parsed
 }
 
-/** Validates one subagent override record; unknown keys are rejected. */
-function parseSubagentOptions(raw: unknown, field: string): SubagentOptions {
-  const record = readRecord(raw, field)
-  const parsed: SubagentOptions = {}
-  if (record.model !== undefined) {
-    parsed.model = readString(record.model, `${field}.model`, "")
-    if (!/^[^/]+\/.+$/.test(parsed.model)) {
-      throw new InvalidOptionsError(`${field}.model must be providerID/modelID`)
-    }
-  }
-  if (record.variant !== undefined) {
-    parsed.variant = readString(record.variant, `${field}.variant`, "")
-    if (parsed.model === undefined) {
-      throw new InvalidOptionsError(`${field}.variant requires ${field}.model`)
-    }
-  }
-  if (record.system !== undefined) parsed.system = readString(record.system, `${field}.system`, "")
-  rejectUnknownOptionKeys(record, parsed as Record<string, unknown>, field)
-  return parsed
-}
-
-/** Validates the subagents map; agent names are caller keys subject to safe-key validation. */
-function parseSubagentsOptions(raw: unknown): SubagentsOptions {
-  const record = readRecord(raw, "subagents")
-  const result: SubagentsOptions = {}
-  for (const [name, value] of Object.entries(record)) {
-    if (!isSafeRecordKey(name)) {
-      throw new InvalidOptionsError(`subagents contains an invalid key: ${name}`)
-    }
-    Object.defineProperty(result, name, {
-      value: parseSubagentOptions(value, `subagents.${name}`),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    })
-  }
-  return result
-}
-
-/** Validates the otti-agents plugin options and fills every default. */
-export function parseAgentsOptions(raw: unknown): AgentsOptions {
-  const options = readRecord(raw, "options")
-  const parsed = {
-    subagents: parseSubagentsOptions(options.subagents),
-  }
-  rejectUnknownOptionKeys(options, parsed, "options")
-  return parsed
-}
-
 /** Validates the otti-identity plugin options and fills every default. */
 export function parseIdentityPluginOptions(raw: unknown): IdentityPluginOptions {
   const options = readRecord(raw, "options")
@@ -203,11 +135,6 @@ function loadOptions<T>(ctx: PluginContext, parse: (raw: unknown) => T): T | und
     }
     throw error
   }
-}
-
-/** Parses otti-agents options, warning and disabling the plugin on invalid input. */
-export function loadAgentsOptions(ctx: PluginContext): AgentsOptions | undefined {
-  return loadOptions(ctx, parseAgentsOptions)
 }
 
 /** Parses otti-identity options, warning and disabling the plugin on invalid input. */
