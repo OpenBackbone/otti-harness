@@ -11,6 +11,7 @@ import {
   REVIEW_FAILED_MESSAGE,
   REVIEW_INVALID_SESSION_PREFIX,
   REVIEW_MISSING_REPLY_MESSAGE,
+  REVIEW_SESSION_PARENT_MISSING_DETAIL,
   REVIEW_TOOL_TRANSFORM_MISSING_MESSAGE,
 } from "../src/constants"
 import reviewerPlugin from "../src/reviewer/index"
@@ -18,6 +19,11 @@ import {
   TEMPORARY_DIRECTORY_PREFIX,
   TEST_CODING_RULES_PRIMARY,
   TEST_CODING_RULES_SECONDARY,
+  TEST_MESSAGE_ID_ERROR,
+  TEST_MESSAGE_ID_NEW,
+  TEST_MESSAGE_ID_OLD,
+  TEST_MESSAGE_ID_REPLY,
+  TEST_MESSAGE_ID_USER,
   TEST_OTHER_AGENT_ID,
   TEST_OTHER_PARENT_SESSION_ID,
   TEST_PARENT_SESSION_ID,
@@ -131,8 +137,8 @@ describe("otti-reviewer entrypoint", () => {
       },
       createdSessionID: TEST_REVIEW_SESSION_ID,
       sessionMessages: [
-        { id: "msg_user", type: "user", content: [{ type: "text", text: "ignored" }] },
-        createAssistantTextMessage("msg_reply", TEST_REVIEW_REPLY),
+        { id: TEST_MESSAGE_ID_USER, type: "user", content: [{ type: "text", text: "ignored" }] },
+        createAssistantTextMessage(TEST_MESSAGE_ID_REPLY, TEST_REVIEW_REPLY),
       ],
     })
     await reviewerPlugin.setup(fake.context as never)
@@ -172,8 +178,8 @@ describe("otti-reviewer entrypoint", () => {
 
   test("requestReview validates and reuses sessionID for re-review", async () => {
     const rules = createRulesFiles()
-    const prior = createAssistantTextMessage("msg_old", TEST_STALE_APPROVE_REPLY)
-    const fresh = createAssistantTextMessage("msg_new", TEST_REVIEW_REPLY)
+    const prior = createAssistantTextMessage(TEST_MESSAGE_ID_OLD, TEST_STALE_APPROVE_REPLY)
+    const fresh = createAssistantTextMessage(TEST_MESSAGE_ID_NEW, TEST_REVIEW_REPLY)
     const fake = createFakeContext({
       rawOptions: { reviewer: { codingRules: [rules.primary] } },
       sessionRecord: {
@@ -229,12 +235,15 @@ describe("otti-reviewer entrypoint", () => {
         sessionID: TEST_PARENT_SESSION_ID,
       }),
     ).rejects.toThrow(REVIEW_INVALID_SESSION_PREFIX)
+    await expect(
+      wrongParent.tools[0]!.execute(buildRequest({ sessionID: TEST_REVIEW_SESSION_ID }), {}),
+    ).rejects.toThrow(REVIEW_SESSION_PARENT_MISSING_DETAIL)
   })
 
   test("requestReview does not return a stale approval when the new turn has no text", async () => {
     const rules = createRulesFiles()
-    const prior = createAssistantTextMessage("msg_old", TEST_STALE_APPROVE_REPLY)
-    const emptyNew = createAssistantTextMessage("msg_new", "")
+    const prior = createAssistantTextMessage(TEST_MESSAGE_ID_OLD, TEST_STALE_APPROVE_REPLY)
+    const emptyNew = createAssistantTextMessage(TEST_MESSAGE_ID_NEW, "")
     const fake = createFakeContext({
       rawOptions: { reviewer: { codingRules: [rules.primary] } },
       sessionRecord: {
@@ -243,7 +252,7 @@ describe("otti-reviewer entrypoint", () => {
         parentID: TEST_PARENT_SESSION_ID,
       },
       sessionMessages: [prior],
-      sessionMessagesAfterPrompt: [prior, { id: "msg_user_2", type: "user", content: [] }, emptyNew],
+      sessionMessagesAfterPrompt: [prior, { id: TEST_MESSAGE_ID_USER, type: "user", content: [] }, emptyNew],
     })
     await reviewerPlugin.setup(fake.context as never)
 
@@ -259,20 +268,20 @@ describe("otti-reviewer entrypoint", () => {
     const errored = createFakeContext({
       rawOptions: { reviewer: { codingRules: [rules.primary] } },
       sessionMessages: [
-        { id: "msg_err", type: "assistant", error: { message: TEST_REVIEW_ERROR_MESSAGE }, content: [] },
+        { id: TEST_MESSAGE_ID_ERROR, type: "assistant", error: { message: TEST_REVIEW_ERROR_MESSAGE }, content: [] },
       ],
     })
     await reviewerPlugin.setup(errored.context as never)
-    await expect(errored.tools[0]!.execute(buildRequest())).rejects.toThrow(
+    await expect(errored.tools[0]!.execute(buildRequest(), {})).rejects.toThrow(
       `${REVIEW_FAILED_MESSAGE}: ${TEST_REVIEW_ERROR_MESSAGE}`,
     )
 
     const missing = createFakeContext({
       rawOptions: { reviewer: { codingRules: [rules.primary] } },
-      sessionMessages: [{ id: "msg_u", type: "user", content: [] }],
+      sessionMessages: [{ id: TEST_MESSAGE_ID_USER, type: "user", content: [] }],
     })
     await reviewerPlugin.setup(missing.context as never)
-    await expect(missing.tools[0]!.execute(buildRequest())).rejects.toThrow(REVIEW_MISSING_REPLY_MESSAGE)
+    await expect(missing.tools[0]!.execute(buildRequest(), {})).rejects.toThrow(REVIEW_MISSING_REPLY_MESSAGE)
   })
 
   test("stays inactive when options are invalid", async () => {

@@ -20,9 +20,12 @@ import {
   REVIEW_OUT_OF_SCOPE_DESCRIPTION,
   REVIEW_OUT_OF_SCOPE_KEY,
   REVIEW_OUT_OF_SCOPE_LABEL,
+  REVIEW_SESSION_AGENT_MISMATCH_DETAIL,
   REVIEW_SESSION_ID_DESCRIPTION,
   REVIEW_SESSION_ID_KEY,
   REVIEW_SESSION_ID_LABEL,
+  REVIEW_SESSION_PARENT_MISMATCH_DETAIL,
+  REVIEW_SESSION_PARENT_MISSING_DETAIL,
   REVIEW_TARGET_DESCRIPTION,
   REVIEW_TARGET_KEY,
   REVIEW_TARGET_LABEL,
@@ -30,6 +33,8 @@ import {
   REVIEW_WORKTREE_DESCRIPTION,
   REVIEW_WORKTREE_KEY,
   REVIEW_WORKTREE_LABEL,
+  SCHEMA_OBJECT_TYPE,
+  SCHEMA_STRING_TYPE,
   TEXT_CONTENT_TYPE,
 } from "../constants"
 import { HarnessError } from "../errors"
@@ -97,12 +102,17 @@ async function validateReusedSession(
   sessionID: string,
   parentSessionID: string | undefined,
 ): Promise<string> {
+  if (!parentSessionID) {
+    throw new HarnessError(`${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: ${REVIEW_SESSION_PARENT_MISSING_DETAIL}`)
+  }
   const session = await ctx.session.get({ sessionID })
   if (session.agent !== config.agentId) {
-    throw new HarnessError(`${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: agent is not ${config.agentId}`)
+    throw new HarnessError(
+      `${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: ${REVIEW_SESSION_AGENT_MISMATCH_DETAIL} ${config.agentId}`,
+    )
   }
-  if (parentSessionID && session.parentID !== parentSessionID) {
-    throw new HarnessError(`${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: parent session does not match`)
+  if (session.parentID !== parentSessionID) {
+    throw new HarnessError(`${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: ${REVIEW_SESSION_PARENT_MISMATCH_DETAIL}`)
   }
   return session.id
 }
@@ -140,31 +150,31 @@ export function createRequestReviewTool(ctx: PluginContext, config: ReviewerConf
     name: REQUEST_REVIEW_TOOL,
     description: REQUEST_REVIEW_TOOL_DESCRIPTION,
     input: {
-      type: "object" as const,
+      type: SCHEMA_OBJECT_TYPE,
       properties: {
-        [REVIEW_TARGET_KEY]: { type: "string" as const, description: REVIEW_TARGET_DESCRIPTION },
-        [REVIEW_WORKTREE_KEY]: { type: "string" as const, description: REVIEW_WORKTREE_DESCRIPTION },
-        [REVIEW_GOAL_KEY]: { type: "string" as const, description: REVIEW_GOAL_DESCRIPTION },
-        [REVIEW_OUT_OF_SCOPE_KEY]: { type: "string" as const, description: REVIEW_OUT_OF_SCOPE_DESCRIPTION },
-        [REVIEW_NOTES_KEY]: { type: "string" as const, description: REVIEW_NOTES_DESCRIPTION },
-        [REVIEW_SESSION_ID_KEY]: { type: "string" as const, description: REVIEW_SESSION_ID_DESCRIPTION },
+        [REVIEW_TARGET_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_TARGET_DESCRIPTION },
+        [REVIEW_WORKTREE_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_WORKTREE_DESCRIPTION },
+        [REVIEW_GOAL_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_GOAL_DESCRIPTION },
+        [REVIEW_OUT_OF_SCOPE_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_OUT_OF_SCOPE_DESCRIPTION },
+        [REVIEW_NOTES_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_NOTES_DESCRIPTION },
+        [REVIEW_SESSION_ID_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_SESSION_ID_DESCRIPTION },
       },
       required: [REVIEW_TARGET_KEY, REVIEW_WORKTREE_KEY, REVIEW_GOAL_KEY],
       additionalProperties: false,
     },
     output: {
-      type: "object" as const,
+      type: SCHEMA_OBJECT_TYPE,
       properties: {
-        [REVIEW_SESSION_ID_KEY]: { type: "string" as const, description: REVIEW_OUTPUT_SESSION_ID_DESCRIPTION },
-        [REVIEW_OUTPUT_KEY]: { type: "string" as const, description: REVIEW_OUTPUT_TEXT_DESCRIPTION },
+        [REVIEW_SESSION_ID_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_OUTPUT_SESSION_ID_DESCRIPTION },
+        [REVIEW_OUTPUT_KEY]: { type: SCHEMA_STRING_TYPE, description: REVIEW_OUTPUT_TEXT_DESCRIPTION },
       },
       required: [REVIEW_SESSION_ID_KEY, REVIEW_OUTPUT_KEY],
       additionalProperties: false,
     },
     options: { codemode: true },
-    execute: async (input: unknown, context?: { sessionID?: string }) => {
+    execute: async (input: unknown, context: { sessionID?: string }) => {
       const request = input as RequestReviewInput
-      const { sessionID, seenMessageIDs } = await resolveReviewSessionId(ctx, config, request, context?.sessionID)
+      const { sessionID, seenMessageIDs } = await resolveReviewSessionId(ctx, config, request, context.sessionID)
       await ctx.session.prompt({ sessionID, text: buildReviewPrompt(request) })
       await ctx.session.wait({ sessionID })
       const messages = await ctx.session.context({ sessionID })

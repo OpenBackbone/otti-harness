@@ -134,6 +134,10 @@ export const REVIEW_NOTES_LABEL = "Notes:"
 export const REVIEW_SESSION_ID_LABEL = "sessionID:"
 export const REVIEWER_SESSION_TITLE_PREFIX = "Review:"
 
+/** JSON Schema primitive type names used in tool input and output schemas. */
+export const SCHEMA_OBJECT_TYPE = "object" as const
+export const SCHEMA_STRING_TYPE = "string" as const
+
 /** Message kinds and separators checked when reading the final assistant reply. */
 export const ASSISTANT_MESSAGE_TYPE = "assistant"
 export const TEXT_CONTENT_TYPE = "text"
@@ -143,3 +147,6 @@ export const REVIEW_MISSING_REPLY_MESSAGE = "reviewer session finished without a
 export const REVIEW_FAILED_MESSAGE = "reviewer session failed"
 export const REVIEW_TOOL_TRANSFORM_MISSING_MESSAGE = "cannot register requestReview: tool.transform is unavailable"
 export const REVIEW_INVALID_SESSION_PREFIX = "cannot reuse reviewer session"
+export const REVIEW_SESSION_AGENT_MISMATCH_DETAIL = "agent is not"
+export const REVIEW_SESSION_PARENT_MISSING_DETAIL = "calling sessionID is required"
+export const REVIEW_SESSION_PARENT_MISMATCH_DETAIL = "parent session does not match"
