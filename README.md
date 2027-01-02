@@ -93,12 +93,14 @@ Notes and todos are session-local: no ancestor resolution, no group state.
 
 ## otti-identity
 
-When `identity.enabled` is true and both the registry file and its sibling
-wrapper directory exist, the plugin puts the wrapper directory first on the
-shell `PATH` and exports the registry path, workspace root, wrapper bin
-directory, and configured workspace paths — under both `OTTI_HARNESS_ROOT`
-and `OTTI_IDENTITY_ROOT` (plugin package root) so wrapper scripts written
-against either name keep working.
+When `identity.enabled` is true, the plugin registers the bundled `git`
+identity skill from `src/identity/skills/git/` (its `SKILL.md` with the
+`gitea.md` and `github.md` host guides). When the registry file and its
+sibling wrapper directory also exist, the plugin puts the wrapper directory
+first on the shell `PATH` and exports the registry path, workspace root,
+wrapper bin directory, and configured workspace paths — under both
+`OTTI_HARNESS_ROOT` and `OTTI_IDENTITY_ROOT` (plugin package root) so wrapper
+scripts written against either name keep working.
 
 The wrappers (`git`, `gh`, `gt`) resolve the checkout's selected identity for
 the effective directory (`git -C`/`--git-dir` aware), inject the commit author

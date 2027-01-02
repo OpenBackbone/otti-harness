@@ -6,6 +6,7 @@ import { expandHomeDirectory, type IdentityPluginOptions } from "../options"
 import type { PluginContext } from "../plugin-root"
 import { getWrapperDirectory } from "./config"
 import { splitBinDirectoryList } from "./git"
+import { registerIdentitySkills } from "./skills"
 import {
   applyIdentityShellEnvironment,
   createIdentityCommandEnvironment,
@@ -26,6 +27,7 @@ export async function registerIdentity(
   pluginRoot: string,
 ): Promise<Record<string, string> | undefined> {
   if (!options.identity.enabled) return undefined
+  await registerIdentitySkills(ctx, pluginRoot)
   const workspace = getIdentityWorkspaceRoot(ctx.location.directory, options.identity.registryPath)
   const registryPath = resolve(workspace, expandHomeDirectory(options.identity.registryPath))
   const bin = getWrapperDirectory(registryPath)

@@ -46,6 +46,8 @@ derived as its sibling, not an option.
 - `identities.yaml` — hosts, checkouts, identities, uses and providers.
 - `bin/` — the `agent-identity`, `git`, `gh` and `gt` wrapper entry points.
 - `src/identity/` — resolver, providers, CLI and wrapper exec (this directory).
+- `src/identity/skills/git/` — the bundled `git` identity skill and its
+  `gitea.md` and `github.md` host guides, registered by the plugin.
 - `src/identity/runtime.ts` — the plugin hook that injects `PATH` and
   environment values; shared names and defaults live in `src/constants.ts`.
 - `test/identity.test.ts` and `test/fixtures/identity/` — tests and fixtures.
