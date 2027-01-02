@@ -56,16 +56,18 @@ options make only that plugin log a warning and stay inactive.
 
 ### Subagents and briefs
 
-Agents named `worker`, `errand-runner`, and `pr-reviewer` are configured as
-subagents when defined in user config (the plugin API cannot create agents).
-The read-only roles (`errand-runner`, `pr-reviewer`) also get an edit-deny
-permission. On every prompt, each session's plugin-managed instruction entry
-is synced:
+Subagents are declared in OpenCode's `agents` config. Agents named `worker`,
+`errand-runner` (or `errand`), and `reviewer` (or `reviewer-*`,
+`pr-reviewer`) are configured as subagents; the read-only roles
+(`errand-runner`, `reviewer`) also get an edit-deny permission. The
+`subagents` plugin option applies model, variant, and system-brief overrides
+to those declared agents; the plugin does not create agents. On every prompt,
+each session's plugin-managed instruction entry is synced:
 
 - subagent sessions (those with a parent session) get their role brief —
   worker: one briefed subtask, stub-only rule, no scope shrinking;
   errand-runner: read-only errand with distilled evidence output;
-  pr-reviewer: cross-family PR review posting an `Auto-Review:` verdict;
+  reviewer: cross-family PR review posting an `Auto-Review:` verdict;
 - every session gets the bundled behaviour guidelines
   (`src/agents/prompts/behaviour-guidelines.md`) and coding rules
   (`src/task/prompts/coding-rules.md` plus its Rust annex, always together).
@@ -123,10 +125,10 @@ expands to the home directory.
 
 ### otti-agents options
 
-`otti-agents` accepts only the `subagents` map (agent name to optional
-`model`/`variant`/`system` entries, validated but not applied); subagent
-roles are configured by agent name (`worker`, `errand-runner`,
-`pr-reviewer`).
+`otti-agents` accepts only the `subagents` map (role or agent name to
+optional `model`/`variant`/`system` entries). `model` is `providerID/modelID`;
+`variant` requires `model`; `system` replaces the bundled role brief.
+Subagent agents themselves are declared in OpenCode's `agents` config.
 
 ## Scope
 

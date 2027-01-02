@@ -87,7 +87,7 @@ export interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
   locationDirectory?: string
   sessions?: Record<string, { agent?: string; parentID?: string }>
-  agents?: Array<{ id: string; name?: string; mode?: string; permissions?: Array<Record<string, string>> }>
+  agents?: Array<{ id: string; name?: string; mode?: string; model?: unknown; permissions?: Array<Record<string, string>> }>
 }
 
 export function createFakeContext(input: FakeContextOptions = {}) {

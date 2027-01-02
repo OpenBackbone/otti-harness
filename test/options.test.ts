@@ -26,13 +26,13 @@ describe("plugin options", () => {
       subagents: {
         worker: { model: "opencode-go/muse-ember-1.1", variant: "high" },
         "errand-runner": {},
-        "pr-reviewer": { system: "Review one PR." },
+        reviewer: { system: "Review one PR." },
       },
     })
     expect(options.subagents).toEqual({
       worker: { model: "opencode-go/muse-ember-1.1", variant: "high" },
       "errand-runner": {},
-      "pr-reviewer": { system: "Review one PR." },
+      reviewer: { system: "Review one PR." },
     })
     expect(parseIdentityPluginOptions({ identity: TEST_CUSTOM_IDENTITY_OPTIONS }).identity).toEqual(
       TEST_CUSTOM_IDENTITY_OPTIONS,
@@ -58,6 +58,8 @@ describe("plugin options", () => {
       { subagents: { worker: "x" } },
       { subagents: { worker: { model: "" } } },
       { subagents: { worker: { model: 42 } } },
+      { subagents: { worker: { model: "missing-provider" } } },
+      { subagents: { worker: { variant: "high" } } },
       { subagents: { worker: { modle: "p/m" } } },
       { subagents: { "": {} } },
       { subagents: JSON.parse('{"__proto__":{}}') },

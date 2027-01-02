@@ -10,7 +10,7 @@ import {
   NOTE_SEPARATOR,
   REVIEWER_BRIEF_RELATIVE_PATH,
   SUBAGENT_ROLE_ERRAND_RUNNER,
-  SUBAGENT_ROLE_PR_REVIEWER,
+  SUBAGENT_ROLE_REVIEWER,
   SUBAGENT_ROLE_WORKER,
   WORKER_BRIEF_RELATIVE_PATH,
 } from "../constants"
@@ -21,7 +21,7 @@ export { getPluginRoot } from "../plugin-root"
 
 /** Recognized subagent roles the plugin configures; there is no task reviewer. */
 export type SubagentRole =
-  | typeof SUBAGENT_ROLE_PR_REVIEWER
+  | typeof SUBAGENT_ROLE_REVIEWER
   | typeof SUBAGENT_ROLE_WORKER
   | typeof SUBAGENT_ROLE_ERRAND_RUNNER
 
@@ -29,11 +29,11 @@ export type SubagentRole =
 export const SUBAGENT_ROLES: readonly SubagentRole[] = [
   SUBAGENT_ROLE_WORKER,
   SUBAGENT_ROLE_ERRAND_RUNNER,
-  SUBAGENT_ROLE_PR_REVIEWER,
+  SUBAGENT_ROLE_REVIEWER,
 ]
 
 const BRIEF_ASSETS: Record<SubagentRole, string> = {
-  [SUBAGENT_ROLE_PR_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
+  [SUBAGENT_ROLE_REVIEWER]: REVIEWER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_WORKER]: WORKER_BRIEF_RELATIVE_PATH,
   [SUBAGENT_ROLE_ERRAND_RUNNER]: ERRAND_RUNNER_BRIEF_RELATIVE_PATH,
 }
@@ -44,11 +44,13 @@ export function resolveSubagentRole(agent: string): SubagentRole | undefined {
     case SUBAGENT_ROLE_WORKER:
       return SUBAGENT_ROLE_WORKER
     case SUBAGENT_ROLE_ERRAND_RUNNER:
+    case "errand":
       return SUBAGENT_ROLE_ERRAND_RUNNER
-    case SUBAGENT_ROLE_PR_REVIEWER:
-      return SUBAGENT_ROLE_PR_REVIEWER
+    case SUBAGENT_ROLE_REVIEWER:
+    case "pr-reviewer":
+      return SUBAGENT_ROLE_REVIEWER
     default:
-      return undefined
+      return agent.startsWith(`${SUBAGENT_ROLE_REVIEWER}-`) ? SUBAGENT_ROLE_REVIEWER : undefined
   }
 }
 

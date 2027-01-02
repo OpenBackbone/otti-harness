@@ -21,7 +21,7 @@ export interface SubagentOptions {
   system?: string
 }
 
-/** otti-agents subagent definitions keyed by agent name; only worker, errand-runner, and pr-reviewer are recognized. */
+/** otti-agents subagent overrides keyed by role or agent name (worker, errand-runner, reviewer). */
 export type SubagentsOptions = Record<string, SubagentOptions>
 
 export interface IdentityOptions {
@@ -189,8 +189,18 @@ function parseIdentityOptions(raw: unknown): IdentityOptions {
 function parseSubagentOptions(raw: unknown, field: string): SubagentOptions {
   const record = readRecord(raw, field)
   const parsed: SubagentOptions = {}
-  if (record.model !== undefined) parsed.model = readString(record.model, `${field}.model`, "")
-  if (record.variant !== undefined) parsed.variant = readString(record.variant, `${field}.variant`, "")
+  if (record.model !== undefined) {
+    parsed.model = readString(record.model, `${field}.model`, "")
+    if (!/^[^/]+\/.+$/.test(parsed.model)) {
+      throw new InvalidOptionsError(`${field}.model must be providerID/modelID`)
+    }
+  }
+  if (record.variant !== undefined) {
+    parsed.variant = readString(record.variant, `${field}.variant`, "")
+    if (parsed.model === undefined) {
+      throw new InvalidOptionsError(`${field}.variant requires ${field}.model`)
+    }
+  }
   if (record.system !== undefined) parsed.system = readString(record.system, `${field}.system`, "")
   rejectUnknownOptionKeys(record, parsed as Record<string, unknown>, field)
   return parsed

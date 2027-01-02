@@ -8,14 +8,15 @@ import {
   TODO_STATUSES,
   PERMISSION_ACTION_EDIT,
   PERMISSION_EFFECT_DENY,
+  PERMISSION_RESOURCE_ALL,
   NOTE_SEPARATOR,
   SESSION_COMPACTION_HOOK,
   SESSION_PROMPT_HOOK,
   SUBAGENT_MODE,
   SUBAGENT_ROLE_ERRAND_RUNNER,
-  SUBAGENT_ROLE_PR_REVIEWER,
+  SUBAGENT_ROLE_REVIEWER,
 } from "../constants"
-import { loadAgentsOptions } from "../options"
+import { loadAgentsOptions, type AgentsOptions, type SubagentOptions } from "../options"
 import { getParentSessionID, getSessionAgent, type PluginContext } from "../plugin-root"
 import {
   SUBAGENT_ROLES,
@@ -45,26 +46,66 @@ function createBriefLoaders(): Record<SubagentRole, () => string> {
   return loaders
 }
 
+/** Finds the configured override for a role, allowing either role or agent-name keys. */
+function findSubagentOptions(
+  options: AgentsOptions,
+  role: SubagentRole,
+  agentID: string,
+  agentName: string,
+): SubagentOptions | undefined {
+  return options.subagents[agentName] ?? options.subagents[agentID] ?? options.subagents[role]
+}
+
+/** Builds the model reference stored on an agent from the `providerID/modelID` option shape. */
+function parseModelRef(model: string, variant?: string): { providerID: string; id: string; variant?: string } {
+  const separator = model.indexOf("/")
+  const providerID = model.slice(0, separator)
+  const id = model.slice(separator + 1)
+  return variant ? { providerID, id, variant } : { providerID, id }
+}
+
+/** Applies one role's configured overrides to its declared agent. */
+function applySubagentOptions(draft: { mode?: string; permissions: Array<Record<string, string>>; model?: unknown }, role: SubagentRole, override?: SubagentOptions): void {
+  draft.mode = SUBAGENT_MODE
+  if (role === SUBAGENT_ROLE_ERRAND_RUNNER || role === SUBAGENT_ROLE_REVIEWER) {
+    const hasEditDeny = draft.permissions.some(
+      (permission) =>
+        permission.action === PERMISSION_ACTION_EDIT &&
+        permission.resource === PERMISSION_RESOURCE_ALL &&
+        permission.effect === PERMISSION_EFFECT_DENY,
+    )
+    if (!hasEditDeny) {
+      draft.permissions = [
+        ...draft.permissions,
+        {
+          action: PERMISSION_ACTION_EDIT,
+          resource: PERMISSION_RESOURCE_ALL,
+          effect: PERMISSION_EFFECT_DENY,
+        },
+      ]
+    }
+  }
+  if (override?.model) {
+    draft.model = parseModelRef(override.model, override.variant)
+  }
+}
+
 /**
- * Configures worker, errand-runner, and pr-reviewer agents as subagents; the
- * read-only roles cannot edit. The agent editor cannot create agents, so the
- * role agents must be defined in user config; any defined under a role name
- * or ID is configured here.
+ * Configures worker, errand-runner, and reviewer agents declared in OpenCode
+ * config; the read-only roles cannot edit. The plugin applies option overrides
+ * to those existing agents but does not create them.
  */
-async function registerRoleAgents(ctx: PluginContext): Promise<void> {
+async function registerRoleAgents(ctx: PluginContext, options: AgentsOptions): Promise<void> {
   if (!ctx.agent?.transform) return
   await ctx.agent.transform((editor) => {
     for (const agent of editor.list()) {
-      const role = resolveSubagentRole(String(agent.name)) ?? resolveSubagentRole(String(agent.id))
+      const agentName = String(agent.name)
+      const agentID = String(agent.id)
+      const role = resolveSubagentRole(agentName) ?? resolveSubagentRole(agentID)
       if (!role) continue
+      const override = findSubagentOptions(options, role, agentID, agentName)
       editor.update(agent.id, (draft) => {
-        draft.mode = SUBAGENT_MODE
-        if (role === SUBAGENT_ROLE_ERRAND_RUNNER || role === SUBAGENT_ROLE_PR_REVIEWER) {
-          draft.permissions = [
-            ...draft.permissions,
-            { action: PERMISSION_ACTION_EDIT, resource: "*", effect: PERMISSION_EFFECT_DENY },
-          ]
-        }
+        applySubagentOptions(draft, role, override)
       })
     }
   })
@@ -159,6 +200,7 @@ interface InstructionLoaders {
 /** Puts the role brief (subagent sessions) plus behaviour and coding guidelines into the instruction entry. */
 async function syncSessionInstruction(
   ctx: PluginContext,
+  options: AgentsOptions,
   loaders: InstructionLoaders,
   sessionID: string,
 ): Promise<void> {
@@ -166,7 +208,10 @@ async function syncSessionInstruction(
   const parentID = await getParentSessionID(ctx, sessionID)
   const role = parentID ? resolveSubagentRole(agent) : undefined
   const sections: string[] = []
-  if (role) sections.push(loaders.briefs[role]())
+  if (role) {
+    const override = options.subagents[agent] ?? options.subagents[role]
+    sections.push(override?.system ?? loaders.briefs[role]())
+  }
   const guidelines = buildGuidelineInstruction(loaders.behaviour(), loaders.codingRules())
   if (guidelines.trim().length > 0) sections.push(guidelines)
   const entry = { sessionID: sessionID as never, key: AGENTS_INSTRUCTION_ENTRY_KEY }
@@ -184,7 +229,7 @@ export default Plugin.define({
   async setup(ctx) {
     const options = loadAgentsOptions(ctx)
     if (!options) return
-    await registerRoleAgents(ctx)
+    await registerRoleAgents(ctx, options)
     await registerNoteTools(ctx)
     await registerTodoTools(ctx)
     const loaders: InstructionLoaders = {
@@ -193,7 +238,7 @@ export default Plugin.define({
       codingRules: createCodingRulesLoader(),
     }
     await ctx.session.hook(SESSION_PROMPT_HOOK, async (event) => {
-      await syncSessionInstruction(ctx, loaders, event.sessionID)
+      await syncSessionInstruction(ctx, options, loaders, event.sessionID)
     })
     await ctx.session.hook(SESSION_COMPACTION_HOOK, async (event) => {
       const record = await loadContextRecord(ctx.storage, event.sessionID)
