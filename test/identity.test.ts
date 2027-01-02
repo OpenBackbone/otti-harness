@@ -144,23 +144,28 @@ function createCheckout(parent: string, name: string, url: string): string {
   return path;
 }
 
-/** Initializes a gitea checkout and points the shell environment at the test config. */
-function initGiteaCheckout(root: string, environment: ToolEnvironment): void {
+/** Puts the fake `gt` and test config in the shell environment. */
+function configureGiteaEnvironment(root: string, environment: ToolEnvironment): void {
   const gtDirectory = createToolDirectory(root, "fake-tools", FAKE_TOOL_SCRIPT, GT_TOOL);
   environment.set(PATH_ENV, [gtDirectory, process.env.PATH ?? ""].join(delimiter));
   environment.set(BIN_DIR_ENV, undefined);
   environment.set(BIN_DIR_LIST_ENV, undefined);
   environment.set(CONFIG_ENV, configJson());
+}
+
+/** Initializes a gitea checkout and points the shell environment at the test config. */
+function initGiteaCheckout(root: string, environment: ToolEnvironment): void {
+  configureGiteaEnvironment(root, environment);
   runGit(root, GIT_INIT_ARGUMENTS);
   runGit(root, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, GITEA_REMOTE_URL]);
 }
 
 /** Commits via agent-exec from outside the checkout and returns the commit author. */
 function commitViaAgentExec(root: string, environment: ToolEnvironment, checkout: string, globalArgs: string[]): string {
+  configureGiteaEnvironment(root, environment);
   mkdirSync(checkout, { recursive: true });
   runGit(checkout, GIT_INIT_ARGUMENTS);
   runGit(checkout, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, GITEA_REMOTE_URL]);
-  environment.set(CONFIG_ENV, configJson());
   writeFileSync(join(checkout, "tracked.txt"), "content\n");
   runGit(checkout, ["add", "tracked.txt"]);
   const result = runAgentExec(["git", ...globalArgs, "commit", "-q", "-m", "init"], root, {

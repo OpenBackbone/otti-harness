@@ -62,15 +62,20 @@ describe("plugin setup", () => {
   })
 
   test("shared command environment reaches plugin-spawned commands and explicit overrides win", async () => {
-    const sharedRoot = "/tmp/shared-root"
-    const explicitRoot = "/tmp/explicit-root"
-    registerSharedCommandEnvironment({ [BIN_DIR_ENV]: sharedRoot })
-    const printBinDirectory = `printf %s "$${BIN_DIR_ENV}"`
-    const shared = await createBunCommandRunner()("sh", ["-c", printBinDirectory])
-    expect(shared.exitCode).toBe(0)
-    expect(shared.stdout).toBe(sharedRoot)
-    const explicit = await createBunCommandRunner({ [BIN_DIR_ENV]: explicitRoot })("sh", ["-c", printBinDirectory])
-    expect(explicit.exitCode).toBe(0)
-    expect(explicit.stdout).toBe(explicitRoot)
+    const workspace = mkdtempSync(join(tmpdir(), "otti-shared-env-"))
+    try {
+      const sharedRoot = join(workspace, "shared")
+      const explicitRoot = join(workspace, "explicit")
+      registerSharedCommandEnvironment({ [BIN_DIR_ENV]: sharedRoot })
+      const printBinDirectory = `printf %s "$${BIN_DIR_ENV}"`
+      const shared = await createBunCommandRunner()("sh", ["-c", printBinDirectory])
+      expect(shared.exitCode).toBe(0)
+      expect(shared.stdout).toBe(sharedRoot)
+      const explicit = await createBunCommandRunner({ [BIN_DIR_ENV]: explicitRoot })("sh", ["-c", printBinDirectory])
+      expect(explicit.exitCode).toBe(0)
+      expect(explicit.stdout).toBe(explicitRoot)
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
   })
 })

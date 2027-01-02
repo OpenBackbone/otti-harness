@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { LOG_PREFIX } from "../src/constants"
 import { InvalidOptionsError, expandHomeDirectory, parseIdentityConfig, parseIdentityPluginOptions } from "../src/options"
+import { parseRemote } from "../src/identity/remote"
 import { TEST_IDENTITY_CONFIG, TEST_PLUGIN_OPTIONS } from "./constants"
 
 function withIdentity(overrides: Record<string, unknown>): Record<string, unknown> {
@@ -46,6 +47,22 @@ describe("otti-identity options", () => {
     expect(config.credentialsPath).toBeUndefined()
   })
 
+  test("normalizes a canonical URL without a trailing slash", () => {
+    const config = parseIdentityConfig({
+      ...TEST_IDENTITY_CONFIG,
+      credentialsPath: undefined,
+      hosts: {
+        ...TEST_IDENTITY_CONFIG.hosts,
+        gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, canonical: "ssh://git@192.0.2.10:222" },
+      },
+      identities: TEST_IDENTITY_CONFIG.identities.filter((identity) => identity.provider === "gitea" || identity.provider === "owner"),
+    })
+    expect(config.hosts.gitea?.canonical).toBe("ssh://git@192.0.2.10:222/")
+    expect(parseRemote("ssh://git@gitea-bot/example/Agents.git", config.hosts)?.canonical).toBe(
+      "ssh://git@192.0.2.10:222/example/Agents.git",
+    )
+  })
+
   test("rejects removed keys and invalid sections", () => {
     const invalidInputs: unknown[] = [
       null,
@@ -60,6 +77,7 @@ describe("otti-identity options", () => {
       { identity: { ...TEST_IDENTITY_CONFIG, enabled: true } },
       { identity: { ...TEST_IDENTITY_CONFIG, workspaceLayoutPath: "workspace.yaml" } },
       { identity: { ...TEST_IDENTITY_CONFIG, ingressRoutesPath: "routes.yaml" } },
+      { identity: { ...TEST_IDENTITY_CONFIG, credentialsPath: "relative/keys" } },
       { identity: { ...TEST_IDENTITY_CONFIG, checkouts: {} } },
       { identity: { ...TEST_IDENTITY_CONFIG, push_guard: [] } },
       { identity: { ...TEST_IDENTITY_CONFIG, version: 1 } },
@@ -68,6 +86,7 @@ describe("otti-identity options", () => {
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, model: "gitea" } } }),
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, canonical: "not-a-url" } } }),
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, web: 42 } } }),
+      withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { canonical: "ssh://git@192.0.2.10:222/" } } }),
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, aliases: [""] } } }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], uses: ["read"] }] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], unknown: true }] }),

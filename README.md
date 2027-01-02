@@ -71,8 +71,8 @@ section (see Install).
 ```
 
 The parser rejects unknown keys, and invalid options make the plugin log a
-warning and stay inactive. A leading `~/` in `credentialsPath` expands to the
-home directory.
+warning and stay inactive. `credentialsPath` must be absolute or start with
+`~/`, which expands to the home directory.
 
 ## otti-identity
 

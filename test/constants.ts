@@ -1,5 +1,8 @@
 import type { Config } from "../src/identity/types"
 
+/** File name of the synthetic GitHub App private key under the test credentials path. */
+export const TEST_CREDENTIAL_KEY = "test.pem"
+
 /** Synthetic identity plugin config used by tests. */
 export const TEST_IDENTITY_CONFIG: Config = {
   credentialsPath: "~/credentials",
@@ -35,7 +38,7 @@ export const TEST_IDENTITY_CONFIG: Config = {
       provider: "github-app",
       repos: ["OpenBackbone/otti"],
       agent: true,
-      app: { id: 12345, installation: 67890, key: "test.pem" },
+      app: { id: 12345, installation: 67890, key: TEST_CREDENTIAL_KEY },
     },
     {
       id: "owner-gitea",
@@ -71,7 +74,5 @@ export const INVALID_SELECTION_CONTENT = "not json\n"
 export const GIT_INIT_ARGUMENTS = ["init", "-q", "-b", "main"]
 /** Git arguments adding a remote in tests, before the remote name and URL. */
 export const GIT_REMOTE_ADD_ARGUMENTS = ["remote", "add"]
-/** Environment variable naming the plugin package root in wrapper scripts. */
-export const TEST_CREDENTIAL_KEY = "test.pem"
 /** Author line expected when the configured gitea identity commits. */
 export const TEST_GITEA_AUTHOR = "OpenCode Agent <example-agent@noreply.gitea.example.test>"

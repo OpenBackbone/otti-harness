@@ -10,7 +10,9 @@ export interface ProviderEnv {
 export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
   const host = config.hosts[identity.host];
   if (!host) throw new LayerError(`identity ${identity.id} names unknown host ${identity.host}`);
-  if (!host.ssh_alias && !host.web) throw new LayerError(`host ${identity.host} needs ssh_alias or web`);
+  if (!host.ssh_alias && !(host.web && host.gt_user)) {
+    throw new LayerError(`host ${identity.host} needs ssh_alias or web with gt_user`);
+  }
 
   const env = getCommitIdentityEnv(identity);
   const entries: [string, string][] = [];

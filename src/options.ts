@@ -89,12 +89,27 @@ function readUrlHostname(value: string, field: string): string {
   }
 }
 
+function normalizeCanonicalUrl(value: unknown, field: string): { canonical: string; hostname: string } {
+  const raw = requireNonEmptyString(value, field)
+  const hostname = readUrlHostname(raw, field)
+  return { canonical: raw.endsWith("/") ? raw : `${raw}/`, hostname }
+}
+
+function parseCredentialsPath(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  const expanded = expandHomeDirectory(requireNonEmptyString(value, "identity.credentialsPath"))
+  if (!isAbsolute(expanded)) {
+    throw new InvalidOptionsError("identity.credentialsPath must be absolute or start with ~/")
+  }
+  return expanded
+}
+
+/** Validates one host entry and normalizes its canonical URL and aliases. */
 function parseHost(id: string, value: unknown): HostConfig {
   const field = `identity.hosts.${id}`
   const host = readRequiredRecord(value, field)
   rejectUnknownKeys(host, HOST_KEYS, field)
-  const canonical = requireNonEmptyString(host.canonical, `${field}.canonical`)
-  const canonicalHostname = readUrlHostname(canonical, `${field}.canonical`)
+  const { canonical, hostname: canonicalHostname } = normalizeCanonicalUrl(host.canonical, `${field}.canonical`)
   const web = readOptionalString(host.web, `${field}.web`)
   const webHostname = web === undefined ? undefined : readUrlHostname(web, `${field}.web`)
   const sshAlias = readOptionalString(host.ssh_alias, `${field}.ssh_alias`)
@@ -115,6 +130,7 @@ function parseHost(id: string, value: unknown): HostConfig {
   }
 }
 
+/** Validates the host map and returns normalized hosts keyed by host id. */
 function parseHosts(value: unknown): Record<string, HostConfig> {
   const hosts = readRequiredRecord(value, "identity.hosts")
   const result: Record<string, HostConfig> = {}
@@ -125,6 +141,7 @@ function parseHosts(value: unknown): Record<string, HostConfig> {
   return result
 }
 
+/** Validates a GitHub App block and its key file name relative to the credentials directory. */
 function parseApp(value: unknown, field: string): AppConfig {
   const app = readRequiredRecord(value, field)
   rejectUnknownKeys(app, APP_KEYS, field)
@@ -137,6 +154,7 @@ function parseApp(value: unknown, field: string): AppConfig {
   return { id, installation, key }
 }
 
+/** Validates the repository patterns that scope one agent identity. */
 function parseRepos(value: unknown, field: string): string[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new InvalidOptionsError(`${field} must list at least one repository pattern`)
@@ -149,61 +167,106 @@ function parseRepos(value: unknown, field: string): string[] {
   return value as string[]
 }
 
-function parseIdentity(value: unknown, index: number, hosts: Record<string, HostConfig>): Identity {
-  const field = `identity.identities[${index}]`
-  const entry = readRequiredRecord(value, field)
-  rejectUnknownKeys(entry, IDENTITY_KEYS, field)
+interface IdentityBase {
+  id: string;
+  host: string;
+  account: string;
+  name?: string;
+  email?: string;
+}
+
+/** Validates the fields shared by every identity entry. */
+function parseIdentityBase(
+  entry: Record<string, unknown>,
+  field: string,
+  hosts: Record<string, HostConfig>,
+): IdentityBase {
   const id = requireNonEmptyString(entry.id, `${field}.id`)
   const host = requireNonEmptyString(entry.host, `${field}.host`)
   if (!Object.hasOwn(hosts, host)) {
     throw new InvalidOptionsError(`${field} names unknown host ${host}`)
   }
-  const account = requireNonEmptyString(entry.account, `${field}.account`)
-  const provider = entry.provider
-  if (typeof provider !== "string" || !IDENTITY_PROVIDERS.includes(provider as (typeof IDENTITY_PROVIDERS)[number])) {
-    throw new InvalidOptionsError(`${field}.provider must be gitea, github-app or owner`)
-  }
-  const identityProvider = provider as Identity["provider"]
-  if (typeof entry.agent !== "boolean") {
-    throw new InvalidOptionsError(`${field}.agent must be true or false`)
-  }
-  const name = readOptionalString(entry.name, `${field}.name`)
-  const email = readOptionalString(entry.email, `${field}.email`)
-  if (identityProvider === "owner") {
-    if (entry.agent !== false) throw new InvalidOptionsError(`${field}: owner identity must set agent: false`)
-    if (entry.repos !== undefined) throw new InvalidOptionsError(`${field}: owner identity must not list repos`)
-    if (entry.app !== undefined) throw new InvalidOptionsError(`${field}: owner identity must not list app`)
-    return { id, host, account, provider: identityProvider, agent: false, ...(name ? { name } : {}), ...(email ? { email } : {}) }
-  }
-  if (entry.agent !== true) throw new InvalidOptionsError(`${field}: agent identity needs agent: true`)
-  if (!name) throw new InvalidOptionsError(`${field} needs a commit name`)
-  if (!email) throw new InvalidOptionsError(`${field} needs a commit email`)
-  const repos = parseRepos(entry.repos, `${field}.repos`)
-  if (identityProvider === "gitea") {
-    if (entry.app !== undefined) throw new InvalidOptionsError(`${field}: app is only valid for github-app identities`)
-    return { id, host, account, provider: identityProvider, agent: true, name, email, repos }
-  }
   return {
     id,
     host,
-    account,
-    provider: identityProvider,
+    account: requireNonEmptyString(entry.account, `${field}.account`),
+    ...(entry.name === undefined ? {} : { name: requireNonEmptyString(entry.name, `${field}.name`) }),
+    ...(entry.email === undefined ? {} : { email: requireNonEmptyString(entry.email, `${field}.email`) }),
+  }
+}
+
+/** Validates the commit profile every agent identity needs. */
+function parseAgentProfile(base: IdentityBase, field: string): { name: string; email: string } {
+  if (!base.name) throw new InvalidOptionsError(`${field} needs a commit name`)
+  if (!base.email) throw new InvalidOptionsError(`${field} needs a commit email`)
+  return { name: base.name, email: base.email }
+}
+
+function parseOwnerIdentity(entry: Record<string, unknown>, field: string, base: IdentityBase): Identity {
+  if (entry.agent !== false) throw new InvalidOptionsError(`${field}: owner identity must set agent: false`)
+  if (entry.repos !== undefined) throw new InvalidOptionsError(`${field}: owner identity must not list repos`)
+  if (entry.app !== undefined) throw new InvalidOptionsError(`${field}: owner identity must not list app`)
+  return { ...base, provider: "owner", agent: false }
+}
+
+function requireGiteaHostCredential(host: HostConfig, hostId: string, field: string): void {
+  if (!host.ssh_alias && !(host.web && host.gt_user)) {
+    throw new InvalidOptionsError(
+      `${field}: gitea host ${hostId} needs ssh_alias or web with gt_user to inject credentials`,
+    )
+  }
+}
+
+function parseGiteaIdentity(entry: Record<string, unknown>, field: string, base: IdentityBase, host: HostConfig): Identity {
+  if (entry.app !== undefined) throw new InvalidOptionsError(`${field}: app is only valid for github-app identities`)
+  requireGiteaHostCredential(host, base.host, field)
+  const profile = parseAgentProfile(base, field)
+  return {
+    id: base.id,
+    host: base.host,
+    account: base.account,
+    provider: "gitea",
     agent: true,
-    name,
-    email,
-    repos,
+    ...profile,
+    repos: parseRepos(entry.repos, `${field}.repos`),
+  }
+}
+
+function parseGithubAppIdentity(entry: Record<string, unknown>, field: string, base: IdentityBase): Identity {
+  const profile = parseAgentProfile(base, field)
+  return {
+    id: base.id,
+    host: base.host,
+    account: base.account,
+    provider: "github-app",
+    agent: true,
+    ...profile,
+    repos: parseRepos(entry.repos, `${field}.repos`),
     app: parseApp(entry.app, `${field}.app`),
   }
 }
 
-/** Validates the identity plugin options and returns the resolved config. */
+/** Validates one identity entry and dispatches on its provider. */
+function parseIdentity(value: unknown, index: number, hosts: Record<string, HostConfig>): Identity {
+  const field = `identity.identities[${index}]`
+  const entry = readRequiredRecord(value, field)
+  rejectUnknownKeys(entry, IDENTITY_KEYS, field)
+  const provider = entry.provider
+  if (typeof provider !== "string" || !IDENTITY_PROVIDERS.includes(provider as Identity["provider"])) {
+    throw new InvalidOptionsError(`${field}.provider must be gitea, github-app or owner`)
+  }
+  const base = parseIdentityBase(entry, field, hosts)
+  if (provider === "owner") return parseOwnerIdentity(entry, field, base)
+  if (entry.agent !== true) throw new InvalidOptionsError(`${field}: agent identity needs agent: true`)
+  if (provider === "gitea") return parseGiteaIdentity(entry, field, base, hosts[base.host])
+  return parseGithubAppIdentity(entry, field, base)
+}
+
+/** Validates an identity config and returns it normalized. */
 export function parseIdentityConfig(raw: unknown): Config {
   const options = readRequiredRecord(raw, "identity")
   rejectUnknownKeys(options, CONFIG_KEYS, "identity")
-  const credentialsPath =
-    options.credentialsPath === undefined
-      ? undefined
-      : expandHomeDirectory(requireNonEmptyString(options.credentialsPath, "identity.credentialsPath"))
+  const credentialsPath = parseCredentialsPath(options.credentialsPath)
   const hosts = parseHosts(options.hosts)
   if (!Array.isArray(options.identities) || options.identities.length === 0) {
     throw new InvalidOptionsError("identity.identities must list at least one identity")
