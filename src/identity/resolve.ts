@@ -49,7 +49,7 @@ export function resolve(config: Config, cwd: string): Resolved {
   let problem: string | undefined;
   if (agent.length === 0) problem = NO_APPLICABLE_IDENTITY_DETAIL;
   if (problem === undefined && selection && !selected) {
-    problem = `selected identity ${selection.identity} is not available for this checkout`;
+    problem = `selected identity ${JSON.stringify(selection.identity)} is not available for this checkout`;
   }
   if (problem === undefined && selectionExists && !selected) problem = UNREADABLE_SELECTION_DETAIL;
   if (problem === undefined && !selected) problem = NO_IDENTITY_SELECTED_DETAIL;

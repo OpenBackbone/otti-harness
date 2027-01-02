@@ -2,12 +2,28 @@ import type { Config } from "../src/identity/types"
 
 /** File name of the synthetic GitHub App private key under the test credentials path. */
 export const TEST_CREDENTIAL_KEY = "test.pem"
+/** ID of the synthetic GitHub App identity. */
+export const TEST_GITHUB_IDENTITY_ID = "github-test"
 /** Description of the synthetic Gitea identity. */
 export const TEST_GITEA_IDENTITY_DESCRIPTION = "Gitea agent for example repositories"
 /** Description of the synthetic GitHub identity. */
 export const TEST_GITHUB_IDENTITY_DESCRIPTION = "GitHub App for the Otti repository"
 /** Installation token returned by fake GitHub App token exchanges. */
 export const TEST_GITHUB_TOKEN = "ghs_test"
+/** Shell command passed through shell-hook tests. */
+export const TEST_SHELL_COMMAND = "git status"
+/** POSIX shell used to run replaced failure commands in tests. */
+export const TEST_SHELL_PATH = "/bin/sh"
+/** Minimal PATH used in shell hook failure tests. */
+export const TEST_MINIMAL_PATH = "/usr/bin:/bin"
+/** Detail of the simulated provider failure. */
+export const TEST_INJECTION_FAILURE_DETAIL = "token exchange failed"
+/** Full injected failure message expected by tests. */
+export const TEST_INJECTION_FAILURE_MESSAGE = `cannot apply identity ${TEST_GITHUB_IDENTITY_ID}: ${TEST_INJECTION_FAILURE_DETAIL}`
+/** Prefix of a broken-selection failure message. */
+export const TEST_SELECTION_FAILURE_PREFIX = "identity selection cannot be applied"
+/** Public message for unexpected provider errors. */
+export const TEST_UNEXPECTED_FAILURE_MESSAGE = "unexpected identity provider error"
 /** Directory name used for one test checkout. */
 export const TEST_CHECKOUT_DIRECTORY = "checkout"
 /** Directory name used for the malformed-remote checkout. */
@@ -47,7 +63,7 @@ export const TEST_IDENTITY_CONFIG: Config = {
       agent: true,
     },
     {
-      id: "github-test",
+      id: TEST_GITHUB_IDENTITY_ID,
       host: "github",
       account: "test[bot]",
       name: "Test Bot",

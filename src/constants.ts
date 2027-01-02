@@ -63,5 +63,12 @@ export const DEFAULT_REMOTE = "origin"
 
 /** Shell hook that runs before a shell is created. */
 export const SHELL_CREATE_BEFORE_HOOK = "create.before" as const
+/** Command prefix that prints a fail-closed identity error to stderr and exits nonzero. */
+export const SHELL_FAILURE_COMMAND_PREFIX = "printf '%s\\n' "
+export const SHELL_FAILURE_COMMAND_SUFFIX = " >&2; exit 1"
+/** Maximum length of a failure message shown to the model. */
+export const FAILURE_MESSAGE_MAX_LENGTH = 300
+/** Fallback when a failure message sanitizes to nothing. */
+export const IDENTITY_FAILURE_FALLBACK = "identity error"
 /** Cached installation tokens refresh this long before their expiry. */
 export const TOKEN_EXPIRY_MARGIN_MILLISECONDS = 60_000

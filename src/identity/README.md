@@ -34,8 +34,9 @@ starts in the checkout carrying that selection: commit author env, Gitea URL
 rewrite plus `gt` credential helper and `GITEA_CLI_USER`, or a cached GitHub
 App installation token via `GH_TOKEN`/`GH_HOST` and an HTTP authorization
 header. With no selection the shell environment is unchanged; if a selected
-identity cannot be injected, the hook fails closed instead of allowing ambient
-credentials.
+identity cannot be injected, the hook replaces the shell command with a
+fail-closed error message the model can read, instead of interrupting the
+session or allowing ambient credentials.
 
 ## Files
 
@@ -74,6 +75,7 @@ under `identity.credentialsPath`, outside the workspace at 0600.
 - Only run agents on trusted branches. The App key can write to the repos it is
   installed on.
 - The shell hook injects the author and credentials only for an explicitly
-  selected identity; a broken selection or injection failure fails the shell
-  command instead of falling back to ambient credentials. Branch and merge
+  selected identity; a broken selection or injection failure returns a
+  fail-closed error message through the shell result instead of interrupting
+  the session or falling back to ambient credentials. Branch and merge
   discipline is the caller's concern.

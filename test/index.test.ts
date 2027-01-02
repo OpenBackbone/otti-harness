@@ -11,7 +11,7 @@ import {
   prependPath,
   ToolEnvironment,
 } from "./helpers"
-import { GITEA_REMOTE_URL, TEMPORARY_DIRECTORY_PREFIX, TEST_PLUGIN_OPTIONS } from "./constants"
+import { GITEA_REMOTE_URL, TEMPORARY_DIRECTORY_PREFIX, TEST_PLUGIN_OPTIONS, TEST_SHELL_COMMAND } from "./constants"
 
 /** Runs the otti-identity plugin setup against one fake context. */
 async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promise<void> {
@@ -42,18 +42,28 @@ describe("plugin setup", () => {
       })) as { content: string }
       expect(switched.content).toContain("selected gitea-bot")
 
-      const selectedEvent = { cwd: selectedCheckout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> }
+      const selectedEvent = {
+        command: TEST_SHELL_COMMAND,
+        cwd: selectedCheckout,
+        env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined>,
+      }
       await fake.hooks[SHELL_CREATE_BEFORE_HOOK]!(selectedEvent)
       expect(selectedEvent.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent")
       expect(selectedEvent.env.GIT_COMMITTER_EMAIL).toBe("example-agent@noreply.gitea.example.test")
       expect(selectedEvent.env.GITEA_CLI_USER).toBe("example-agent")
       expect(Number(selectedEvent.env.GIT_CONFIG_COUNT)).toBeGreaterThan(0)
       expect(selectedEvent.env.PATH).toBe("/usr/bin:/bin")
+      expect(selectedEvent.command).toBe(TEST_SHELL_COMMAND)
 
-      const unselectedEvent = { cwd: unselectedCheckout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> }
+      const unselectedEvent = {
+        command: TEST_SHELL_COMMAND,
+        cwd: unselectedCheckout,
+        env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined>,
+      }
       await fake.hooks[SHELL_CREATE_BEFORE_HOOK]!(unselectedEvent)
       expect(unselectedEvent.env.GIT_AUTHOR_NAME).toBeUndefined()
       expect(unselectedEvent.env.GIT_CONFIG_COUNT).toBeUndefined()
+      expect(unselectedEvent.command).toBe(TEST_SHELL_COMMAND)
     } finally {
       environment.restore()
       rmSync(workspace, { recursive: true, force: true })
