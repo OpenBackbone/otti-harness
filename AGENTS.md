@@ -1,25 +1,20 @@
 # Agent instructions for otti-harness
 
-Portable OpenCode V2 package with one plugin: `otti-identity` (forge
-credentials: PATH wrappers that resolve the checkout identity and inject
-author/credentials, blocking nothing).
+Portable OpenCode V2 package with one plugin: `otti-identity` (explicit forge
+identity selection through tools, and a shell hook that injects the selected
+identity's author/credentials, blocking nothing).
 
 ## Layout
 
 - Entrypoint: `src/identity/index.ts` (`otti-identity`, export `./identity`).
   It parses only its own options (`src/options.ts`); unknown keys are rejected.
-- `src/identity/` is the agent-identity layer: config loading, identity
-  resolution, and selection (`config.ts`, `resolve.ts`, `selection.ts`),
-  remote and git helpers (`remote.ts`, `git.ts`), wrapper runtime
-  (`runtime.ts`), the `agent-identity` CLI and wrapper entry points (`cli.ts`,
-  `command-line.ts`, `agent-exec.ts`), the bundled git identity skill
-  (`skills.ts`), and forge credential providers (`providers/`).
-  `src/identity/README.md` diagrams the layer.
-- `bin/` holds the wrapper entry points (`agent-identity`, `git`, `gh`, `gt`)
-  shipped with the package.
+- `src/identity/` is the agent-identity layer: config validation and options,
+  resolution and selection (`resolve.ts`, `selection.ts`, `remote.ts`,
+  `git.ts`), agent tools (`tools.ts`), the shell hook (`runtime.ts`), the
+  bundled git identity skill (`skills.ts`), and forge credential providers
+  (`providers/`). `src/identity/README.md` diagrams the layer.
 - Shared plumbing: `src/constants.ts` (every literal value, defined once),
-  `src/options.ts`, `src/command.ts` (external commands behind one runner
-  interface), `src/errors.ts`, `src/plugin-root.ts`, and
+  `src/options.ts`, `src/errors.ts`, `src/plugin-root.ts`, and
   `src/task/instructions.ts` (bundled prompt-asset loading used by
   otti-identity's skill registration).
 - Tests live in `test/` and call only the public API of the modules they cover.
@@ -29,6 +24,8 @@ author/credentials, blocking nothing).
 - Every user- or workspace-specific value is a plugin option; code carries
   only generic defaults and named constants.
 - Unknown option keys are rejected in every section.
+- Identity selection is explicit: no automatic selection, CLI, wrapper scripts
+  or PATH hooks.
 - otti-identity configures credentials only; it never blocks or rewrites a
   command.
 - Do not add a dependency for something the standard library or the plugin API

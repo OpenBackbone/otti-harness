@@ -18,6 +18,7 @@ export interface Identity {
   account: string;
   name?: string;
   email?: string;
+  description?: string;
   provider: "gitea" | "github-app" | "owner";
   repos?: string[];
   agent: boolean;

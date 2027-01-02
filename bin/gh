@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-bin="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-exec "$bin/.launcher" agent gh "$@"

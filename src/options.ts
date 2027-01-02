@@ -18,7 +18,7 @@ export class InvalidOptionsError extends Error {}
 const PLUGIN_OPTION_KEYS = ["identity"] as const
 const CONFIG_KEYS = ["credentialsPath", "hosts", "identities"] as const
 const HOST_KEYS = ["canonical", "web", "aliases", "ssh_alias", "gt_user"] as const
-const IDENTITY_KEYS = ["id", "host", "account", "name", "email", "provider", "repos", "agent", "app"] as const
+const IDENTITY_KEYS = ["id", "host", "account", "name", "email", "description", "provider", "repos", "agent", "app"] as const
 const APP_KEYS = ["id", "installation", "key"] as const
 const IDENTITY_PROVIDERS = ["gitea", "github-app", "owner"] as const
 const REPO_PATTERN = /^[^/]+\/[^/]+$/
@@ -173,6 +173,7 @@ interface IdentityBase {
   account: string;
   name?: string;
   email?: string;
+  description?: string;
 }
 
 /** Validates the fields shared by every identity entry. */
@@ -192,6 +193,9 @@ function parseIdentityBase(
     account: requireNonEmptyString(entry.account, `${field}.account`),
     ...(entry.name === undefined ? {} : { name: requireNonEmptyString(entry.name, `${field}.name`) }),
     ...(entry.email === undefined ? {} : { email: requireNonEmptyString(entry.email, `${field}.email`) }),
+    ...(entry.description === undefined
+      ? {}
+      : { description: requireNonEmptyString(entry.description, `${field}.description`) }),
   }
 }
 
@@ -225,6 +229,7 @@ function parseGiteaIdentity(entry: Record<string, unknown>, field: string, base:
     id: base.id,
     host: base.host,
     account: base.account,
+    ...(base.description === undefined ? {} : { description: base.description }),
     provider: "gitea",
     agent: true,
     ...profile,
@@ -238,6 +243,7 @@ function parseGithubAppIdentity(entry: Record<string, unknown>, field: string, b
     id: base.id,
     host: base.host,
     account: base.account,
+    ...(base.description === undefined ? {} : { description: base.description }),
     provider: "github-app",
     agent: true,
     ...profile,

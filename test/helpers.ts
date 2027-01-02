@@ -1,4 +1,26 @@
+import { execFileSync } from "node:child_process"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { delimiter, join } from "node:path"
+
+import { DEFAULT_REMOTE } from "../src/constants"
+import { findTool } from "../src/identity/git"
+import {
+  FAKE_TOOL_SCRIPT,
+  GIT_INIT_ARGUMENTS,
+  GIT_REMOTE_ADD_ARGUMENTS,
+  TEST_COMMIT_IDENTITY,
+  TRACKED_FILE_NAME,
+} from "./constants"
+
 export type Hook = (event: Record<string, unknown>) => Promise<void> | void
+
+export interface FakeToolInfo {
+  name: string
+  description: string
+  input: unknown
+  options?: unknown
+  execute: (input: unknown, context?: unknown) => Promise<unknown> | unknown
+}
 
 export interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
@@ -8,6 +30,7 @@ export interface FakeContextOptions {
 /** Builds a minimal OpenCode plugin context for otti-identity entry tests. */
 export function createFakeContext(input: FakeContextOptions = {}) {
   const skills: unknown[] = []
+  const tools: FakeToolInfo[] = []
   const hooks: Record<string, Hook> = {}
   const context = {
     options: input.rawOptions ?? {},
@@ -17,11 +40,72 @@ export function createFakeContext(input: FakeContextOptions = {}) {
         callback({ add: (skill) => skills.push(skill) })
       },
     },
+    tool: {
+      transform: async (callback: (editor: { add: (tool: FakeToolInfo) => void }) => void) => {
+        callback({ add: (tool) => tools.push(tool) })
+      },
+    },
     shell: {
       hook: async (name: string, callback: Hook) => {
         hooks[name] = callback
       },
     },
   }
-  return { context, skills, hooks }
+  return { context, skills, tools, hooks }
+}
+
+/** Sets environment variables for one test and puts the previous values back afterwards. */
+export class ToolEnvironment {
+  private readonly previous = new Map<string, string | undefined>()
+
+  set(name: string, value: string | undefined): void {
+    if (!this.previous.has(name)) this.previous.set(name, process.env[name])
+    if (value === undefined) {
+      delete process.env[name]
+      return
+    }
+    process.env[name] = value
+  }
+
+  restore(): void {
+    for (const [name, value] of this.previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
+/** Creates a directory holding an executable stand-in for a tool. */
+export function createFakeToolDirectory(parent: string, directoryName: string, toolName: string): string {
+  const directory = join(parent, directoryName)
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, toolName), FAKE_TOOL_SCRIPT, { mode: 0o755 })
+  return directory
+}
+
+/** Prepends a directory to the process PATH for one test environment. */
+export function prependPath(environment: ToolEnvironment, directory: string): void {
+  environment.set("PATH", [directory, process.env.PATH ?? ""].join(delimiter))
+}
+
+/** Runs the real git binary in a directory. */
+export function runRealGit(cwd: string, args: string[]): void {
+  execFileSync(findTool("git"), args, { cwd })
+}
+
+/** Commits one change to the tracked file in a checkout. */
+export function commitTestChange(cwd: string, content: string): void {
+  writeFileSync(join(cwd, TRACKED_FILE_NAME), content)
+  runRealGit(cwd, ["add", TRACKED_FILE_NAME])
+  runRealGit(cwd, [...TEST_COMMIT_IDENTITY, "commit", "-q", "-m", content])
+}
+
+/** Creates a temporary git checkout whose push remote is `url`. */
+export function createTestCheckout(parent: string, name: string, url: string): string {
+  const path = join(parent, name)
+  mkdirSync(path, { recursive: true })
+  runRealGit(path, GIT_INIT_ARGUMENTS)
+  runRealGit(path, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, url])
+  commitTestChange(path, "initial")
+  return path
 }

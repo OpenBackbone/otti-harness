@@ -3,75 +3,63 @@ export const PLUGIN_ID = "otti-harness"
 export const LOG_PREFIX = `${PLUGIN_ID}:`
 
 export const GITHUB_HOSTNAME = "github.com"
+export const GITHUB_TOKEN_USERNAME = "x-access-token"
+export const GITHUB_EXTRA_HEADER_KEY = `http.https://${GITHUB_HOSTNAME}/.extraHeader`
+export const GITHUB_EXTRA_HEADER_PREFIX = "Authorization: Basic "
+export const GH_TOKEN_ENV = "GH_TOKEN"
+export const GH_HOST_ENV = "GH_HOST"
+export const GITEA_CLI_USER_ENV = "GITEA_CLI_USER"
 
 export const HOME_DIRECTORY_PREFIX = "~/"
 
 export const FILE_ENCODING = "utf8"
-
-/** Command binary names used for missing-binary errors. */
-export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 
 /** Git identity skill bundled with otti-identity. */
 export const GIT_SKILL_ID = "git"
 export const GIT_SKILL_RELATIVE_PATH = "src/identity/skills/git/SKILL.md"
 export const GIT_SKILL_AUTOINVOKE = true
 
-// Shared names and values of the identity layer; the plugin, CLI, wrappers and
-// tests import them from here instead of repeating the literals.
+// Shared names and values of the identity layer; the plugin, tools and tests
+// import them from here instead of repeating the literals.
 
-/** Name of the CLI, also the prefix of its messages. */
-export const CLI_NAME = "agent-identity";
-/** Prefix of every fatal error the CLI and wrappers print. */
-export const ERROR_PREFIX = `${CLI_NAME}:`;
+/** Agent-facing tools that list and select identities. */
+export const IDENTITY_LIST_TOOL = "identity_list"
+export const IDENTITY_SWITCH_TOOL = "identity_switch"
+export const IDENTITY_LIST_TOOL_DESCRIPTION =
+  "List the agent identities available for a checkout, their descriptions and the current selection. Ask the owner when unsure which identity to use."
+export const IDENTITY_SWITCH_TOOL_DESCRIPTION =
+  "Select one available agent identity for a checkout worktree before forge operations."
+export const DIRECTORY_INPUT_KEY = "directory"
+export const IDENTITY_INPUT_KEY = "identity"
+export const DIRECTORY_INPUT_DESCRIPTION = "Checkout or worktree path; defaults to the session directory"
+export const IDENTITY_INPUT_DESCRIPTION = "Identity id from identity_list"
 
-/** CLI command line that selects an identity, followed by its ID. */
-export const USE_COMMAND = `${CLI_NAME} use`;
 /** Error for a command run outside any git checkout. */
-export const NOT_IN_CHECKOUT_MESSAGE = "not in a git checkout";
+export const NOT_IN_CHECKOUT_MESSAGE = "not in a git checkout"
 /** Error for a checkout whose push remote is missing or not in the configured hosts. */
-export const UNKNOWN_PUSH_REMOTE_MESSAGE = "checkout has no known push remote";
+export const UNKNOWN_PUSH_REMOTE_MESSAGE = "checkout has no known push remote"
+/** Detail when no identity is selected for the checkout. */
+export const NO_IDENTITY_SELECTED_DETAIL = `no identity selected; use ${IDENTITY_SWITCH_TOOL} or ask the owner`
+/** Detail when a checkout has no applicable agent identity. */
+export const NO_APPLICABLE_IDENTITY_DETAIL = "no agent identity applies to this checkout; ask the owner"
 /** Detail of the problem when a selection file exists but cannot be read or parsed. */
-export const UNREADABLE_SELECTION_DETAIL = "selection file is unreadable or invalid; fix or remove it, then run";
-/** Push flags that make git print its usage instead of pushing. */
-export const PUSH_HELP_FLAGS = ["--help", "-h"];
-/** Flags that only print help or a version, which every wrapper passes through. */
-export const HELP_FLAGS = ["--version", ...PUSH_HELP_FLAGS];
-/** `git -C <dir>` changes the working directory before the subcommand runs. */
-export const GIT_CHANGE_DIRECTORY_OPTION = "-C";
-/** `git --git-dir=<dir>` selects the repository metadata without changing the working directory. */
-export const GIT_DIR_OPTION = "--git-dir";
-/** Global git options taking a separate value argument, skipped when scanning for `-C`. */
-export const GIT_GLOBAL_OPTIONS_WITH_VALUES = ["-c", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"];
-/** Argument ending git's global options; everything after it is the subcommand's. */
-export const GIT_END_OF_OPTIONS = "--";
-/** Git's metadata entry in a checkout: a directory in a main checkout, a file in a linked worktree. */
-export const GIT_DIRECTORY_NAME = ".git";
+export const UNREADABLE_SELECTION_DETAIL = `selection file is unreadable or invalid; fix or remove it, then use ${IDENTITY_SWITCH_TOOL}`
 
-/** Real tools the wrappers stand in for. */
-export const GIT_TOOL = "git";
-export const GH_TOOL = "gh";
-export const GT_TOOL = "gt";
+/** Real tool name used in provider environment entries. */
+export const GIT_TOOL = "git"
 
-/** Environment variable holding the validated identity config as JSON. */
-export const CONFIG_ENV = "AGENT_IDENTITY_CONFIG";
-/** Environment variable naming the directory that holds the agent-identity wrappers. */
-export const BIN_DIR_ENV = "AGENT_IDENTITY_BIN";
-/** Environment variable listing wrapper directories to skip when resolving a real tool binary. */
-export const BIN_DIR_LIST_ENV = "AGENT_IDENTITY_BIN_DIRS";
-/** Environment variable naming the tool a wrapper already handled, so nested calls run it directly. */
-export const ACTIVE_TOOL_ENV = "AGENT_IDENTITY_ACTIVE";
-/** Value of ACTIVE_TOOL_ENV while the resolver reads repo state. */
-export const RESOLVER_ACTIVE_TOOL = "resolve";
-/** Git's count of `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` entries. */
-export const GIT_CONFIG_COUNT_ENV = "GIT_CONFIG_COUNT";
+/** Git's count and key/value variable prefixes for injected config entries. */
+export const GIT_CONFIG_COUNT_ENV = "GIT_CONFIG_COUNT"
+export const GIT_CONFIG_KEY_PREFIX = "GIT_CONFIG_KEY_"
+export const GIT_CONFIG_VALUE_PREFIX = "GIT_CONFIG_VALUE_"
 
-/** Directory inside the plugin package holding the git/gh/gt/agent-identity wrappers. */
-export const WRAPPER_DIRECTORY_NAME = "bin";
 /** Per-checkout file in the git directory that records the selected identity. */
-export const SELECTION_FILE_NAME = "agent-identity.json";
+export const SELECTION_FILE_NAME = "agent-identity.json"
 
 /** Remote a checkout fetches from and pushes to unless git config names another. */
-export const DEFAULT_REMOTE = "origin";
+export const DEFAULT_REMOTE = "origin"
 
 /** Shell hook that runs before a shell is created. */
-export const SHELL_CREATE_BEFORE_HOOK = "create.before" as const;
+export const SHELL_CREATE_BEFORE_HOOK = "create.before" as const
+/** Cached installation tokens refresh this long before their expiry. */
+export const TOKEN_EXPIRY_MARGIN_MILLISECONDS = 60_000

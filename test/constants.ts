@@ -25,6 +25,7 @@ export const TEST_IDENTITY_CONFIG: Config = {
       account: "example-agent",
       name: "OpenCode Agent",
       email: "example-agent@noreply.gitea.example.test",
+      description: "Gitea agent for example repositories",
       provider: "gitea",
       repos: ["example/*"],
       agent: true,
@@ -35,6 +36,7 @@ export const TEST_IDENTITY_CONFIG: Config = {
       account: "test[bot]",
       name: "Test Bot",
       email: "123+test[bot]@users.noreply.github.com",
+      description: "GitHub App for the Otti repository",
       provider: "github-app",
       repos: ["OpenBackbone/otti"],
       agent: true,
@@ -52,8 +54,6 @@ export const TEST_IDENTITY_CONFIG: Config = {
 
 export const TEST_PLUGIN_OPTIONS = { identity: TEST_IDENTITY_CONFIG }
 
-/** Environment variable the shell searches for tools. */
-export const PATH_ENV = "PATH"
 /** Prefix of every temporary directory a test creates. */
 export const TEMPORARY_DIRECTORY_PREFIX = "agent-identity-test-"
 /** Body of the stand-in tool binaries. */

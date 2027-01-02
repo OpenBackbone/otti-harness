@@ -12,11 +12,11 @@
 
 ## Commands
 
-Run `git` and `gh` in the checkout; the wrappers resolve the selected identity
-and inject its author and credentials, then run the real tool with all
-arguments unchanged. `gh auth`, `git config`, remote changes and `gh api`
-writes all pass through. Use `gh pr create`, `gh pr comment`, `gh pr review`,
-`gh issue`, `gh pr checks`, `gh pr view` and `gh api` normally.
+Select the GitHub identity with `identity_switch`, then run `git` and `gh`
+with the shell working directory at the checkout. The plugin shell hook
+injects that identity's author, installation token and GitHub config, and the
+tools run with all arguments unchanged. Use `gh pr create`, `gh pr comment`,
+`gh pr review`, `gh issue`, `gh pr checks`, `gh pr view` and `gh api` normally.
 
 ## Failures
 
@@ -28,8 +28,8 @@ writes all pass through. Use `gh pr create`, `gh pr comment`, `gh pr review`,
 - `403 Resource not accessible by integration` — a missing permission, or the
   installation was not re-approved after a permission change.
 - `refusing to allow a GitHub App to ... workflow` — missing Workflows permission.
-- `no agent identity` — the checkout remote does not match any identity's
-  `repos` pattern in plugin options, or the App is not installed on it.
+- `no agent identity` — no identity in `identity_list` matches the checkout
+  remote's host and `repos` pattern, or the App is not installed on it.
 
 The private key is the highest-value secret: mode `0600`, outside any repo, one
 per machine, and revocable. Only run agents on trusted branches; do not let an
@@ -45,7 +45,8 @@ untrusted branch load its own `.opencode` plugins.
 3. Generate a private key and store it in the configured `credentialsPath`
    (for example `~/.config/opencode/github-app/<app-slug>.pem`) with mode `0600`.
 4. Install the app on the target org or account (all or selected repositories).
-5. Fill the identity entry in the `otti-identity` plugin options:
+5. Fill the identity entry in the `otti-identity` plugin options (with a clear
+   `description` for agents):
 
 ```sh
 gh api /orgs/<org>/installations \
@@ -57,7 +58,8 @@ gh api '/users/<app-slug>[bot]' --jq .id
    `app.id`, `app.installation`, `app.key` (the file name under
    `credentialsPath`), and `email` to
    `<bot-id>+<app-slug>[bot]@users.noreply.github.com`.
-6. Select and test the identity with a throwaway branch, commit, push, PR and
+6. Confirm the identity appears in `identity_list`, select it with
+   `identity_switch`, and test with a throwaway branch, commit, push, PR and
    comment. Delete the branch and close the PR.
 
 If permissions change later, re-approve them on the installation; old tokens

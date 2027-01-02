@@ -95,6 +95,8 @@ describe("otti-identity options", () => {
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], repos: ["not-a-repo"] }] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], repos: [] }] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], email: undefined }] }),
+      withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], description: 42 }] }),
+      withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], description: "" }] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[2], agent: true }] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], id: "gitea-bot", account: "dup" }, TEST_IDENTITY_CONFIG.identities[0]] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[1], app: { id: 1, installation: 2, key: "/abs.pem" } }] }),

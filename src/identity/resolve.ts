@@ -1,10 +1,10 @@
-import { loadConfig } from "./config";
 import { repoInfo } from "./git";
 import {
+  NO_APPLICABLE_IDENTITY_DETAIL,
+  NO_IDENTITY_SELECTED_DETAIL,
   NOT_IN_CHECKOUT_MESSAGE,
   UNKNOWN_PUSH_REMOTE_MESSAGE,
   UNREADABLE_SELECTION_DETAIL,
-  USE_COMMAND,
 } from "../constants";
 import { formatRemoteLabel, matchesRepo, parseRemote } from "./remote";
 import { hasSelectionFile, readSelection, writeSelection } from "./selection";
@@ -12,12 +12,12 @@ import { LayerError, type Config, type Identity, type ParsedRemote, type RepoInf
 
 /** A resolved checkout known to be a git repo with a configured remote. */
 interface KnownCheckout {
-  config: Config;
   resolved: Resolved;
   repo: RepoInfo;
   remote: ParsedRemote;
 }
 
+/** Resolves the explicit worktree selection for a checkout without auto-selecting an identity. */
 export function resolve(config: Config, cwd: string): Resolved {
   const repo = repoInfo(cwd);
   if (!repo) {
@@ -42,33 +42,28 @@ export function resolve(config: Config, cwd: string): Resolved {
   const owner = identities.filter((identity) => !identity.agent);
   const selection = readSelection(repo.gitDir);
   const selectionExists = hasSelectionFile(repo.gitDir);
-  const selectedFromSelection = selection
+  const selected = selection
     ? (agent.find((identity) => identity.id === selection.identity) ?? null)
     : null;
-  const selected = selectedFromSelection
-    ?? (!selectionExists && agent.length === 1 ? agent[0] : null);
 
   let problem: string | undefined;
-  if (agent.length === 0) problem = `no agent identity for ${formatRemoteLabel(remote)}`;
-  if (problem === undefined && selection && !selectedFromSelection) {
+  if (agent.length === 0) problem = NO_APPLICABLE_IDENTITY_DETAIL;
+  if (problem === undefined && selection && !selected) {
     problem = `selected identity ${selection.identity} is not available for this checkout`;
   }
-  if (problem === undefined && !selected && selectionExists) {
-    problem = `${UNREADABLE_SELECTION_DETAIL} ${USE_COMMAND} ${agent[0].id}`;
-  }
-  if (problem === undefined && agent.length > 1 && !selected) {
-    problem = "several agent identities are available; choose one";
-  }
+  if (problem === undefined && selectionExists && !selected) problem = UNREADABLE_SELECTION_DETAIL;
+  if (problem === undefined && !selected) problem = NO_IDENTITY_SELECTED_DETAIL;
 
   return { repo, remote, agent, owner, selection, selected, problem };
 }
 
-export function current(cwd = process.cwd()): Resolved {
-  return resolve(loadConfig(), cwd);
-}
-
-export function useIdentity(id: string, cwd = process.cwd()): { resolved: Resolved; identity: Identity } {
-  const { resolved, repo, remote } = resolveKnownCheckout(cwd);
+/** Writes the explicit selection for a checkout; refuses owner and out-of-scope identities. */
+export function useIdentity(
+  config: Config,
+  id: string,
+  cwd = process.cwd(),
+): { resolved: Resolved; identity: Identity } {
+  const { resolved, repo, remote } = resolveKnownCheckout(config, cwd);
   const identity = resolved.agent.find((candidate) => candidate.id === id);
   if (!identity) {
     const owner = resolved.owner.find((candidate) => candidate.id === id);
@@ -87,51 +82,6 @@ export function useIdentity(id: string, cwd = process.cwd()): { resolved: Resolv
   return { resolved: { ...resolved, selection, selected: identity, problem: undefined }, identity };
 }
 
-export function selectedIdentity(cwd = process.cwd()): { config: Config; resolved: Resolved; identity: Identity } {
-  const { config, resolved } = resolveKnownCheckout(cwd);
-  if (!resolved.selected) throw new LayerError(resolved.problem ?? "no identity selected");
-  return { config, resolved, identity: resolved.selected };
-}
-
-export function describe(resolved: Resolved): string {
-  const lines: string[] = [];
-  if (!resolved.repo) {
-    return NOT_IN_CHECKOUT_MESSAGE;
-  }
-  lines.push(`repo: ${resolved.repo.root}`);
-  if (resolved.repo.branch) lines.push(`branch: ${resolved.repo.branch}`);
-  lines.push(`push: ${resolved.repo.url ?? "(none)"}`);
-  lines.push(`origin: ${resolved.repo.origin ?? "(none)"}`);
-  if (resolved.remote) {
-    lines.push(
-      `target: ${formatRemoteLabel(resolved.remote)}`,
-      `canonical: ${resolved.remote.canonical}`,
-    );
-  } else {
-    lines.push("target: unknown");
-  }
-
-  lines.push("", "agent identities:");
-  if (resolved.agent.length === 0) lines.push("  (none)");
-  for (const identity of resolved.agent) {
-    const mark = resolved.selected?.id === identity.id ? "*" : " ";
-    lines.push(` ${mark} ${identity.id}  ${identity.account}`);
-  }
-
-  lines.push("", "owner identities:");
-  if (resolved.owner.length === 0) lines.push("  (none)");
-  for (const identity of resolved.owner) {
-    lines.push(`   ${identity.id}  ${identity.account}  owner-only`);
-  }
-
-  const selectedLabel = resolved.selected
-    ? (resolved.selection ? resolved.selected.id : `${resolved.selected.id} (auto-selected)`)
-    : "(none)";
-  lines.push("", `selected: ${selectedLabel}`);
-  if (resolved.problem) lines.push(`next: ${resolved.problem}`);
-  return lines.join("\n");
-}
-
 /** Names the checkout a message is about: its `host/owner/repo`, else its root. */
 export function getTargetLabel(resolved: Resolved): string {
   if (!resolved.remote) return resolved.repo?.root ?? "this checkout";
@@ -139,10 +89,9 @@ export function getTargetLabel(resolved: Resolved): string {
 }
 
 /** Resolves a checkout, failing unless it is a git repo whose push remote the config knows. */
-function resolveKnownCheckout(cwd: string): KnownCheckout {
-  const config = loadConfig();
+function resolveKnownCheckout(config: Config, cwd: string): KnownCheckout {
   const resolved = resolve(config, cwd);
   if (!resolved.repo) throw new LayerError(NOT_IN_CHECKOUT_MESSAGE);
   if (!resolved.remote) throw new LayerError(resolved.problem ?? UNKNOWN_PUSH_REMOTE_MESSAGE);
-  return { config, resolved, repo: resolved.repo, remote: resolved.remote };
+  return { resolved, repo: resolved.repo, remote: resolved.remote };
 }

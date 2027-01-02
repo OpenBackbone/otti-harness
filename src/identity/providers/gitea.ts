@@ -1,3 +1,4 @@
+import { GITEA_CLI_USER_ENV } from "../../constants";
 import { findTool } from "../git";
 import { getCommitIdentityEnv } from "./commit-identity";
 import { LayerError, type Config, type Identity } from "../types";
@@ -35,11 +36,11 @@ export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
   return { env, config: entries };
 }
 
+/** Returns the environment that selects the configured gitea CLI account, when one exists. */
 export function giteaToolEnv(config: Config, identity: Identity): ProviderEnv {
   const host = config.hosts[identity.host];
-  if (!host?.gt_user) throw new LayerError(`host ${identity.host} has no gt_user`);
   return {
-    env: { GITEA_CLI_USER: host.gt_user },
+    env: host?.gt_user ? { [GITEA_CLI_USER_ENV]: host.gt_user } : {},
     config: [],
   };
 }

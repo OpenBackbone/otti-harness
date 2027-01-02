@@ -1,14 +1,13 @@
 {
   "name": "otti-harness",
   "version": "0.1.0",
-  "description": "Portable OpenCode V2 plugin for resolver-only forge credential injection (otti-identity).",
+  "description": "Portable OpenCode V2 plugin for explicit forge identity selection (otti-identity).",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
     "./identity": "./src/identity/index.ts"
   },
   "files": [
-    "bin",
     "src",
     "README.md",
     "LICENSE"

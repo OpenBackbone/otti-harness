@@ -1,12 +1,13 @@
 ---
 name: Git
-description: Agent git identity selection, wrappers, remotes, branches, PRs, issues and repos across Gitea and GitHub. Use before any git, gh or gt write, when a checkout has no selected identity, when cloning, syncing, creating a repo or opening a PR or issue, or when setting up a GitHub App or switching between Gitea and GitHub.
+description: Agent git identity selection with the identity_list and identity_switch tools, remotes, branches, PRs, issues and repos across Gitea and GitHub. Use before any git, gh or gt write, when a checkout has no selected identity, when cloning, syncing, creating a repo or opening a PR or issue, or when setting up a GitHub App or switching between Gitea and GitHub.
 ---
 
 ## Layout
 
-- Identity configuration: `otti-identity` plugin options in `opencode.json` (`hosts`, `identities`, `credentialsPath`).
-- Command wrappers: the plugin package `bin/` directory (`git`, `gh`, `gt`, `agent-identity`; put on `PATH` by the identity plugin).
+- Identity configuration: `otti-identity` plugin options in `opencode.json` (`hosts`, `identities` with `description`, `credentialsPath`).
+- Identity tools: `identity_list` shows the identities available for a checkout, their descriptions and the current selection; `identity_switch` selects one for that checkout worktree.
+- The plugin shell hook injects the selected identity's commit author and credentials into `git`, `gh` and `gt` commands. Nothing is injected until an identity is explicitly selected.
 
 Read only the host guide you need beside this file:
 
@@ -17,22 +18,20 @@ Read only the host guide you need beside this file:
 
 ## Rules
 
-- Owner identities are owner-only; `agent-identity use` refuses them. Never use an owner identity, another checkout's identity, or personal credentials.
-- Never bypass wrappers via an absolute `git` path, `git -c user.*`, `--author`, or repo-local `credential.*`.
-- If a checkout has no agent identity, stop and ask the owner.
-- Wrappers never block a command: when no identity resolves, or resolution fails, they pass the command through unchanged. Run `agent-identity status` to check the selection instead of working around the wrappers.
-- Keep checkout remotes canonical to the configured host URL. Never write an identity's SSH alias or credentials into a remote: wrappers inject them per command.
-- Identity bindings come from the plugin config: Gitea identities set Git author and `GITEA_CLI_USER`; GitHub App identities mint a one-hour installation token for `git` and `gh`.
+- Owner identities are owner-only; `identity_switch` refuses them. Never use an owner identity, another checkout's identity, or personal credentials.
+- Select an identity with `identity_switch` before any `git`, `gh` or `gt` write. If `identity_list` has no applicable identity or its descriptions do not make the choice clear, ask the owner.
+- Never override the selected identity's author or credentials via repo-local git config, `git -c user.*`, `--author`, or `credential.*`.
+- With no identity selected, no author or credentials are injected; read-only `git` still works.
+- Keep checkout remotes canonical to the configured host URL. Never write an SSH alias or token into a remote.
+- Run `git`, `gh` and `gt` commands with the shell working directory at the target checkout. The hook resolves identity from the command's starting directory, not from `-C` or `cd` targets.
+- Identity bindings come from plugin config: Gitea identities set Git author and `GITEA_CLI_USER`; GitHub App identities mint a one-hour installation token for `git` and `gh`.
 
 ## Procedures
 
 ### First write in a checkout or worktree
 
-```sh
-agent-identity status
-agent-identity use <identity>
-```
+Call `identity_list` for the checkout path, choose an available identity whose description matches the work, and call `identity_switch` with its id and the checkout path.
 
-- Read-only `git` works without a selection; `status` prints the push remote, host, available identities, and active selection.
-- Every new worktree starts unselected; run `status` and `use` again there.
+- Every new worktree starts unselected; list and switch again there.
+- If the available descriptions are ambiguous or none applies, ask the owner before switching.
 - Record the selected identity in the task issue.

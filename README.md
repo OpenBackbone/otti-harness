@@ -2,10 +2,10 @@
 
 One portable [OpenCode](https://opencode.ai) V2 plugin:
 
-- **`otti-identity`** (export `./identity`) — forge credentials: wrapper
-  commands (`agent-identity`, `git`, `gh`, `gt`) first on `PATH` that resolve
-  the checkout's identity and inject commit author and credentials, then run
-  the real command unchanged. It blocks nothing. See
+- **`otti-identity`** (export `./identity`) — explicit forge identity
+  selection for agents. It registers `identity_list` and `identity_switch`
+  tools and a shell hook that injects the selected identity's commit author
+  and forge credentials into `git`, `gh` and `gt`. See
   [`src/identity/README.md`](src/identity/README.md) for the identity model.
 
 The package has one entrypoint, `otti-identity`, carrying its own options
@@ -40,6 +40,7 @@ section (see Install).
               "account": "example-agent",
               "name": "OpenCode Agent",
               "email": "example-agent@noreply.gitea.example.test",
+              "description": "Gitea agent for example repositories: commits, pushes, PRs, issues, comments and reviews.",
               "provider": "gitea",
               "repos": ["example/*"],
               "agent": true
@@ -50,6 +51,7 @@ section (see Install).
               "account": "example-agent[bot]",
               "name": "Example Agent",
               "email": "12345+example-agent[bot]@users.noreply.github.com",
+              "description": "GitHub App for example repositories: commits, pushes, PRs and reviews.",
               "provider": "github-app",
               "repos": ["example/*"],
               "agent": true,
@@ -59,6 +61,7 @@ section (see Install).
               "id": "owner-gitea",
               "host": "gitea",
               "account": "example-owner",
+              "description": "Owner Gitea account; owner-only.",
               "provider": "owner",
               "agent": false
             }
@@ -78,18 +81,24 @@ warning and stay inactive. `credentialsPath` must be absolute or start with
 
 The plugin registers the bundled `git` identity skill from
 `src/identity/skills/git/` (its `SKILL.md` with the `gitea.md` and `github.md`
-host guides), puts the package's `bin/` wrapper directory first on the shell
-`PATH`, and exports the validated config as JSON to shells and plugin-spawned
-commands.
+host guides), the two identity tools, and one shell hook.
 
-The wrappers (`git`, `gh`, `gt`) resolve the checkout's selected identity for
-the effective directory (`git -C`/`--git-dir` aware), inject the commit author
-and forge credentials (gitea env/config entries, GitHub App token via
-`GH_TOKEN`/`GH_HOST`, gitea `GITEA_CLI_USER`), and exec the real tool with all
-arguments untouched. When no identity resolves — or resolution fails — the
-command runs unchanged, so `gh`/`gt auth`, `git config` writes, `git remote`
-changes, and `gh api` writes all pass through. The identity layer configures
-and never blocks.
+- **`identity_list({ directory? })`** shows the checkout, its target remote,
+  the current selection and the available agent identities with their
+  `description`. Nothing is selected automatically.
+- **`identity_switch({ identity, directory? })`** stores one agent identity as
+  the worktree selection in `.git/agent-identity.json`. Owner identities and
+  identities whose host or `repos` do not match the checkout are refused.
+- **Shell hook (`create.before`)** injects the explicitly selected identity
+  into the shell environment: `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, Gitea URL
+  rewrite plus `gt` credential helper and `GITEA_CLI_USER`, or GitHub App
+  `GH_TOKEN`/`GH_HOST` plus an HTTP authorization header and URL rewrites.
+  With no selection, or on resolution/token failure, the environment is left
+  unchanged; commands are never blocked.
+
+The hook reads the shell command's starting directory, so run forge commands
+with the shell working directory at the selected checkout instead of relying
+on `git -C` or `cd` from another checkout.
 
 ## Configuration reference
 
@@ -112,7 +121,8 @@ Host fields:
 | `gt_user` | no | `gt` CLI account for Gitea credentials. |
 
 Agent identities need `id`, `host`, `account`, `name`, `email`, `provider`,
-`repos` and `agent: true`; GitHub App identities also need
+`repos` and `agent: true`; `description` is optional and shown by
+`identity_list`. GitHub App identities also need
 `app: { id, installation, key }`. Owner identities set `provider: owner` and
 `agent: false`.
 
@@ -120,9 +130,9 @@ Agent identities need `id`, `host`, `account`, `name`, `email`, `provider`,
 
 The package is intentionally generic:
 
-- `otti-identity` manages git identity wrappers and forge credential providers
-  from plugin options, while machine-specific hosts, keys, and paths stay in
-  plugin configuration.
+- `otti-identity` manages explicit git identity selection and forge credential
+  injection from plugin options, while machine-specific hosts, keys, and paths
+  stay in plugin configuration.
 - Coding rules and other agent instructions live in workspace repositories,
   not in this package.
 
