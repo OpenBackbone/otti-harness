@@ -43,6 +43,22 @@ describe("SessionTodoStore", () => {
     const store = new SessionTodoStore(storage)
     expect(renderTodos(await store.list("s1"))).toBe("(no todos)")
   })
+
+  test("closes the list and empties Context when every todo is done", async () => {
+    const { storage, data } = createMapStorage()
+    const notes = new SessionNoteStore(storage)
+    const todos = new SessionTodoStore(storage)
+    await notes.add("s1", "a finding")
+    await todos.add("s1", "first")
+    await todos.add("s1", "second")
+    await todos.setStatus("s1", "T1", "done")
+    expect(renderActiveNotes(await notes.listActive("s1"))).toContain("a finding")
+    await todos.setStatus("s1", "T2", "done")
+    expect(await notes.listActive("s1")).toEqual([])
+    expect(await todos.list("s1")).toEqual([])
+    expect(data.get("otti-harness.context:s1")).toEqual({ notes: [], todos: [] })
+    expect(await todos.add("s1", "next task")).toMatchObject({ id: "T1" })
+  })
 })
 
 describe("SessionTodoStore validation", () => {
