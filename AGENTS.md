@@ -8,13 +8,15 @@ author/credentials, blocking nothing).
 
 - Entrypoint: `src/identity/index.ts` (`otti-identity`, export `./identity`).
   It parses only its own options (`src/options.ts`); unknown keys are rejected.
-- `src/identity/` is the agent-identity layer: registry config, identity
+- `src/identity/` is the agent-identity layer: config loading, identity
   resolution, and selection (`config.ts`, `resolve.ts`, `selection.ts`),
-  workspace, remote, and git helpers (`workspace.ts`, `remote.ts`, `git.ts`),
-  wrapper runtime (`runtime.ts`), the `agent-identity` CLI and wrapper entry
-  points (`cli.ts`, `command-line.ts`, `agent-exec.ts`), registry `check` and
-  `migrate`, the bundled git identity skill (`skills.ts`), and forge credential
-  providers (`providers/`). `src/identity/README.md` diagrams the layer.
+  remote and git helpers (`remote.ts`, `git.ts`), wrapper runtime
+  (`runtime.ts`), the `agent-identity` CLI and wrapper entry points (`cli.ts`,
+  `command-line.ts`, `agent-exec.ts`), the bundled git identity skill
+  (`skills.ts`), and forge credential providers (`providers/`).
+  `src/identity/README.md` diagrams the layer.
+- `bin/` holds the wrapper entry points (`agent-identity`, `git`, `gh`, `gt`)
+  shipped with the package.
 - Shared plumbing: `src/constants.ts` (every literal value, defined once),
   `src/options.ts`, `src/command.ts` (external commands behind one runner
   interface), `src/errors.ts`, `src/plugin-root.ts`, and

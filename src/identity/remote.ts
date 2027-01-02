@@ -68,7 +68,7 @@ export function formatRepoName(remote: ParsedRemote): string {
   return `${remote.owner}/${remote.repo}`;
 }
 
-/** Returns the `host/owner/repo` name of a remote, as the registry's `checkouts` writes it. */
+/** Returns the `host/owner/repo` name of a remote as the selection and messages show it. */
 export function formatRemoteLabel(remote: ParsedRemote): string {
   return `${remote.host}/${formatRepoName(remote)}`;
 }

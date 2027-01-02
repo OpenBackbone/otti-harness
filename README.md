@@ -13,7 +13,7 @@ section (see Install).
 
 ## Install
 
-```jsonc
+```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
@@ -21,9 +21,48 @@ section (see Install).
       "package": "otti-harness/identity",
       "options": {
         "identity": {
-          "registryPath": ".opencode/identities.yaml",
-          "workspaceLayoutPath": "workspace.yaml",
-          "ingressRoutesPath": "routes.yaml"
+          "credentialsPath": "~/.config/opencode/github-app",
+          "hosts": {
+            "gitea": {
+              "canonical": "ssh://git@192.0.2.10:222/",
+              "web": "https://gitea.example.test",
+              "ssh_alias": "gitea-bot",
+              "gt_user": "example-agent"
+            },
+            "github": {
+              "canonical": "https://github.com/"
+            }
+          },
+          "identities": [
+            {
+              "id": "gitea-bot",
+              "host": "gitea",
+              "account": "example-agent",
+              "name": "OpenCode Agent",
+              "email": "example-agent@noreply.gitea.example.test",
+              "provider": "gitea",
+              "repos": ["example/*"],
+              "agent": true
+            },
+            {
+              "id": "github-bot",
+              "host": "github",
+              "account": "example-agent[bot]",
+              "name": "Example Agent",
+              "email": "12345+example-agent[bot]@users.noreply.github.com",
+              "provider": "github-app",
+              "repos": ["example/*"],
+              "agent": true,
+              "app": { "id": 123, "installation": 456, "key": "example-agent.pem" }
+            },
+            {
+              "id": "owner-gitea",
+              "host": "gitea",
+              "account": "example-owner",
+              "provider": "owner",
+              "agent": false
+            }
+          ]
         }
       }
     }
@@ -31,28 +70,17 @@ section (see Install).
 }
 ```
 
-All options are optional; omitted fields take the defaults listed in the
-Configuration reference. The parser rejects unknown keys, and invalid options
-make the plugin log a warning and stay inactive.
-
-> Migrating from the pre-rewrite config: the `task`, `guards`, `reviewers`,
-> `codingRules`, and `binaries` sections are no longer accepted, and neither
-> are `identity.prPolicyCheckerPath` or `identity.sync`. A config still
-> carrying them makes the plugin log `invalid options` and stay inactive
-> until the stale keys are removed. The `otti-agents` plugin and the
-> `./agents` export were removed; the coding rules live in
-> [`AspadaX/.agents`](https://github.com/AspadaX/.agents) again.
+The parser rejects unknown keys, and invalid options make the plugin log a
+warning and stay inactive. A leading `~/` in `credentialsPath` expands to the
+home directory.
 
 ## otti-identity
 
-When `identity.enabled` is true, the plugin registers the bundled `git`
-identity skill from `src/identity/skills/git/` (its `SKILL.md` with the
-`gitea.md` and `github.md` host guides). When the registry file and its
-sibling wrapper directory also exist, the plugin puts the wrapper directory
-first on the shell `PATH` and exports the registry path, workspace root,
-wrapper bin directory, and configured workspace paths — under both
-`OTTI_HARNESS_ROOT` and `OTTI_IDENTITY_ROOT` (plugin package root) so wrapper
-scripts written against either name keep working.
+The plugin registers the bundled `git` identity skill from
+`src/identity/skills/git/` (its `SKILL.md` with the `gitea.md` and `github.md`
+host guides), puts the package's `bin/` wrapper directory first on the shell
+`PATH`, and exports the validated config as JSON to shells and plugin-spawned
+commands.
 
 The wrappers (`git`, `gh`, `gt`) resolve the checkout's selected identity for
 the effective directory (`git -C`/`--git-dir` aware), inject the commit author
@@ -67,23 +95,34 @@ and never blocks.
 
 ### `identity` (otti-identity)
 
-Paths are relative to the workspace root unless absolute; a leading `~/`
-expands to the home directory.
-
-| Option | Default | Description |
+| Option | Required | Description |
 | --- | --- | --- |
-| `enabled` | `true` | Enable the identity wrapper hook and environment export. |
-| `registryPath` | `".opencode/identities.yaml"` | Identity registry file; its sibling `bin/` directory holds the wrappers. |
-| `workspaceLayoutPath` | `"workspace.yaml"` | Workspace layout file used to resolve host addresses and checkouts. |
-| `ingressRoutesPath` | `"routes.yaml"` | Ingress routes file used to resolve host web domains. |
+| `credentialsPath` | for GitHub App identities | Directory holding GitHub App private keys; `app.key` is a relative file name under it. |
+| `hosts` | yes | Map of host id to host configuration. |
+| `identities` | yes | Non-empty list of identities; `repos` scopes an agent identity to `owner/repo` patterns on its host. |
+
+Host fields:
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `canonical` | yes | Canonical remote base URL; its hostname is an alias. |
+| `web` | no | Web base URL for the host; its hostname is an alias. |
+| `aliases` | no | Extra remote host aliases. |
+| `ssh_alias` | no | Agent SSH host alias for Gitea remotes; also an alias. |
+| `gt_user` | no | `gt` CLI account for Gitea credentials. |
+
+Agent identities need `id`, `host`, `account`, `name`, `email`, `provider`,
+`repos` and `agent: true`; GitHub App identities also need
+`app: { id, installation, key }`. Owner identities set `provider: owner` and
+`agent: false`.
 
 ## Scope
 
 The package is intentionally generic:
 
 - `otti-identity` manages git identity wrappers and forge credential providers
-  from a workspace registry, while machine-specific hosts, keys, and paths
-  stay in local configuration.
+  from plugin options, while machine-specific hosts, keys, and paths stay in
+  plugin configuration.
 - Coding rules and other agent instructions live in workspace repositories,
   not in this package.
 
@@ -98,9 +137,9 @@ bun run typecheck
 bun test
 ```
 
-Tests are run through the public module APIs and use synthetic fixtures
-captured from real git output. Keep fixtures, examples, and docs free of
-private hosts, names, and credentials.
+Tests are run through the public module APIs and use synthetic fixtures.
+Keep fixtures, examples, and docs free of private hosts, names, and
+credentials.
 
 ## License
 

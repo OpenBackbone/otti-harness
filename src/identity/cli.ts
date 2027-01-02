@@ -1,20 +1,16 @@
-import { formatCheck, hasErrors, runCheck } from "./check";
-import { getOptionValue, runMain } from "./command-line";
-import { WORKSPACE_OPTION } from "../constants";
-import { runMigrate } from "./migrate";
+import { runMain } from "./command-line";
 import { mintToken } from "./providers/github-app";
 import { current, describe, getTargetLabel, selectedIdentity, useIdentity } from "./resolve";
 import { LayerError } from "./types";
 
 const [command, ...args] = process.argv.slice(2);
-const workspace = getOptionValue(args, [WORKSPACE_OPTION]);
 
 runMain(main);
 
 async function main(): Promise<void> {
   switch (command) {
     case "status": {
-      const resolved = await current();
+      const resolved = current();
       if (args.includes("--json")) {
         console.log(JSON.stringify(resolved, null, 2));
       } else {
@@ -25,35 +21,23 @@ async function main(): Promise<void> {
     case "use": {
       const id = args[0];
       if (!id) throw new LayerError("usage: agent-identity use <identity>");
-      const { resolved, identity } = await useIdentity(id);
+      const { resolved, identity } = useIdentity(id);
       console.log(`selected ${identity.id} (${identity.account}) for ${getTargetLabel(resolved)}`);
       console.log("record the identity in the task issue; writes now use it");
-      return;
-    }
-    case "check": {
-      const issues = await runCheck(workspace, { ci: args.includes("--ci") });
-      formatCheck(issues);
-      process.exit(hasErrors(issues) ? 1 : 0);
-    }
-    case "migrate": {
-      const dryRun = args.includes("--dry-run");
-      const actions = await runMigrate(workspace, { dryRun });
-      if (actions.length === 0) console.log("nothing to migrate");
-      else for (const action of actions) console.log(`${dryRun ? "would " : ""}${action}`);
       return;
     }
     case "credential": {
       const host = args[0];
       const action = args[1];
       if (action === "store" || action === "erase") return;
-      const { resolved, identity } = await selectedIdentity();
+      const { config, identity } = selectedIdentity();
       if (host && host !== identity.host) {
         throw new LayerError(`credential request for ${host}, but the selected identity is ${identity.id} on ${identity.host}`);
       }
       if (identity.provider !== "github-app") {
         throw new LayerError(`${identity.id} does not provide git credentials through this helper`);
       }
-      const token = await mintToken(identity);
+      const token = await mintToken(identity, config.credentialsPath);
       console.log("username=x-access-token");
       console.log(`password=${token.token}`);
       return;
@@ -64,11 +48,10 @@ async function main(): Promise<void> {
 
   agent-identity status [--json]     show the checkout, host and available identities
   agent-identity use <identity>      select an agent identity for this worktree
-  agent-identity check [--ci] [--workspace PATH]
-                                     validate the registry, checkouts and local defaults
-  agent-identity migrate [--dry-run] [--workspace PATH]
-                                     normalize agent-alias remotes and remove repo-local overrides
   agent-identity credential <host>   git credential helper (internal)
+
+Identity hosts, identities and the GitHub App credential directory are configured
+in the otti-identity plugin options in opencode.json.
 
 Run "use" in a checkout to select an agent identity; the git/gh/gt wrappers then
 inject its author and credential. With no identity selected, commands run

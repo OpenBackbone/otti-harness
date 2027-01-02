@@ -1,4 +1,0 @@
-0	0	old.txt => "n\303\252w.txt"
-0	1	removed.txt
-1	0	"requirements\303\251.txt"
-1	0	"ta\tb.txt"

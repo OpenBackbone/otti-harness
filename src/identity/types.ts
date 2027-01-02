@@ -1,31 +1,5 @@
-export type Use =
-  | "read"
-  | "write"
-  | "commit"
-  | "push"
-  | "pr"
-  | "comment"
-  | "review"
-  | "merge"
-  | "issue"
-  | "admin";
-
-export const USES: Use[] = [
-  "read",
-  "write",
-  "commit",
-  "push",
-  "pr",
-  "comment",
-  "review",
-  "merge",
-  "issue",
-  "admin",
-];
-
 export interface HostConfig {
-  model?: string;
-  canonical?: string;
+  canonical: string;
   web?: string;
   aliases?: string[];
   ssh_alias?: string;
@@ -46,15 +20,13 @@ export interface Identity {
   email?: string;
   provider: "gitea" | "github-app" | "owner";
   repos?: string[];
-  uses: Use[];
   agent: boolean;
   app?: AppConfig;
 }
 
 export interface Config {
-  version: number;
+  credentialsPath?: string;
   hosts: Record<string, HostConfig>;
-  checkouts?: Record<string, string>;
   identities: Identity[];
 }
 

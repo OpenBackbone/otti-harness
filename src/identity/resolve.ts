@@ -10,7 +10,7 @@ import { formatRemoteLabel, matchesRepo, parseRemote } from "./remote";
 import { hasSelectionFile, readSelection, writeSelection } from "./selection";
 import { LayerError, type Config, type Identity, type ParsedRemote, type RepoInfo, type Resolved, type Selection } from "./types";
 
-/** A resolved checkout known to be a git repo with a registry remote. */
+/** A resolved checkout known to be a git repo with a configured remote. */
 interface KnownCheckout {
   config: Config;
   resolved: Resolved;
@@ -63,12 +63,12 @@ export function resolve(config: Config, cwd: string): Resolved {
   return { repo, remote, agent, owner, selection, selected, problem };
 }
 
-export async function current(cwd = process.cwd()): Promise<Resolved> {
-  return resolve(await loadConfig(), cwd);
+export function current(cwd = process.cwd()): Resolved {
+  return resolve(loadConfig(), cwd);
 }
 
-export async function useIdentity(id: string, cwd = process.cwd()): Promise<{ resolved: Resolved; identity: Identity }> {
-  const { resolved, repo, remote } = await resolveKnownCheckout(cwd);
+export function useIdentity(id: string, cwd = process.cwd()): { resolved: Resolved; identity: Identity } {
+  const { resolved, repo, remote } = resolveKnownCheckout(cwd);
   const identity = resolved.agent.find((candidate) => candidate.id === id);
   if (!identity) {
     const owner = resolved.owner.find((candidate) => candidate.id === id);
@@ -87,8 +87,8 @@ export async function useIdentity(id: string, cwd = process.cwd()): Promise<{ re
   return { resolved: { ...resolved, selection, selected: identity, problem: undefined }, identity };
 }
 
-export async function selectedIdentity(cwd = process.cwd()): Promise<{ config: Config; resolved: Resolved; identity: Identity }> {
-  const { config, resolved } = await resolveKnownCheckout(cwd);
+export function selectedIdentity(cwd = process.cwd()): { config: Config; resolved: Resolved; identity: Identity } {
+  const { config, resolved } = resolveKnownCheckout(cwd);
   if (!resolved.selected) throw new LayerError(resolved.problem ?? "no identity selected");
   return { config, resolved, identity: resolved.selected };
 }
@@ -115,13 +115,13 @@ export function describe(resolved: Resolved): string {
   if (resolved.agent.length === 0) lines.push("  (none)");
   for (const identity of resolved.agent) {
     const mark = resolved.selected?.id === identity.id ? "*" : " ";
-    lines.push(` ${mark} ${identity.id}  ${identity.account}  uses: ${identity.uses.join(", ")}`);
+    lines.push(` ${mark} ${identity.id}  ${identity.account}`);
   }
 
   lines.push("", "owner identities:");
   if (resolved.owner.length === 0) lines.push("  (none)");
   for (const identity of resolved.owner) {
-    lines.push(`   ${identity.id}  ${identity.account}  owner-only  uses: ${identity.uses.join(", ")}`);
+    lines.push(`   ${identity.id}  ${identity.account}  owner-only`);
   }
 
   const selectedLabel = resolved.selected
@@ -138,9 +138,9 @@ export function getTargetLabel(resolved: Resolved): string {
   return formatRemoteLabel(resolved.remote);
 }
 
-/** Resolves a checkout, failing unless it is a git repo whose push remote the registry knows. */
-async function resolveKnownCheckout(cwd: string): Promise<KnownCheckout> {
-  const config = await loadConfig();
+/** Resolves a checkout, failing unless it is a git repo whose push remote the config knows. */
+function resolveKnownCheckout(cwd: string): KnownCheckout {
+  const config = loadConfig();
   const resolved = resolve(config, cwd);
   if (!resolved.repo) throw new LayerError(NOT_IN_CHECKOUT_MESSAGE);
   if (!resolved.remote) throw new LayerError(resolved.problem ?? UNKNOWN_PUSH_REMOTE_MESSAGE);

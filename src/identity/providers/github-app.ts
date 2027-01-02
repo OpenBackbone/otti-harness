@@ -1,9 +1,9 @@
 import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { SignJWT, importPKCS8 } from "jose";
 
-import { expandHome } from "../config";
-import { CLI_NAME } from "../../constants";
+import { CLI_NAME, GITHUB_HOSTNAME } from "../../constants";
 import { LayerError, type Identity, type ParsedRemote } from "../types";
 import { getCommitIdentityEnv } from "./commit-identity";
 import type { ProviderEnv } from "./gitea";
@@ -27,6 +27,7 @@ export async function signJwt(appId: number, privateKey: string, now = Math.floo
 
 export async function mintToken(
   identity: Identity,
+  credentialsPath: string | undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<InstallationToken> {
   if (identity.provider !== "github-app" || !identity.app) {
@@ -36,7 +37,10 @@ export async function mintToken(
     throw new LayerError(`GitHub App is not configured for ${identity.id}; the owner must create and install it`);
   }
 
-  const keyPath = expandHome(identity.app.key);
+  if (!credentialsPath) {
+    throw new LayerError(`identity ${identity.id} needs identity.credentialsPath for its GitHub App key`);
+  }
+  const keyPath = resolve(credentialsPath, identity.app.key);
   let privateKey: string;
   try {
     privateKey = readFileSync(keyPath, "utf8");
@@ -71,13 +75,13 @@ export async function mintToken(
 export function githubGitEnv(identity: Identity, remote: ParsedRemote): ProviderEnv {
   const env = getCommitIdentityEnv(identity);
   const entries: [string, string][] = [
-    ["credential.https://github.com.helper", ""],
-    ["credential.https://github.com.helper", "!agent-identity credential github"],
-    ["credential.https://github.com.useHttpPath", "true"],
+    [`credential.https://${GITHUB_HOSTNAME}.helper`, ""],
+    [`credential.https://${GITHUB_HOSTNAME}.helper`, `!agent-identity credential ${remote.host}`],
+    [`credential.https://${GITHUB_HOSTNAME}.useHttpPath`, "true"],
   ];
 
-  entries.push([`url.https://github.com/${remote.owner}.insteadOf`, `ssh://git@github.com/${remote.owner}`]);
-  entries.push([`url.https://github.com/${remote.owner}.insteadOf`, `git@github.com:${remote.owner}`]);
+  entries.push([`url.https://${GITHUB_HOSTNAME}/${remote.owner}.insteadOf`, `ssh://git@${GITHUB_HOSTNAME}/${remote.owner}`]);
+  entries.push([`url.https://${GITHUB_HOSTNAME}/${remote.owner}.insteadOf`, `git@${GITHUB_HOSTNAME}:${remote.owner}`]);
 
   return { env, config: entries };
 }

@@ -5,75 +5,53 @@ import { tmpdir } from "node:os"
 import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
-  CONFIG_PATH_ENV,
-  INGRESS_ROUTES_PATH_ENV,
-  PLUGIN_ROOT_ENV,
-  WORKSPACE_ENV,
-  WORKSPACE_LAYOUT_PATH_ENV,
+  CONFIG_ENV,
+  WRAPPER_DIRECTORY_NAME,
 } from "../src/constants"
 import { createBunCommandRunner, registerSharedCommandEnvironment } from "../src/command"
 import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
+import { parseIdentityPluginOptions } from "../src/options"
 import { createFakeContext } from "./helpers"
+import { TEST_IDENTITY_CONFIG, TEST_PLUGIN_OPTIONS } from "./constants"
+
+const PLUGIN_ROOT = join(import.meta.dir, "..")
+const PLUGIN_BIN = join(PLUGIN_ROOT, WRAPPER_DIRECTORY_NAME)
 
 async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promise<void> {
   await identityPlugin.setup(fake.context as never)
 }
 
 describe("plugin setup", () => {
-  test("registers identity shell PATH and environment hooks when a registry and wrappers exist", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-plugin-"))
-    try {
-      const opencode = join(workspace, ".opencode")
-      const bin = join(opencode, "bin")
-      mkdirSync(bin, { recursive: true })
-      writeFileSync(join(opencode, "identities.yaml"), "version: 1\nhosts: {}\nidentities: []\n")
-      writeFileSync(join(bin, "agent-identity"), "#!/bin/sh\n")
-      writeFileSync(join(bin, "git"), "#!/bin/sh\n")
-      const fake = createFakeContext({
-        locationDirectory: workspace,
-        rawOptions: {
-          identity: {
-            workspaceLayoutPath: "layout/workspace.yaml",
-            ingressRoutesPath: "layout/routes.yaml",
-          },
-        },
-      })
-      await setupIdentity(fake)
-      const shellEvent: { env: Record<string, string | undefined> } = {
-        env: { PATH: "/usr/bin:/bin" },
-      }
-      await fake.hooks["create.before"]!(shellEvent)
-      expect(shellEvent.env.PATH?.startsWith(`${bin}:`)).toBe(true)
-      expect(shellEvent.env[CONFIG_PATH_ENV]).toBe(join(opencode, "identities.yaml"))
-      expect(shellEvent.env[BIN_DIR_ENV]).toBe(bin)
-      expect(shellEvent.env[BIN_DIR_LIST_ENV]?.split(delimiter)[0]).toBe(bin)
-      expect(shellEvent.env[WORKSPACE_ENV]).toBe(workspace)
-      expect(existsSync(join(shellEvent.env[PLUGIN_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
-      expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe(join(workspace, "layout/workspace.yaml"))
-      expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe(join(workspace, "layout/routes.yaml"))
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
+  test("registers wrapper PATH and environment hooks from plugin options", async () => {
+    const fake = createFakeContext({ rawOptions: TEST_PLUGIN_OPTIONS })
+    await setupIdentity(fake)
+    const shellEvent: { env: Record<string, string | undefined> } = {
+      env: { PATH: "/usr/bin:/bin", [BIN_DIR_LIST_ENV]: "" },
+    }
+    await fake.hooks["create.before"]!(shellEvent)
+    expect(shellEvent.env.PATH?.startsWith(`${PLUGIN_BIN}:`)).toBe(true)
+    expect(shellEvent.env[BIN_DIR_ENV]).toBe(PLUGIN_BIN)
+    expect(shellEvent.env[BIN_DIR_LIST_ENV]?.split(delimiter)[0]).toBe(PLUGIN_BIN)
+    expect(JSON.parse(shellEvent.env[CONFIG_ENV]!)).toEqual(parseIdentityPluginOptions(TEST_PLUGIN_OPTIONS).identity)
+    for (const wrapper of ["agent-identity", "git", "gh", "gt", ".launcher"]) {
+      expect(existsSync(join(PLUGIN_BIN, wrapper))).toBe(true)
     }
   })
 
   test("identity command runner executes identity wrappers first on PATH", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "otti-identity-runner-"))
     try {
-      const bin = join(workspace, ".opencode", "bin")
+      const bin = join(workspace, "bin")
       mkdirSync(bin, { recursive: true })
       const wrapper = join(bin, "git")
       writeFileSync(wrapper, "#!/bin/sh\necho wrapper-executed\n")
       chmodSync(wrapper, 0o755)
       const values = {
-        [CONFIG_PATH_ENV]: join(workspace, ".opencode", "identities.yaml"),
+        [CONFIG_ENV]: JSON.stringify(TEST_IDENTITY_CONFIG),
         [BIN_DIR_ENV]: bin,
-        [WORKSPACE_ENV]: workspace,
-        [PLUGIN_ROOT_ENV]: join(import.meta.dir, ".."),
-        [WORKSPACE_LAYOUT_PATH_ENV]: "workspace.yaml",
-        [INGRESS_ROUTES_PATH_ENV]: "routes.yaml",
       }
-      const environment = createIdentityCommandEnvironment(values, bin, ["git"])
+      const environment = createIdentityCommandEnvironment(values, bin)
       const runner = createBunCommandRunner(environment)
       const result = await runner("git", ["status"], { cwd: workspace })
       expect(result.exitCode).toBe(0)
@@ -84,20 +62,15 @@ describe("plugin setup", () => {
   })
 
   test("shared command environment reaches plugin-spawned commands and explicit overrides win", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-shared-env-"))
-    try {
-      const sharedRoot = join(workspace, "shared")
-      const explicitRoot = join(workspace, "explicit")
-      registerSharedCommandEnvironment({ [PLUGIN_ROOT_ENV]: sharedRoot })
-      const printPluginRoot = `printf %s "$${PLUGIN_ROOT_ENV}"`
-      const shared = await createBunCommandRunner()("sh", ["-c", printPluginRoot])
-      expect(shared.exitCode).toBe(0)
-      expect(shared.stdout).toBe(sharedRoot)
-      const explicit = await createBunCommandRunner({ [PLUGIN_ROOT_ENV]: explicitRoot })("sh", ["-c", printPluginRoot])
-      expect(explicit.exitCode).toBe(0)
-      expect(explicit.stdout).toBe(explicitRoot)
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
+    const sharedRoot = "/tmp/shared-root"
+    const explicitRoot = "/tmp/explicit-root"
+    registerSharedCommandEnvironment({ [BIN_DIR_ENV]: sharedRoot })
+    const printBinDirectory = `printf %s "$${BIN_DIR_ENV}"`
+    const shared = await createBunCommandRunner()("sh", ["-c", printBinDirectory])
+    expect(shared.exitCode).toBe(0)
+    expect(shared.stdout).toBe(sharedRoot)
+    const explicit = await createBunCommandRunner({ [BIN_DIR_ENV]: explicitRoot })("sh", ["-c", printBinDirectory])
+    expect(explicit.exitCode).toBe(0)
+    expect(explicit.stdout).toBe(explicitRoot)
   })
 })

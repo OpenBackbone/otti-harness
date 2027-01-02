@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 
@@ -7,22 +7,11 @@ import {
   BIN_DIR_ENV,
   BIN_DIR_LIST_ENV,
   DEFAULT_REMOTE,
-  GIT_COMMAND_TIMEOUT_MILLISECONDS,
   GIT_CONFIG_COUNT_ENV,
   GIT_TOOL,
   RESOLVER_ACTIVE_TOOL,
-  GIT_TERMINAL_PROMPT_DISABLED,
-  GIT_TERMINAL_PROMPT_ENV,
 } from "../constants";
 import type { RepoInfo } from "./types";
-
-/** Output of one git command: whether it exited 0, and its trimmed stdout or error text. */
-export interface GitOutcome {
-  ok: boolean;
-  output: string;
-  /** True when the runner killed the program after its timeout. */
-  timedOut?: boolean;
-}
 
 /** Splits a delimiter-separated wrapper directory list into non-empty entries. */
 export function splitBinDirectoryList(value: string | undefined): string[] {
@@ -55,18 +44,10 @@ export function findTool(name: string, binDir?: string): string {
   throw new Error(`cannot find the real ${name} binary outside the identity wrappers`);
 }
 
-/** Splits git output into trimmed non-empty lines. */
-export function splitGitOutput(output: string | null): string[] {
-  return (output ?? "")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
 /**
  * Reads repo state with the real git; null when git fails. Without `queryEnv`
- * it ignores injected config, while a supplied env (the push's git
- * environment) is kept as-is apart from marking the resolver as active.
+ * it ignores injected config, while a supplied env is kept apart from marking
+ * the resolver as active.
  */
 export function gitOutput(cwd: string, args: string[], queryEnv?: NodeJS.ProcessEnv): string | null {
   const env = queryEnv
@@ -82,41 +63,6 @@ export function gitOutput(cwd: string, args: string[], queryEnv?: NodeJS.Process
   } catch {
     return null;
   }
-}
-
-/**
- * Runs any program with git's environment and timeout, without blocking so
- * several checkouts can run at once, and reports failure as an outcome instead
- * of throwing.
- */
-export function runCommand(
-  tool: string,
-  cwd: string,
-  args: string[],
-  env?: NodeJS.ProcessEnv,
-  options?: { trim?: boolean },
-): Promise<GitOutcome> {
-  return new Promise((complete) => {
-    execFile(
-      tool,
-      args,
-      {
-        cwd,
-        timeout: GIT_COMMAND_TIMEOUT_MILLISECONDS,
-        env: { ...(env ?? process.env), [GIT_TERMINAL_PROMPT_ENV]: GIT_TERMINAL_PROMPT_DISABLED },
-      },
-      (error, stdout, stderr) => {
-        const raw = error ? `${stdout}\n${stderr}` : stdout;
-        const output = options?.trim === false && !error ? raw : raw.trim();
-        const timedOut = Boolean(error?.killed);
-        complete({
-          ok: !error,
-          output: error && !output ? error.message : output,
-          ...(timedOut ? { timedOut: true } : {}),
-        });
-      },
-    );
-  });
 }
 
 /** Resolves the push remote from branch/pushRemote defaults, optionally keeping git's branch remote fallback. */

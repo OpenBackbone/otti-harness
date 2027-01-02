@@ -6,11 +6,11 @@ import {
   GH_TOOL,
   GIT_CHANGE_DIRECTORY_OPTION,
   GIT_DIR_OPTION,
-  GIT_DIRECTORY_NAME,
   GIT_END_OF_OPTIONS,
   GIT_GLOBAL_OPTIONS_WITH_VALUES,
   GITHUB_HOSTNAME,
   GIT_CONFIG_COUNT_ENV,
+  GIT_DIRECTORY_NAME,
   GIT_TOOL,
   GT_TOOL,
   HELP_FLAGS,
@@ -57,7 +57,7 @@ async function main(): Promise<void> {
       exec(tool, args, applyEnv(provider.env, provider.config, tool));
     }
     if (tool === GH_TOOL && identity.provider === "github-app") {
-      const token = await mintToken(identity);
+      const token = await mintToken(identity, config.credentialsPath);
       exec(tool, args, applyEnv({ GH_TOKEN: token.token, GH_HOST: GITHUB_HOSTNAME }, [], GH_TOOL));
     }
     if (tool === GT_TOOL && identity.provider === "gitea") {

@@ -8,6 +8,7 @@
     "./identity": "./src/identity/index.ts"
   },
   "files": [
+    "bin",
     "src",
     "README.md",
     "LICENSE"

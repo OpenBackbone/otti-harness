@@ -4,7 +4,7 @@ Use the `gt` CLI for Gitea issues and pull requests.
 
 ## Account & permissions
 
-- Read the active account and SSH alias from the identity registry with
+- Read the active account and SSH alias from the identity config with
   `agent-identity status`; keep owner and agent identities separate.
 - Keep SSH keys outside repositories with owner-only permissions. Ask the owner
   before adding another machine's key.
@@ -16,10 +16,10 @@ Use the `gt` CLI for Gitea issues and pull requests.
 
 ## Remotes
 
-- Keep checkout remotes canonical. Use the URL from the registry and workspace
-  layout; wrappers inject the selected identity's credentials per command.
-- Keep hosts, ports, web URLs and SSH aliases in local configuration and the
-  registry, not in this skill.
+- Keep checkout remotes canonical. Use the configured host canonical URL;
+  wrappers inject the selected identity's credentials per command.
+- Keep hosts, ports, web URLs and SSH aliases in plugin configuration, not in
+  this skill.
 - Never put a token in a URL, file, commit or command line.
 
 ## `gt` trap
@@ -31,9 +31,8 @@ checkout with `SSH remote does not match a configured instance`:
 gt config set ssh_host <ssh-alias>:<port> --host <web-url>
 ```
 
-`agent-identity check` reports a missing or wrong mapping. If `gt` still can't
-resolve a checkout, pass `--repo <owner>/<repo>`; for `gt pr create` also pass
-`--head <branch>`.
+If `gt` still can't resolve a checkout, pass `--repo <owner>/<repo>`; for
+`gt pr create` also pass `--head <branch>`.
 
 ## Workspace repos
 
@@ -43,8 +42,7 @@ resolve a checkout, pass `--repo <owner>/<repo>`; for `gt pr create` also pass
   checkouts. Fast-forward clean shared checkouts yourself and leave dirty,
   diverged or off-branch ones alone.
 - When creating a repo, register its path and `description` in the workspace
-  layout; `check` fails on a nested repo the parent neither ignores nor tracks
-  as a submodule.
+  layout; the parent ignores nested repos or tracks submodules.
 - On a new repo with no protection rules, disable direct and force pushes to
   the default branch and require the repository's CI check. Preserve existing
   rules.

@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin"
-import { loadIdentityPluginOptions, registerIdentity } from "./register"
+import { loadIdentityPluginOptions } from "../options"
+import { registerIdentity } from "./register"
 import { getPluginRoot } from "../plugin-root"
 
 export default Plugin.define({
