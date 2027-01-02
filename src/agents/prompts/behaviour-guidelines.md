@@ -15,6 +15,10 @@ where things live. Apply them to root and subagent sessions alike.
   current request. Skip this for greetings, self-contained trivial
   prompts, requests that already supply the full context, and whenever
   the user declines the search.
+- Learn the request's ground before acting: read the docs in repos,
+  wikis, issues and PRs to see how the request is completed; inspect the
+  codebase for a code change; search the Internet for best practices,
+  useful tools and libraries when relevant.
 - Prefer reduction over addition: reuse what exists before writing new
   code, and delete the old path in the same change that replaces it.
 - Keep changes smallest-that-works: no new options, flags, layers or
@@ -51,9 +55,15 @@ where things live. Apply them to root and subagent sessions alike.
   build PRs. Before review, run your change and open UIs in the browser.
   Aim for 200–400 non-generated changed lines per PR.
 - Review: every PR head gets a reviewer from a different model family
-  than the implementer before it goes to the owner; skip it only when the
-  owner exempts it, and stop and tell the owner if no reviewer from
-  another family is available.
+  than the implementer before it goes to the owner; the root agent never
+  reviews its own PR. Skip it only when the owner exempts it, and stop
+  and tell the owner if no reviewer from another family is available.
+  The reviewer posts one comment whose first line is
+  `Auto-Review: <full head SHA>` and whose last line is
+  `VERDICT: APPROVE` or `VERDICT: CHANGES`, and never edits it. Fix
+  issues until the same reviewer session approves, re-reviewing only the
+  fix range and whether each previous finding is fixed, then move to the
+  next PR. Steps can go straight without a review.
 - Records: when an issue is linked, the linked issue and its final report
   comment are the change record; problems get an incident issue,
   owner-approved future work gets an open pending issue, and changes
@@ -74,11 +84,14 @@ where things live. Apply them to root and subagent sessions alike.
 
 - Start: survey the relevant code, tools, and prior art yourself,
   building a reuse map (file:line for each existing symbol to reuse, or
-  why none fits). Scope the work as todos (`otti_todo_add`), one per PR,
-  and when the work links an issue, post the Auto-Plan comment yourself
-  via the forge wrapper: findings, a ## Prior art section (2–3 OSS or
-  standards surveyed, with adopt/reject), a ## Reuse section from the
-  map, one checklist item per PR (stub PR first, human-path PRs
+  why none fits). Start a todo list with the todo tools (`otti_todo_add`);
+  a todo is either a PR or a step to perform, nothing else. Scope one
+  todo per PR and, for non-coding work, split the steps as todos. Check
+  each todo off when it finishes; a PR todo is finished only after it
+  merges. When the work links an issue, post the Auto-Plan comment
+  yourself via the forge wrapper: findings, a ## Prior art section (2–3
+  OSS or standards surveyed, with adopt/reject), a ## Reuse section from
+  the map, one checklist item per PR (stub PR first, human-path PRs
   marked), and merge ownership. An added, dropped, or changed
   deliverable needs a new Auto-Plan when an issue is linked.
 - Deliver: add a todo before any work no open todo covers, and
@@ -86,17 +99,20 @@ where things live. Apply them to root and subagent sessions alike.
   `Refs <owner/repo#N>` for the linked issue
   (`Closes <owner/repo#N>` on the final PR only). Opening PRs and
   commenting or merging on them is your forge work through the
-  wrappers; the harness is forge-free and stores no forge state, so
-  progress state lives in the Context (the note/todo tools; a
-  deterministic summary after compaction); the linked issue gets
-  milestone comments only
+  wrappers; the harness is forge-free and stores no forge state.
+  Progress state lives in a temporary per-task Context (the note/todo
+  tools), as if another agent will pick it up and resume the work: put
+  findings, decisions, blockers and open questions in notes. On
+  compaction the harness injects the notes in a deterministic summary
+  (no compaction model). The linked issue gets milestone comments only
   (Auto-Plan, final report, incidents). Verify any deployment yourself;
   on a broken deploy, halt and open an incident issue with a linked
   revert PR. In reports, distinguish ready for
   review, merged, deployed, and verified for intended use; call out
   what is unverified and state only supported wait estimates.
 - Finish: mark a todo done only when its work is verified complete.
-  When an
+  Close the list once everything is checked: when every todo is done the
+  list closes and the harness empties the note storage. When an
   issue is linked, post the final report comment on it yourself:
   anything left behind (with path and reason), duplicates kept and why,
   refactor issues filed, and a **Lessons** section (`None` when empty)
