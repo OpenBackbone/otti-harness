@@ -8,6 +8,10 @@ export const TEST_GITEA_IDENTITY_DESCRIPTION = "Gitea agent for example reposito
 export const TEST_GITHUB_IDENTITY_DESCRIPTION = "GitHub App for the Otti repository"
 /** Installation token returned by fake GitHub App token exchanges. */
 export const TEST_GITHUB_TOKEN = "ghs_test"
+/** Shell command passed through shell-hook tests. */
+export const TEST_SHELL_COMMAND = "git status"
+/** POSIX shell used to run replaced failure commands in tests. */
+export const TEST_SHELL_PATH = "/bin/sh"
 /** Directory name used for one test checkout. */
 export const TEST_CHECKOUT_DIRECTORY = "checkout"
 /** Directory name used for the malformed-remote checkout. */

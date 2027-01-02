@@ -59,6 +59,8 @@ import {
   TEST_GITEA_IDENTITY_DESCRIPTION,
   TEST_GITHUB_TOKEN,
   TEST_IDENTITY_CONFIG,
+  TEST_SHELL_COMMAND,
+  TEST_SHELL_PATH,
   TRACKED_FILE_NAME,
 } from "./constants";
 
@@ -331,12 +333,17 @@ describe("shell identity hook", () => {
       const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
       const tokenSource = async (): Promise<InstallationToken> => ({ token: "unused", expiresAt: "" });
 
-      const beforeEvent = { cwd: checkout, env: { PATH: process.env.PATH } as Record<string, string | undefined> };
+      const beforeEvent = {
+        command: TEST_SHELL_COMMAND,
+        cwd: checkout,
+        env: { PATH: process.env.PATH } as Record<string, string | undefined>,
+      };
       await applyIdentityToShell(beforeEvent, config, tokenSource);
       expect(beforeEvent.env.GIT_AUTHOR_NAME).toBeUndefined();
 
       useIdentity(config, GITEA_AGENT_IDENTITY_ID, checkout);
       const event = {
+        command: TEST_SHELL_COMMAND,
         cwd: checkout,
         env: {
           PATH: process.env.PATH,
@@ -368,7 +375,11 @@ describe("shell identity hook", () => {
       const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, OTTI_REMOTE_URL);
       useIdentity(config, "github-test", checkout);
       const tokenSource = async (): Promise<InstallationToken> => ({ token: TEST_GITHUB_TOKEN, expiresAt: "" });
-      const event = { cwd: checkout, env: { PATH: process.env.PATH } as Record<string, string | undefined> };
+      const event = {
+        command: TEST_SHELL_COMMAND,
+        cwd: checkout,
+        env: { PATH: process.env.PATH } as Record<string, string | undefined>,
+      };
       await applyIdentityToShell(event, config, tokenSource);
       expect(event.env[GH_TOKEN_ENV]).toBe(TEST_GITHUB_TOKEN);
       expect(event.env[GH_HOST_ENV]).toBe("github.com");
@@ -378,7 +389,7 @@ describe("shell identity hook", () => {
     });
   });
 
-  test("fails closed when the selected identity cannot be injected", async () => {
+  test("reports injection failure through the shell command instead of interrupting", async () => {
     await withTemporaryDirectory(async (root) => {
       const config = createConfig();
       const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, OTTI_REMOTE_URL);
@@ -386,11 +397,39 @@ describe("shell identity hook", () => {
       const tokenSource = async (): Promise<InstallationToken> => {
         throw new Error("token exchange failed");
       };
-      const event = { cwd: checkout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> };
-      await expect(applyIdentityToShell(event, config, tokenSource)).rejects.toThrow(
-        "cannot apply identity github-test: token exchange failed",
-      );
+      const event = {
+        command: TEST_SHELL_COMMAND,
+        cwd: checkout,
+        env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined>,
+      };
+      await applyIdentityToShell(event, config, tokenSource);
       expect(event.env).toEqual({ PATH: "/usr/bin:/bin" });
+      expect(event.command).toContain("cannot apply identity github-test: token exchange failed");
+      const result = Bun.spawnSync([TEST_SHELL_PATH, "-c", event.command], { stdout: "pipe", stderr: "pipe" });
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.toString()).toBe("");
+      expect(result.stderr.toString()).toContain("cannot apply identity github-test: token exchange failed");
+    });
+  });
+
+  test("reports a broken selection through the shell command instead of interrupting", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
+      writeFileSync(selectionPath(repoInfo(checkout)!.gitDir), INVALID_SELECTION_CONTENT);
+      const event = {
+        command: TEST_SHELL_COMMAND,
+        cwd: checkout,
+        env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined>,
+      };
+      await applyIdentityToShell(event, config, async () => ({ token: "unused", expiresAt: "" }));
+      expect(event.env).toEqual({ PATH: "/usr/bin:/bin" });
+      expect(event.command).toContain("identity selection cannot be applied");
+      expect(event.command).toContain(UNREADABLE_SELECTION_DETAIL);
+      const result = Bun.spawnSync([TEST_SHELL_PATH, "-c", event.command], { stdout: "pipe", stderr: "pipe" });
+      expect(result.exitCode).toBe(1);
+      expect(result.stdout.toString()).toBe("");
+      expect(result.stderr.toString()).toContain("identity selection cannot be applied");
     });
   });
 });

@@ -94,7 +94,8 @@ host guides), the two identity tools, and one shell hook.
   rewrite plus `gt` credential helper and `GITEA_CLI_USER`, or GitHub App
   `GH_TOKEN`/`GH_HOST` plus an HTTP authorization header and URL rewrites.
   With no selection, commands run without identity injection. If a selected
-  identity cannot be injected, the hook fails the shell command rather than
+  identity cannot be injected, the hook replaces the command with a fail-closed
+  error message returned to the model, rather than interrupting the session or
   falling back to ambient credentials.
 
 The hook reads the shell command's starting directory, so run forge commands

@@ -63,5 +63,8 @@ export const DEFAULT_REMOTE = "origin"
 
 /** Shell hook that runs before a shell is created. */
 export const SHELL_CREATE_BEFORE_HOOK = "create.before" as const
+/** Command prefix that prints a fail-closed identity error to stderr and exits nonzero. */
+export const SHELL_FAILURE_COMMAND_PREFIX = "printf '%s\\n' "
+export const SHELL_FAILURE_COMMAND_SUFFIX = " >&2; exit 1"
 /** Cached installation tokens refresh this long before their expiry. */
 export const TOKEN_EXPIRY_MARGIN_MILLISECONDS = 60_000
