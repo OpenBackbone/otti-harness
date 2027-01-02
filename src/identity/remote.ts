@@ -86,7 +86,8 @@ export function redactRemoteUrl(value: string): string {
     url.hash = "";
     return url.toString();
   } catch {
-    return trimmed.replace(/^[^/@]*@/, "").replace(/[?#].*$/, "");
+    const withoutQuery = trimmed.replace(/[?#].*$/, "");
+    return withoutQuery.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/@]*@/i, "$1");
   }
 }
 

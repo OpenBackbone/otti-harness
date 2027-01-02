@@ -51,6 +51,7 @@ import {
   TEST_CHECKOUT_DIRECTORY,
   TEST_CREDENTIAL_KEY,
   TEST_FILE_CONTENT,
+  TEST_MALFORMED_CHECKOUT_DIRECTORY,
   TEST_GIT_CONFIG_KEY,
   TEST_GIT_CONFIG_VALUE,
   TEST_GITEA_AUTHOR,
@@ -307,6 +308,16 @@ describe("selection", () => {
       expect(result.content).not.toContain("example-user");
       expect(result.content).not.toContain("hidden");
       expect(result.content).toContain("https://example.invalid/example/Agents.git");
+
+      const malformed = createTestCheckout(
+        root,
+        TEST_MALFORMED_CHECKOUT_DIRECTORY,
+        "https://bad-user:bad-secret@example.invalid:bad/example/Agents.git",
+      );
+      const malformedResult = resolve(config, malformed);
+      expect(malformedResult.problem).toBe("unknown remote: https://example.invalid:bad/example/Agents.git");
+      expect(malformedResult.problem).not.toContain("bad-user");
+      expect(malformedResult.problem).not.toContain("bad-secret");
     });
   });
 });
@@ -394,20 +405,20 @@ describe("identity tools", () => {
       const initial = (await listTool.execute({ directory: TEST_CHECKOUT_DIRECTORY })) as { content: string };
       expect(initial.content).toContain(`target: gitea/example/Agents`);
       expect(initial.content).toContain("selected: (none)");
-      expect(initial.content).toContain("gitea-bot");
+      expect(initial.content).toContain(GITEA_AGENT_IDENTITY_ID);
       expect(initial.content).toContain(TEST_GITEA_IDENTITY_DESCRIPTION);
       expect(initial.content).not.toContain("owner-gitea");
       expect(initial.content).not.toContain("github-test");
       expect(initial.content).toContain(NO_IDENTITY_SELECTED_DETAIL);
 
-      const switched = (await switchTool.execute({ identity: "gitea-bot", directory: TEST_CHECKOUT_DIRECTORY })) as {
+      const switched = (await switchTool.execute({ identity: GITEA_AGENT_IDENTITY_ID, directory: TEST_CHECKOUT_DIRECTORY })) as {
         content: string;
       };
-      expect(switched.content).toContain("selected gitea-bot (example-agent) for gitea/example/Agents");
+      expect(switched.content).toContain(`selected ${GITEA_AGENT_IDENTITY_ID} (example-agent) for gitea/example/Agents`);
 
       const after = (await listTool.execute({ directory: checkout })) as { content: string };
-      expect(after.content).toContain("selected: gitea-bot");
-      expect(after.content).toContain("* gitea-bot");
+      expect(after.content).toContain(`selected: ${GITEA_AGENT_IDENTITY_ID}`);
+      expect(after.content).toContain(`* ${GITEA_AGENT_IDENTITY_ID}`);
 
       await expect(switchTool.execute({ identity: "owner-gitea", directory: TEST_CHECKOUT_DIRECTORY })).rejects.toThrow(
         "owner identity",

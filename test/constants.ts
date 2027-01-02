@@ -10,6 +10,8 @@ export const TEST_GITHUB_IDENTITY_DESCRIPTION = "GitHub App for the Otti reposit
 export const TEST_GITHUB_TOKEN = "ghs_test"
 /** Directory name used for one test checkout. */
 export const TEST_CHECKOUT_DIRECTORY = "checkout"
+/** Directory name used for the malformed-remote checkout. */
+export const TEST_MALFORMED_CHECKOUT_DIRECTORY = "malformed-checkout"
 /** Content written to the tracked file before a hook commit test. */
 export const TEST_FILE_CONTENT = "updated content\n"
 /** Git config key used to verify preserving existing shell config entries. */
