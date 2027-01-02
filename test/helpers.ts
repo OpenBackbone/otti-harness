@@ -9,6 +9,8 @@ import {
   GIT_INIT_ARGUMENTS,
   GIT_REMOTE_ADD_ARGUMENTS,
   TEST_COMMIT_IDENTITY,
+  TEST_DEFAULT_CREATED_SESSION_ID,
+  TEST_REVIEW_REPLY,
   TEST_SHELL_PATH,
   TRACKED_FILE_NAME,
 } from "./constants"
@@ -25,28 +27,129 @@ export interface FakeToolInfo {
   execute: (input: unknown, context?: unknown) => Promise<unknown> | unknown
 }
 
+/** Shape of one agent record mutated through the fake agent transform. */
+export interface FakeAgentInfo {
+  id: string
+  description?: string
+  mode?: string
+  instructions?: string
+  permissions?: Array<{ action: string; resource: string; effect: string }>
+  model?: { providerID: string; id: string; variant?: string }
+}
+
+/** Recorded call shapes for the fake session domain. */
+export interface FakeSessionCalls {
+  created: Array<Record<string, unknown>>
+  fetched: Array<Record<string, unknown>>
+  prompted: Array<Record<string, unknown>>
+  waited: Array<Record<string, unknown>>
+  context: Array<Record<string, unknown>>
+}
+
+/** Shape of a fake session record returned by session.get. */
+export interface FakeSessionRecord {
+  id: string
+  agent?: string
+  parentID?: string
+}
+
 /** Inputs for building a fake OpenCode plugin context. */
 export interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
   locationDirectory?: string
+  createdSessionID?: string
+  sessionRecord?: FakeSessionRecord
+  sessionMessages?: unknown[]
+  sessionMessagesAfterPrompt?: unknown[]
+  omitToolTransform?: boolean
 }
 
-/** Builds a minimal OpenCode plugin context for otti-identity entry tests. */
+/** Builds a synthetic assistant text message fixture. */
+export function createAssistantTextMessage(id: string, text: string) {
+  return { id, type: "assistant", content: text ? [{ type: "text", text }] : [] }
+}
+
+/** Intercepts console.warn during an async test callback and returns the captured lines. */
+export async function captureWarnings(action: () => Promise<void>): Promise<string[]> {
+  const warnings: string[] = []
+  const originalWarn = console.warn
+  console.warn = (message?: unknown) => {
+    warnings.push(String(message))
+  }
+  try {
+    await action()
+    return warnings
+  } finally {
+    console.warn = originalWarn
+  }
+}
+
+/** Builds a minimal OpenCode plugin context for otti-identity and otti-reviewer tests. */
 export function createFakeContext(input: FakeContextOptions = {}) {
   const skills: unknown[] = []
   const tools: FakeToolInfo[] = []
+  const agents = new Map<string, FakeAgentInfo>()
   const hooks: Record<string, Hook> = {}
+  const sessionCalls: FakeSessionCalls = {
+    created: [],
+    fetched: [],
+    prompted: [],
+    waited: [],
+    context: [],
+  }
+  let currentMessages = input.sessionMessages ?? [createAssistantTextMessage("msg_reply", TEST_REVIEW_REPLY)]
+  const createdSessionID = input.createdSessionID ?? TEST_DEFAULT_CREATED_SESSION_ID
   const context = {
     options: input.rawOptions ?? {},
     location: { directory: input.locationDirectory ?? "/workspace" },
+    agent: {
+      transform: async (
+        callback: (editor: {
+          update: (id: string, update: (agent: FakeAgentInfo) => void) => void
+        }) => void,
+      ) => {
+        callback({
+          update: (id, update) => {
+            const existing = agents.get(id) ?? { id }
+            update(existing)
+            agents.set(id, existing)
+          },
+        })
+      },
+    },
     skill: {
       transform: async (callback: (editor: { add: (skill: unknown) => void }) => void) => {
         callback({ add: (skill) => skills.push(skill) })
       },
     },
-    tool: {
-      transform: async (callback: (editor: { add: (tool: FakeToolInfo) => void }) => void) => {
-        callback({ add: (tool) => tools.push(tool) })
+    ...(input.omitToolTransform
+      ? {}
+      : {
+          tool: {
+            transform: async (callback: (editor: { add: (tool: FakeToolInfo) => void }) => void) => {
+              callback({ add: (tool) => tools.push(tool) })
+            },
+          },
+        }),
+    session: {
+      create: async (args: Record<string, unknown>) => {
+        sessionCalls.created.push(args)
+        return { id: createdSessionID }
+      },
+      get: async (args: Record<string, unknown>) => {
+        sessionCalls.fetched.push(args)
+        return input.sessionRecord ?? { id: String(args.sessionID) }
+      },
+      prompt: async (args: Record<string, unknown>) => {
+        sessionCalls.prompted.push(args)
+        if (input.sessionMessagesAfterPrompt) currentMessages = input.sessionMessagesAfterPrompt
+      },
+      wait: async (args: Record<string, unknown>) => {
+        sessionCalls.waited.push(args)
+      },
+      context: async (args: Record<string, unknown>) => {
+        sessionCalls.context.push(args)
+        return currentMessages
       },
     },
     shell: {
@@ -55,7 +158,7 @@ export function createFakeContext(input: FakeContextOptions = {}) {
       },
     },
   }
-  return { context, skills, tools, hooks }
+  return { context, skills, tools, agents, hooks, sessionCalls }
 }
 
 /** Sets environment variables for one test and puts the previous values back afterwards. */

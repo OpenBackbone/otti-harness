@@ -1,11 +1,12 @@
 {
   "name": "otti-harness",
   "version": "0.1.0",
-  "description": "Portable OpenCode V2 plugin for explicit forge identity selection (otti-identity).",
+  "description": "Portable OpenCode V2 plugins for explicit forge identity selection (otti-identity) and read-only PR review (otti-reviewer).",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    "./identity": "./src/identity/index.ts"
+    "./identity": "./src/identity/index.ts",
+    "./reviewer": "./src/reviewer/index.ts"
   },
   "files": [
     "src",

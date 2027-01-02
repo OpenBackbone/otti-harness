@@ -1,8 +1,21 @@
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import {
+  ABSOLUTE_PATH_MESSAGE,
+  CODING_RULES_EMPTY_MESSAGE,
   HOME_DIRECTORY_PREFIX,
   LOG_PREFIX,
+  MODEL_PROVIDER_SEPARATOR,
+  MODEL_VARIANT_SEPARATOR,
+  OPTIONS_FIELD,
+  REVIEWER_AGENT_ID_FIELD,
+  REVIEWER_CODING_RULES_FIELD,
+  REVIEWER_DEFAULT_DESCRIPTION,
+  REVIEWER_DESCRIPTION_FIELD,
+  REVIEWER_MODEL_FIELD,
+  REVIEWER_MODEL_FORMAT_MESSAGE,
+  REVIEWER_OPTIONS_FIELD,
+  REVIEWER_PLUGIN_ID,
 } from "./constants"
 import type { AppConfig, Config, HostConfig, Identity } from "./identity/types"
 import type { PluginContext } from "./plugin-root"
@@ -12,10 +25,37 @@ export interface IdentityPluginOptions {
   identity: Config
 }
 
+/** Parsed model reference matching OpenCode's agent and session model schema. */
+export interface ModelReference {
+  providerID: string
+  id: string
+  variant?: string
+}
+
+/** Normalized config owned by the otti-reviewer plugin. */
+export interface ReviewerConfig {
+  agentId: string
+  description: string
+  model?: ModelReference
+  codingRules: string[]
+}
+
+/** Options owned by the otti-reviewer plugin. */
+export interface ReviewerPluginOptions {
+  reviewer: ReviewerConfig
+}
+
 /** Raised when plugin options are missing a field or hold a value of the wrong type. */
 export class InvalidOptionsError extends Error {}
 
 const PLUGIN_OPTION_KEYS = ["identity"] as const
+const REVIEWER_PLUGIN_OPTION_KEYS = [REVIEWER_OPTIONS_FIELD] as const
+const REVIEWER_CONFIG_KEYS = [
+  REVIEWER_AGENT_ID_FIELD,
+  REVIEWER_DESCRIPTION_FIELD,
+  REVIEWER_MODEL_FIELD,
+  REVIEWER_CODING_RULES_FIELD,
+] as const
 const CONFIG_KEYS = ["credentialsPath", "hosts", "identities"] as const
 const HOST_KEYS = ["canonical", "web", "aliases", "ssh_alias", "gt_user"] as const
 const IDENTITY_KEYS = ["id", "host", "account", "name", "email", "description", "provider", "repos", "agent", "app"] as const
@@ -102,14 +142,17 @@ function normalizeCanonicalUrl(value: unknown, field: string): { canonical: stri
   return { canonical: raw.endsWith("/") ? raw : `${raw}/`, hostname }
 }
 
+/** Validates a required path string, expands a leading home prefix, and requires an absolute result. */
+function parseAbsolutePath(value: unknown, field: string): string {
+  const expanded = expandHomeDirectory(requireNonEmptyString(value, field))
+  if (!isAbsolute(expanded)) throw new InvalidOptionsError(`${field} ${ABSOLUTE_PATH_MESSAGE}`)
+  return expanded
+}
+
 /** Validates the credentials directory option and expands a leading home prefix. */
 function parseCredentialsPath(value: unknown): string | undefined {
   if (value === undefined) return undefined
-  const expanded = expandHomeDirectory(requireNonEmptyString(value, "identity.credentialsPath"))
-  if (!isAbsolute(expanded)) {
-    throw new InvalidOptionsError("identity.credentialsPath must be absolute or start with ~/")
-  }
-  return expanded
+  return parseAbsolutePath(value, "identity.credentialsPath")
 }
 
 /** Validates one host entry and normalizes its canonical URL and aliases. */
@@ -326,7 +369,75 @@ function loadOptions<T>(ctx: PluginContext, parse: (raw: unknown) => T): T | und
   }
 }
 
+/** Validates a model reference string (`provider/model` or `provider/model#variant`). */
+function parseModelReference(value: unknown, field: string): ModelReference | undefined {
+  if (value === undefined) return undefined
+  const raw = requireNonEmptyString(value, field)
+  const providerIndex = raw.indexOf(MODEL_PROVIDER_SEPARATOR)
+  if (providerIndex <= 0 || providerIndex === raw.length - 1) {
+    throw new InvalidOptionsError(`${field} ${REVIEWER_MODEL_FORMAT_MESSAGE}`)
+  }
+  const providerID = raw.slice(0, providerIndex)
+  const rest = raw.slice(providerIndex + 1)
+  const variantIndex = rest.indexOf(MODEL_VARIANT_SEPARATOR)
+  if (variantIndex === -1) return { providerID, id: rest }
+  const id = rest.slice(0, variantIndex)
+  const variant = rest.slice(variantIndex + 1)
+  if (id.length === 0 || variant.length === 0) {
+    throw new InvalidOptionsError(`${field} ${REVIEWER_MODEL_FORMAT_MESSAGE}`)
+  }
+  return { providerID, id, variant }
+}
+
+/** Validates the codingRules file path list and expands leading home prefixes. */
+function parseCodingRules(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new InvalidOptionsError(`${field} ${CODING_RULES_EMPTY_MESSAGE}`)
+  }
+  return value.map((entry, index) => parseAbsolutePath(entry, `${field}[${index}]`))
+}
+
+/** Validates an otti-reviewer config and returns it normalized. */
+export function parseReviewerConfig(raw: unknown): ReviewerConfig {
+  const options = readRequiredRecord(raw, REVIEWER_OPTIONS_FIELD)
+  rejectUnknownKeys(options, REVIEWER_CONFIG_KEYS, REVIEWER_OPTIONS_FIELD)
+  const agentId =
+    readOptionalString(options[REVIEWER_AGENT_ID_FIELD], `${REVIEWER_OPTIONS_FIELD}.${REVIEWER_AGENT_ID_FIELD}`) ??
+    REVIEWER_PLUGIN_ID
+  const description =
+    readOptionalString(
+      options[REVIEWER_DESCRIPTION_FIELD],
+      `${REVIEWER_OPTIONS_FIELD}.${REVIEWER_DESCRIPTION_FIELD}`,
+    ) ?? REVIEWER_DEFAULT_DESCRIPTION
+  const model = parseModelReference(
+    options[REVIEWER_MODEL_FIELD],
+    `${REVIEWER_OPTIONS_FIELD}.${REVIEWER_MODEL_FIELD}`,
+  )
+  const codingRules = parseCodingRules(
+    options[REVIEWER_CODING_RULES_FIELD],
+    `${REVIEWER_OPTIONS_FIELD}.${REVIEWER_CODING_RULES_FIELD}`,
+  )
+  return {
+    agentId,
+    description,
+    ...(model === undefined ? {} : { model }),
+    codingRules,
+  }
+}
+
+/** Validates the otti-reviewer plugin options and returns the resolved config. */
+export function parseReviewerPluginOptions(raw: unknown): ReviewerPluginOptions {
+  const options = readRequiredRecord(raw, OPTIONS_FIELD)
+  rejectUnknownKeys(options, REVIEWER_PLUGIN_OPTION_KEYS, OPTIONS_FIELD)
+  return { reviewer: parseReviewerConfig(options[REVIEWER_OPTIONS_FIELD]) }
+}
+
 /** Parses otti-identity options, warning and disabling the plugin on invalid input. */
 export function loadIdentityPluginOptions(ctx: PluginContext): IdentityPluginOptions | undefined {
   return loadOptions(ctx, parseIdentityPluginOptions)
+}
+
+/** Parses otti-reviewer options, warning and disabling the plugin on invalid input. */
+export function loadReviewerPluginOptions(ctx: PluginContext): ReviewerPluginOptions | undefined {
+  return loadOptions(ctx, parseReviewerPluginOptions)
 }
