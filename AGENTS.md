@@ -26,9 +26,9 @@ identity's author/credentials, blocking nothing).
 - Unknown option keys are rejected in every section.
 - Identity selection is explicit: no automatic selection, CLI, wrapper scripts
   or PATH hooks.
-- otti-identity configures credentials only; it never rewrites a command and
-  reports a broken selection or failed injection as a fail-closed shell error
-  instead of interrupting the session.
+- otti-identity configures credentials only; it never rewrites a successful
+  command, and a broken selection or failed injection replaces the command with
+  a fail-closed error result instead of interrupting the session.
 - Do not add a dependency for something the standard library or the plugin API
   already provides.
 - Run `bun test` and `bun run typecheck` before delivering.

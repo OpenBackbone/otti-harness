@@ -9,6 +9,7 @@ import {
   GIT_INIT_ARGUMENTS,
   GIT_REMOTE_ADD_ARGUMENTS,
   TEST_COMMIT_IDENTITY,
+  TEST_SHELL_PATH,
   TRACKED_FILE_NAME,
 } from "./constants"
 
@@ -114,4 +115,9 @@ export function createTestCheckout(parent: string, name: string, url: string): s
   runRealGit(path, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, url])
   commitTestChange(path, "initial")
   return path
+}
+
+/** Runs a shell command and returns its buffered stdout, stderr and exit code. */
+export function runShellCommand(command: string) {
+  return Bun.spawnSync([TEST_SHELL_PATH, "-c", command], { stdout: "pipe", stderr: "pipe" })
 }

@@ -24,7 +24,12 @@ export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
 
   if (host.web && host.gt_user) {
     const webHost = new URL(host.web).host;
-    const gt = findTool("gt");
+    let gt: string;
+    try {
+      gt = findTool("gt");
+    } catch {
+      throw new LayerError("gt CLI not found on PATH");
+    }
     entries.push([`credential.https://${webHost}.helper`, ""]);
     entries.push([
       `credential.https://${webHost}.helper`,

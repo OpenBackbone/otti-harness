@@ -1,7 +1,9 @@
 import {
+  FAILURE_MESSAGE_MAX_LENGTH,
   GIT_CONFIG_COUNT_ENV,
   GIT_CONFIG_KEY_PREFIX,
   GIT_CONFIG_VALUE_PREFIX,
+  IDENTITY_FAILURE_FALLBACK,
   SHELL_FAILURE_COMMAND_PREFIX,
   SHELL_FAILURE_COMMAND_SUFFIX,
 } from "../constants"
@@ -9,7 +11,7 @@ import { giteaGitEnv, giteaToolEnv, shellQuote, type ProviderEnv } from "./provi
 import { githubGitEnv, type InstallationTokenSource } from "./providers/github-app"
 import { resolve } from "./resolve"
 import { hasSelectionFile } from "./selection"
-import type { Config, Identity, ParsedRemote, Resolved } from "./types"
+import { LayerError, type Config, type Identity, type ParsedRemote, type Resolved } from "./types"
 
 /** The shell event fields the identity hook reads and updates. */
 export interface IdentityShellEvent {
@@ -18,14 +20,20 @@ export interface IdentityShellEvent {
   env: Record<string, string | undefined>;
 }
 
-/** Replaces the shell command with a fail-closed error output the model can read. */
-function failShellCommand(event: IdentityShellEvent, message: string): void {
-  event.command = `${SHELL_FAILURE_COMMAND_PREFIX}${shellQuote(message)}${SHELL_FAILURE_COMMAND_SUFFIX}`
+/** Removes control characters, bounds length and flattens one failure message. */
+function sanitizeFailureMessage(message: string): string {
+  const cleaned = message.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim()
+  return (cleaned || IDENTITY_FAILURE_FALLBACK).slice(0, FAILURE_MESSAGE_MAX_LENGTH)
 }
 
-/** Flattens and bounds an error message for shell output. */
+/** Replaces the shell command with a fail-closed error output the model can read. */
+function failShellCommand(event: IdentityShellEvent, message: string): void {
+  event.command = `${SHELL_FAILURE_COMMAND_PREFIX}${shellQuote(sanitizeFailureMessage(message))}${SHELL_FAILURE_COMMAND_SUFFIX}`
+}
+
+/** Returns only expected provider errors verbatim; unexpected errors stay generic. */
 function formatFailureDetail(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 300)
+  return error instanceof LayerError ? error.message : "unexpected identity provider error"
 }
 
 /** Builds the environment and git config entries that inject one selected identity. */
@@ -44,7 +52,7 @@ async function buildIdentityProviderEnvironment(
     const token = await tokenSource(identity, config.credentialsPath)
     return githubGitEnv(identity, remote, token.token)
   }
-  throw new Error(`identity ${identity.id} is not an agent identity`)
+  throw new LayerError(`identity ${identity.id} is not an agent identity`)
 }
 
 /** Appends provider git config entries to the shell's existing GIT_CONFIG_COUNT block. */
