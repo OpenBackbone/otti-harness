@@ -1,4 +1,3 @@
-import { HarnessError } from "./errors"
 import { COMMAND_NOT_FOUND_EXIT_CODE } from "./constants"
 
 /** Result of one external command. */
@@ -44,9 +43,6 @@ export function createBunCommandRunner(
   }
 }
 
-/** Runs commands through Bun on the host's PATH, inheriting the server environment. */
-export const bunCommandRunner: CommandRunner = createBunCommandRunner()
-
 /** Environment values a plugin publishes for every command the shared runner spawns. */
 let sharedCommandEnvironment: Record<string, string> = {}
 
@@ -57,24 +53,4 @@ export function registerSharedCommandEnvironment(values: Record<string, string>)
 
 function processEnv(environment: Record<string, string | undefined>): Record<string, string | undefined> {
   return { ...process.env, ...sharedCommandEnvironment, ...environment }
-}
-
-/** Joins the useful part of a failed command's output, preferring stderr. */
-export function commandFailureDetail(result: CommandResult): string {
-  const detail = `${result.stderr}${result.stdout}`.trim()
-  return detail.length > 0 ? detail : `exited with code ${result.exitCode}`
-}
-
-/** Runs a command and throws a HarnessError naming the command when it fails. */
-export async function runOrThrow(
-  runner: CommandRunner,
-  command: string,
-  args: readonly string[],
-  options: { cwd?: string; purpose: string },
-): Promise<string> {
-  const result = await runner(command, args, { cwd: options.cwd })
-  if (result.exitCode !== 0) {
-    throw new HarnessError(`${options.purpose} failed: ${commandFailureDetail(result)}`)
-  }
-  return result.stdout.trim()
 }

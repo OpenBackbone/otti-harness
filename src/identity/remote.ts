@@ -1,4 +1,3 @@
-import { WIKI_REPO_SUFFIX } from "../constants";
 import type { HostConfig, ParsedRemote } from "./types";
 
 /** Splits a git remote URL into its lowercase host and cleaned path segments. */
@@ -47,16 +46,6 @@ export function parseRemote(url: string, hosts: Record<string, HostConfig>): Par
   const canonical = `${base}${owner}/${repo}.git`;
 
   return { host, owner, repo, raw, canonical };
-}
-
-/** Reports whether a URL addresses a known host's wiki repository with an exact `owner/repo.wiki` path. */
-export function isWikiRemoteUrl(url: string, hosts: Record<string, HostConfig>): boolean {
-  const raw = url.trim();
-  if (!raw || /[?#\\]/.test(raw)) return false;
-  const parsed = parseRemoteParts(raw);
-  if (!parsed || parsed.parts.length !== 2) return false;
-  const remote = parseRemote(raw, hosts);
-  return remote !== null && remote.repo.toLowerCase().endsWith(WIKI_REPO_SUFFIX);
 }
 
 function findHost(hostPart: string, hosts: Record<string, HostConfig>): string | null {

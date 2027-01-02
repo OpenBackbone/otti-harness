@@ -24,8 +24,6 @@ export function fullToolName(name: string): string {
   return `${TOOL_NAMESPACE}_${name}`
 }
 
-export const STAGE_FINISHED = "finished"
-
 /** First-class session todo statuses and ID prefix. */
 export const TODO_STATUS_PENDING = "pending"
 export const TODO_STATUS_IN_PROGRESS = "in_progress"
@@ -93,150 +91,7 @@ export const BEHAVIOUR_GUIDELINES_HEADING = "## Behaviour guidelines"
 /** Heading above the coding-guidelines section of the injected instruction. */
 export const CODING_GUIDELINES_HEADING = "## Coding guidelines"
 
-/** Marker and schema version for the harness-managed issue state comment. */
-export const TASK_STATE_COMMENT_MARKER = "<!-- otti-task-state:v1 -->"
-
-export const FORGE_GITHUB = "github"
 export const GITHUB_HOSTNAME = "github.com"
-
-export const DEFAULT_MAX_CHANGED_LINES = 800
-export const DEFAULT_NEEDS_HUMAN_LABELS = ["needs-human"]
-export const DEFAULT_DISCUSSION_AGENTS = ["plan"]
-const SENSITIVE_PATH_NAMES = [
-  "auth",
-  "authn",
-  "authz",
-  "authentication",
-  "authorization",
-  "oauth",
-  "sso",
-  "rbac",
-  "security",
-  "crypto",
-  "secret",
-  "secrets",
-  "credential",
-  "credentials",
-  "migration",
-  "migrations",
-  "alembic",
-] as const
-const PROTECTED_PATH_BASENAMES = [
-  "AGENTS.md",
-  "SKILL.md",
-  "CODEOWNERS",
-  "opencode.json",
-  "opencode.jsonc",
-  ".jscpd.json",
-  "pudu.toml",
-  "Cargo.toml",
-  "Cargo.lock",
-  "package.json",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "pyproject.toml",
-  "poetry.lock",
-  "uv.lock",
-  "requirements*.txt",
-  "Pipfile",
-  "Pipfile.lock",
-  "go.mod",
-  "go.sum",
-  "Gemfile",
-  "Gemfile.lock",
-  "composer.json",
-  "composer.lock",
-  "Dockerfile",
-  "Dockerfile.*",
-  "*.Dockerfile",
-  "compose.yml",
-  "compose.yaml",
-  "compose.*.yml",
-  "compose.*.yaml",
-  "docker-compose.yml",
-  "docker-compose.yaml",
-  "docker-compose.*.yml",
-  "docker-compose.*.yaml",
-] as const
-const PROTECTED_PATH_DIRECTORIES = [
-  "skills",
-  ".opencode",
-  ".gitea",
-  ".github",
-  "deploy",
-] as const
-export const DEFAULT_PROTECTED_PATHS = [
-  ...PROTECTED_PATH_BASENAMES.map((name) => `**/${name}`),
-  ...PROTECTED_PATH_DIRECTORIES.flatMap((dir) => [`**/${dir}`, `**/${dir}/**`]),
-  ...SENSITIVE_PATH_NAMES.flatMap((name) => [
-    `**/${name}`,
-    `**/${name}/**`,
-    `**/${name}.*`,
-    `**/${name}.*/**`,
-    `**/${name}_*`,
-    `**/${name}_*/**`,
-    `**/${name}-*`,
-    `**/${name}-*/**`,
-  ]),
-] as const
-export const DEFAULT_GENERATED_PATHS = [
-  "Cargo.lock",
-  "package-lock.json",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "bun.lock",
-  "bun.lockb",
-  "poetry.lock",
-  "uv.lock",
-  "Pipfile.lock",
-  "composer.lock",
-  "Gemfile.lock",
-  "go.sum",
-  "**/Cargo.lock",
-  "**/package-lock.json",
-  "**/pnpm-lock.yaml",
-  "**/yarn.lock",
-  "**/bun.lock",
-  "**/bun.lockb",
-  "**/poetry.lock",
-  "**/uv.lock",
-  "**/Pipfile.lock",
-  "**/composer.lock",
-  "**/Gemfile.lock",
-  "**/go.sum",
-  "**/node_modules/**",
-  "**/.venv/**",
-  "**/__pycache__/**",
-  "**/.tox/**",
-  "**/.mypy_cache/**",
-  "**/.pytest_cache/**",
-  "**/.ruff_cache/**",
-  "**/__snapshots__/**",
-  "**/test/fixtures/**",
-  "**/tests/fixtures/**",
-  "**/test/fixture/**",
-  "**/tests/fixture/**",
-  "**/tests/data/**",
-  "**/test/data/**",
-  "*.snap",
-  "**/*.snap",
-  "*.map",
-  "**/*.map",
-  "*.min.js",
-  "**/*.min.js",
-  "*.min.css",
-  "**/*.min.css",
-  "**/*_generated.*",
-  "**/*.generated.*",
-  "**/*.pb.*",
-  "**/*_pb2.py",
-] as const
-
-export const DEFAULT_PRIOR_ART_HEADING = "## Prior art"
 
 export const NOTE_SEPARATOR = "\n\n"
 export const FIRST_REPEAT_COUNT = 2
@@ -254,7 +109,6 @@ export const FILE_ENCODING = "utf8"
 /** Command binary names used for missing-binary errors. */
 export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 
-/* Identity layer constants carried over from general-guard. */
 // Shared names and values of the identity layer; the plugin, CLI, wrappers and
 // tests import them from here instead of repeating the literals.
 
@@ -280,8 +134,6 @@ export const GIT_COMMON_DIR_ARGUMENTS = ["rev-parse", "--path-format=absolute", 
 export const CORE_WORKTREE_CONFIG_KEY = "core.worktree";
 /** Git arguments reading the configured main worktree path for a separate git directory. */
 export const GIT_CORE_WORKTREE_ARGUMENTS = ["config", "--get", CORE_WORKTREE_CONFIG_KEY];
-/** Hint in the error for a push form the guard cannot vet. */
-export const PUSH_CURRENT_BRANCH_HINT = "push the current branch instead";
 /** Push flags that make git print its usage instead of pushing. */
 export const PUSH_HELP_FLAGS = ["--help", "-h"];
 /** Flags that only print help or a version, which every wrapper passes through. */
@@ -294,7 +146,6 @@ export const GIT_DIR_OPTION = "--git-dir";
 export const GIT_GLOBAL_OPTIONS_WITH_VALUES = ["-c", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"];
 /** Argument ending git's global options; everything after it is the subcommand's. */
 export const GIT_END_OF_OPTIONS = "--";
-/** The only host gh may talk to. */
 
 /** Real tools the wrappers stand in for. */
 export const GIT_TOOL = "git";
@@ -336,8 +187,6 @@ export const INGRESS_ROUTES_PATH = "routes.yaml";
 
 /** CLI option naming the workspace root. */
 export const WORKSPACE_OPTION = "--workspace";
-/** CLI command that fast-forwards the shared checkouts. */
-export const SYNC_COMMAND = "sync";
 /** Label of the workspace root checkout in check and sync output. */
 export const ROOT_CHECKOUT_LABEL = ".";
 
@@ -352,69 +201,17 @@ export const GIT_COMMAND_TIMEOUT_MILLISECONDS = 60_000;
 export const GIT_TERMINAL_PROMPT_ENV = "GIT_TERMINAL_PROMPT";
 /** GIT_TERMINAL_PROMPT value that disables prompts. */
 export const GIT_TERMINAL_PROMPT_DISABLED = "0";
-/** Git subcommand sync runs through the wrapper, for the checkout's credential. */
-export const FETCH_SUBCOMMAND = "fetch";
-/** Ref prefix of the default remote's tracking branches. */
-export const REMOTE_HEAD_PREFIX = `refs/remotes/${DEFAULT_REMOTE}/`;
-/** Sync detail for a checkout an overlapping run holds. */
-export const SYNC_LOCKED_DETAIL = "another sync running";
 /** Check and sync detail for a listed checkout that is not on disk. */
 export const MISSING_CHECKOUT_DETAIL = "checkout missing (clone it)";
 /** Check and sync detail for a listed path that is not a git checkout. */
 export const NOT_GIT_CHECKOUT_DETAIL = "not a git checkout";
-/** Sync detail for a checkout that is a linked worktree of another. */
-export const LINKED_WORKTREE_DETAIL = "linked worktree";
 
 /** Prefix of hidden file names skipped when listing wrapper commands. */
 export const HIDDEN_FILE_PREFIX = ".";
-/** Tool hook that runs before a tool executes. */
 /** Shell hook that runs before a shell is created. */
 export const SHELL_CREATE_BEFORE_HOOK = "create.before" as const;
-/** Branches that may only be pushed while the remote branch does not exist yet. */
-export const PROTECTED_PUSH_BRANCHES = [DEFAULT_BRANCH, "master"];
-/** Repository name suffix identifying a forge wiki repository, which has no pull requests. */
-export const WIKI_REPO_SUFFIX = ".wiki";
-/** Prefix of a full branch ref, used to recognise branch destinations. */
-export const BRANCH_REF_PREFIX = "refs/heads/";
-/** Separator between a refspec's source and destination. */
-export const REFSPEC_SEPARATOR = ":";
-/** Prefix forcing a refspec update. */
-export const FORCE_REFSPEC_PREFIX = "+";
-/** Glob matching every branch in a refspec destination. */
-export const ALL_BRANCHES_GLOB = "*";
-/** Push options that update every branch on the remote. */
-export const ALL_BRANCH_PUSH_OPTIONS = ["--all", "--branches", "--mirror"];
-/** Push option naming the push repository. */
-export const REPO_OPTION = "--repo";
-/** Python program that runs the PR policy checker. */
-export const PYTHON_PROGRAM = "python3";
-/** Forge command that manages pull requests. */
-export const PR_COMMAND = "pr";
-/** Forge subcommand that creates a pull request. */
-export const PR_CREATE_SUBCOMMAND = "create";
-/** Option requiring a pull request merge to match a given head commit. */
-export const MATCH_HEAD_COMMIT_OPTION = "--match-head-commit";
 /** Separator between segments of a forge API path. */
 export const API_PATH_SEPARATOR = "/";
-/** Separator between a repository name and an issue or pull request number in a reference. */
-export const REFERENCE_SEPARATOR = "#";
-/** Forge subcommand that calls the forge API directly. */
-export const GT_API_SUBCOMMAND = "api";
-/** First path segment of a forge API repository path. */
-export const REPOS_PATH_SEGMENT = "repos";
-/** Path segment naming a repository's pull requests in the forge API. */
-export const PULLS_PATH_SEGMENT = "pulls";
-/** Marker prefix naming a pull request's task issue in its body. */
-export const AUTO_TASK_MARKER_PREFIX = "Auto-Task:";
-/** Prefix of refusal lines from the merge guard. */
-export const MERGE_GUARD_FAILED_PREFIX = `${CLI_NAME}: merge guard refused`;
-/** Line separator inside forge API text bodies. */
-/** Token ending option parsing in forge arguments. */
-export const END_OF_OPTIONS_TOKEN = "--";
-/** Option naming a pull request's base branch, also the checker's base option. */
-export const BASE_BRANCH_OPTION = "--base";
-/** Option naming a pull request's head branch. */
-export const HEAD_BRANCH_OPTION = "--head";
 /** Environment variable that relocates the gt config directory. */
 export const GITEA_CLI_CONFIG_DIR_ENV = "GITEA_CLI_CONFIG_DIR";
 /** gt's config directory under the home directory on macOS. */
@@ -440,7 +237,6 @@ export const PUDU_SKILL_GLOB_SUFFIX = `/*/${SKILL_ENTRY_FILENAME}`;
 export const HTTP_URL_PREFIXES = ["http://", "https://"];
 /** Environment variable naming the current user's home directory. */
 export const HOME_ENV = "HOME";
-/** Prefix of a home-relative path in configuration files. */
 /** Standalone home directory symbol in configuration files. */
 export const HOME_DIRECTORY_SYMBOL = "~";
 

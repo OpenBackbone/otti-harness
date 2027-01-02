@@ -101,58 +101,6 @@ function readString(value: unknown, field: string, fallback: string): string {
   return value
 }
 
-function readStringArray(value: unknown, field: string, fallback: readonly string[]): string[] {
-  if (value === undefined) return [...fallback]
-  if (!isNonEmptyStringArray(value)) {
-    throw new InvalidOptionsError(`${field} must be a list of non-empty strings`)
-  }
-  return [...value]
-}
-
-function readStringMap(value: unknown, field: string): Record<string, string> {
-  const record = readRecord(value, field)
-  for (const [key, item] of Object.entries(record)) {
-    if (typeof item !== "string" || item.length === 0) {
-      throw new InvalidOptionsError(`${field}.${key} must be a non-empty string`)
-    }
-  }
-  return { ...(record as Record<string, string>) }
-}
-
-function readStringListMap(value: unknown, field: string): Record<string, string[]> {
-  const record = readRecord(value, field)
-  const result: Record<string, string[]> = {}
-  for (const [key, item] of Object.entries(record)) {
-    if (!isSafeRecordKey(key)) {
-      throw new InvalidOptionsError(`${field} contains an invalid key: ${key}`)
-    }
-    Object.defineProperty(result, key, {
-      value: readStringArray(item, `${field}.${key}`, []),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    })
-  }
-  return result
-}
-
-function readInteger(value: unknown, field: string, fallback: number, minimum: number): number {
-  if (value === undefined) return fallback
-  if (typeof value !== "number" || !Number.isInteger(value) || value < minimum) {
-    throw new InvalidOptionsError(`${field} must be an integer of at least ${minimum}`)
-  }
-  return value
-}
-
-function readRegex(value: unknown, field: string, fallback: string, flags: string): RegExp {
-  const pattern = readString(value, field, fallback)
-  try {
-    return new RegExp(pattern, flags)
-  } catch (error) {
-    throw new InvalidOptionsError(`${field} is not a valid regular expression: ${(error as Error).message}`)
-  }
-}
-
 export function expandHomeDirectory(directory: string): string {
   if (!directory.startsWith(HOME_DIRECTORY_PREFIX)) return directory
   return join(homedir(), directory.slice(HOME_DIRECTORY_PREFIX.length))

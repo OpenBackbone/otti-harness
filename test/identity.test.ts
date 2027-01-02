@@ -15,33 +15,17 @@ import {
 } from "../src/identity/config";
 import {
   ACTIVE_TOOL_ENV,
-  ALL_BRANCH_PUSH_OPTIONS,
-  ALL_BRANCHES_GLOB,
-  BASE_BRANCH_OPTION,
   BIN_DIR_ENV,
-  BRANCH_REF_PREFIX,
   BIN_DIR_LIST_ENV,
   COMMON_DIR_FILE_NAME,
   CONFIG_PATH_ENV,
   DEFAULT_BRANCH,
-  DEFAULT_GENERATED_PATHS,
   DEFAULT_IDENTITY_REGISTRY_PATH,
-  DEFAULT_MAX_CHANGED_LINES,
-  DEFAULT_NEEDS_HUMAN_LABELS,
-  DEFAULT_PRIOR_ART_HEADING,
-  DEFAULT_PROTECTED_PATHS,
   DEFAULT_REMOTE,
-  END_OF_OPTIONS_TOKEN,
-  AUTO_TASK_MARKER_PREFIX,
-  FETCH_SUBCOMMAND,
-  FORCE_REFSPEC_PREFIX,
   GITEA_CLI_CONFIG_DIR_ENV,
-  GIT_CONFIG_COUNT_ENV,
   GIT_DIRECTORY_NAME,
   GIT_TOOL,
-  GT_API_SUBCOMMAND,
   GT_TOOL,
-  HEAD_BRANCH_OPTION,
   HOME_DIRECTORY_PREFIX,
   HOME_ENV,
   WORKSPACE_ENV,
@@ -49,29 +33,15 @@ import {
   INGRESS_ROUTES_PATH_ENV,
   WORKSPACE_LAYOUT_PATH_ENV,
   LINE_SEPARATOR,
-  LINKED_WORKTREE_DETAIL,
-  MATCH_HEAD_COMMIT_OPTION,
-  MERGE_GUARD_FAILED_PREFIX,
   MISSING_SKILLS_CONFIG_DETAIL,
   OPENCODE_CONFIG_FILENAME,
-  PR_COMMAND,
-  PR_CREATE_SUBCOMMAND,
-  PROTECTED_PUSH_BRANCHES,
   PUDU_CONFIG_FILENAME,
   PUDU_SKILL_GLOB_SUFFIX,
-  PUSH_CURRENT_BRANCH_HINT,
-  PYTHON_PROGRAM,
-  REFERENCE_SEPARATOR,
-  REFSPEC_SEPARATOR,
-  REMOTE_HEAD_PREFIX,
-  REPO_OPTION,
   REGISTRY_FILE_NAME,
   SELECTION_FILE_NAME,
   SKILL_DIRECTORY_CANDIDATES,
   SKILL_ENTRY_FILENAME,
-  SYNC_LOCKED_DETAIL,
   UNREADABLE_SELECTION_DETAIL,
-  UNREGISTERED_CHECKOUT_DETAIL,
   WORKSPACE_LAYOUT_PATH,
 } from "../src/constants";
 import { findTool, repoInfo, runCommand, type GitOutcome } from "../src/identity/git";
@@ -85,64 +55,31 @@ import { workspaceCheckouts } from "../src/identity/workspace";
 import type { Config, Identity, ParsedRemote } from "../src/identity/types";
 import { parseIdentityPluginOptions } from "../src/options";
 import {
-  BLOG_CHECKOUT_PATH,
-  BLOG_REMOTE_LABEL,
-  BLOG_REMOTE_URL,
   FAKE_TOOL_SCRIPT,
-  INDEX_LOCK_FILE_NAME,
   MODEL_REGISTRY_PATH,
   MODEL_WORKSPACE_DIRECTORY,
-  OTTI_CHECKOUT_PATH,
-  OTTI_REMOTE_LABEL,
   OTTI_REMOTE_URL,
   PATH_ENV,
   TEMPORARY_DIRECTORY_PREFIX,
   TEST_COMMIT_IDENTITY,
   TEST_DATA_DIRECTORY,
-  TEST_MISSING_TAG_BRANCH_NAME,
-  TEST_COMMITTED_LEAK_FILENAME,
-  TEST_IGNORED_LEAK_FILENAME,
-  TEST_LEAK_CONTENT,
-  TEST_LEAK_DIRECTORY_NAME,
-  TEST_PUSH_GUARD,
-  TEST_UNTRACKED_LEAK_FILENAME,
   TEST_REGISTRY_PATH,
-  TEST_TAG_NAME,
   GIT_INIT_ARGUMENTS,
   GIT_REMOTE_ADD_ARGUMENTS,
-  GIT_SEPARATE_DIR_OPTION,
-  GIT_SET_CORE_WORKTREE_ARGUMENTS,
-  GIT_WORKTREE_ADD_ARGUMENTS,
   GITEA_AGENT_IDENTITY_ID,
   GITEA_CLI_MISSING_FIXTURE,
   GITEA_CLI_VALID_FIXTURE,
   GITKEEP_FILENAME,
   INVALID_SELECTION_CONTENT,
-  MERGE_TEST_PULL_PATH,
-  MERGE_TEST_REPOSITORY,
   PUDU_SKILLS_GLOB_KEY,
   SKILL_TEST_CHECKOUT_PATH,
   SKILL_TEST_ID,
   SKILL_TEST_REMOTE_URL,
-  TEST_HEAD_SHA,
   TEST_HTTP_SKILL_CATALOG_URL,
-  TEST_NEW_BRANCH_OPTION,
-  TEST_OTHER_HEAD_SHA,
-  TEST_PR_NUMBER,
   TEST_SKILL_CONTENT,
-  TEST_TASK_REFERENCE,
   TRACKED_FILE_NAME,
-  UNREGISTERED_CHECKOUT_PATH,
-  UNKNOWN_HOST_WIKI_URL,
-  WIKI_CHECKOUT_PATH,
-  WIKI_EXTRA_SEGMENT_URL,
-  WIKI_FRAGMENT_URL,
-  WIKI_QUERY_URL,
-  WIKI_REMOTE_URL,
   WORKSPACE_REPO_PATH_PREFIX,
   WORKSPACE_REPOS_YAML_HEADER,
-  WORKTREES_DIRECTORY_NAME,
-  SEPARATE_GIT_DIR_PATH,
 } from "./constants";
 
 
@@ -421,9 +358,9 @@ describe("providers", () => {
     privateKeyEncoding: { type: "pkcs8", format: "pem" },
   });
 
-  test("signs a GitHub App JWT", () => {
+  test("signs a GitHub App JWT", async () => {
     const now = 1_700_000_000;
-    const jwt = signJwt(12345, pair.privateKey, now);
+    const jwt = await signJwt(12345, pair.privateKey, now);
     const [header, payload, signature] = jwt.split(".");
     expect(JSON.parse(Buffer.from(header, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" });
     const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
@@ -431,6 +368,22 @@ describe("providers", () => {
     const verify = createVerify("RSA-SHA256");
     verify.update(`${header}.${payload}`);
     expect(verify.verify(pair.publicKey, signature, "base64url")).toBe(true);
+  });
+
+  test("signs a GitHub App JWT from a PKCS#1 private key", async () => {
+    const pkcs1Pair = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    });
+    const jwt = await signJwt(12345, pkcs1Pair.privateKey, 1_700_000_000);
+    const [header, payload, signature] = jwt.split(".");
+    expect(JSON.parse(Buffer.from(header, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" });
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
+    expect(claims).toMatchObject({ iss: 12345, iat: 1_700_000_000 - 60, exp: 1_700_000_000 + 540 });
+    const verify = createVerify("RSA-SHA256");
+    verify.update(`${header}.${payload}`);
+    expect(verify.verify(pkcs1Pair.publicKey, signature, "base64url")).toBe(true);
   });
 
   test("exchanges a JWT for an installation token", async () => {

@@ -87,29 +87,6 @@ export function parseStoredNotes(value: unknown, invalidPrefix: string): StoredN
   return notes
 }
 
-/** One record resolved from a session or its nearest ancestor, with the owning session ID. */
-export interface ResolvedSessionRecord<T> {
-  sessionID: string
-  value: T
-}
-
-/** Loads the record owned by `sessionID` or its nearest ancestor session, tolerating parent cycles. */
-export async function resolveSessionRecord<T>(
-  sessionID: string,
-  load: (id: string) => Promise<T | undefined>,
-  getParentSessionID?: (id: string) => Promise<string | undefined>,
-): Promise<ResolvedSessionRecord<T> | undefined> {
-  const visited = new Set<string>()
-  let current: string | undefined = sessionID
-  while (current !== undefined && !visited.has(current)) {
-    visited.add(current)
-    const value = await load(current)
-    if (value !== undefined) return { sessionID: current, value }
-    current = getParentSessionID ? await getParentSessionID(current) : undefined
-  }
-  return undefined
-}
-
 /** One durable todo as persisted inside a stored session record. */
 export interface StoredTodo {
   at: string
