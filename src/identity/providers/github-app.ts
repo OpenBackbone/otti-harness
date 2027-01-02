@@ -24,6 +24,7 @@ export interface InstallationToken {
 
 export type InstallationTokenSource = (identity: Identity, credentialsPath: string | undefined) => Promise<InstallationToken>;
 
+/** Signs a short-lived GitHub App JWT with the RSA private key. */
 export async function signJwt(appId: number, privateKey: string, now = Math.floor(Date.now() / 1000)): Promise<string> {
   // GitHub App keys are often PKCS#1; jose accepts PKCS#8 only.
   const pkcs8 = createPrivateKey(privateKey).export({ type: "pkcs8", format: "pem" }).toString();
@@ -36,6 +37,7 @@ export async function signJwt(appId: number, privateKey: string, now = Math.floo
     .sign(key);
 }
 
+/** Exchanges a GitHub App JWT for one installation access token. */
 export async function mintToken(
   identity: Identity,
   credentialsPath: string | undefined,
@@ -74,8 +76,7 @@ export async function mintToken(
   );
 
   if (!response.ok) {
-    const body = (await response.text()).slice(0, 200);
-    throw new LayerError(`GitHub App token exchange failed: ${response.status} ${body}`);
+    throw new LayerError(`GitHub App token exchange failed: ${response.status}`);
   }
 
   const data = (await response.json()) as { token?: string; expires_at?: string };

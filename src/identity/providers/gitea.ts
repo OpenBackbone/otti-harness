@@ -8,12 +8,12 @@ export interface ProviderEnv {
   config: [string, string][];
 }
 
+/** Builds commit author, remote rewrite and credential helper entries for a Gitea identity. */
 export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
   const host = config.hosts[identity.host];
   if (!host) throw new LayerError(`identity ${identity.id} names unknown host ${identity.host}`);
-  if (!host.ssh_alias && !(host.web && host.gt_user)) {
-    throw new LayerError(`host ${identity.host} needs ssh_alias or web with gt_user`);
-  }
+  if (!host.gt_user) throw new LayerError(`host ${identity.host} needs gt_user`);
+  if (!host.ssh_alias && !host.web) throw new LayerError(`host ${identity.host} needs ssh_alias or web`);
 
   const env = getCommitIdentityEnv(identity);
   const entries: [string, string][] = [];
@@ -45,6 +45,7 @@ export function giteaToolEnv(config: Config, identity: Identity): ProviderEnv {
   };
 }
 
+/** Quotes one value for the shell command line of a git credential helper. */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }

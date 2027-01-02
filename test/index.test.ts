@@ -13,10 +13,12 @@ import {
 } from "./helpers"
 import { GITEA_REMOTE_URL, TEMPORARY_DIRECTORY_PREFIX, TEST_PLUGIN_OPTIONS } from "./constants"
 
+/** Runs the otti-identity plugin setup against one fake context. */
 async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promise<void> {
   await identityPlugin.setup(fake.context as never)
 }
 
+/** Returns one registered fake tool by name. */
 function findTool(fake: ReturnType<typeof createFakeContext>, name: string) {
   const tool = fake.tools.find((candidate) => candidate.name === name)
   if (!tool) throw new Error(`missing tool ${name}`)

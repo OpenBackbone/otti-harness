@@ -93,8 +93,9 @@ host guides), the two identity tools, and one shell hook.
   into the shell environment: `GIT_AUTHOR_*`/`GIT_COMMITTER_*`, Gitea URL
   rewrite plus `gt` credential helper and `GITEA_CLI_USER`, or GitHub App
   `GH_TOKEN`/`GH_HOST` plus an HTTP authorization header and URL rewrites.
-  With no selection, or on resolution/token failure, the environment is left
-  unchanged; commands are never blocked.
+  With no selection, commands run without identity injection. If a selected
+  identity cannot be injected, the hook fails the shell command rather than
+  falling back to ambient credentials.
 
 The hook reads the shell command's starting directory, so run forge commands
 with the shell working directory at the selected checkout instead of relying
@@ -118,11 +119,12 @@ Host fields:
 | `web` | no | Web base URL for the host; its hostname is an alias. |
 | `aliases` | no | Extra remote host aliases. |
 | `ssh_alias` | no | Agent SSH host alias for Gitea remotes; also an alias. |
-| `gt_user` | no | `gt` CLI account for Gitea credentials. |
+| `gt_user` | for Gitea identities | `gt` CLI account for Gitea credentials. |
 
 Agent identities need `id`, `host`, `account`, `name`, `email`, `provider`,
 `repos` and `agent: true`; `description` is optional and shown by
-`identity_list`. GitHub App identities also need
+`identity_list`. A Gitea identity's host needs `gt_user` and either
+`ssh_alias` or `web`. GitHub App identities also need
 `app: { id, installation, key }`. Owner identities set `provider: owner` and
 `agent: false`.
 

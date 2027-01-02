@@ -29,6 +29,7 @@ function parseRemoteParts(raw: string): { hostPart: string; parts: string[] } | 
   return { hostPart, parts };
 }
 
+/** Parses a remote URL against the configured hosts, returning its canonical form. */
 export function parseRemote(url: string, hosts: Record<string, HostConfig>): ParsedRemote | null {
   const raw = url.trim();
   if (!raw) return null;
@@ -48,6 +49,7 @@ export function parseRemote(url: string, hosts: Record<string, HostConfig>): Par
   return { host, owner, repo, raw, canonical };
 }
 
+/** Finds the configured host id matching a remote host name or alias. */
 function findHost(hostPart: string, hosts: Record<string, HostConfig>): string | null {
   for (const [id, host] of Object.entries(hosts)) {
     if (id.toLowerCase() === hostPart) return id;
@@ -73,13 +75,22 @@ export function formatRemoteLabel(remote: ParsedRemote): string {
   return `${remote.host}/${formatRepoName(remote)}`;
 }
 
-/** Reports whether a remote URL goes through the host's agent SSH alias instead of its canonical URL. */
-export function isAliasRemote(url: string, alias: string): boolean {
-  const value = url.toLowerCase();
-  const host = alias.toLowerCase();
-  return value.includes(`@${host}/`) || value.includes(`@${host}:`);
+/** Removes credentials, query strings and fragments from a remote URL for safe messages. */
+export function redactRemoteUrl(value: string): string {
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return trimmed.replace(/^[^/@]*@/, "").replace(/[?#].*$/, "");
+  }
 }
 
+/** Reports whether an owner/repo matches one of an identity's repo patterns. */
 export function matchesRepo(identity: { repos?: string[] }, remote: ParsedRemote): boolean {
   if (!identity.repos || identity.repos.length === 0) return false;
   const target = formatRepoName(remote).toLowerCase();

@@ -53,14 +53,11 @@ export function repoInfo(cwd: string): RepoInfo | null {
     gitOutput(directory, ["remote", "get-url", "--push", pushRemote]) ??
     gitOutput(directory, ["remote", "get-url", "--push", DEFAULT_REMOTE]) ??
     undefined;
-  const origin = gitOutput(directory, ["remote", "get-url", DEFAULT_REMOTE]) ?? undefined;
-
   return {
     root,
     gitDir,
     branch,
     remote: pushRemote,
     url,
-    origin,
   };
 }

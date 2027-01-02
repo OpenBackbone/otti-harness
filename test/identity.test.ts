@@ -48,15 +48,24 @@ import {
   INVALID_SELECTION_CONTENT,
   OTTI_REMOTE_URL,
   TEMPORARY_DIRECTORY_PREFIX,
+  TEST_CHECKOUT_DIRECTORY,
   TEST_CREDENTIAL_KEY,
+  TEST_FILE_CONTENT,
+  TEST_GIT_CONFIG_KEY,
+  TEST_GIT_CONFIG_VALUE,
   TEST_GITEA_AUTHOR,
+  TEST_GITEA_IDENTITY_DESCRIPTION,
+  TEST_GITHUB_TOKEN,
   TEST_IDENTITY_CONFIG,
+  TRACKED_FILE_NAME,
 } from "./constants";
 
+/** Parses the synthetic test config through the plugin options validator. */
 function createConfig() {
   return parseIdentityConfig(TEST_IDENTITY_CONFIG);
 }
 
+/** Runs a test body in a fresh temporary directory with restorable environment. */
 async function withTemporaryDirectory(
   body: (root: string, environment: ToolEnvironment) => void | Promise<void>,
 ): Promise<void> {
@@ -70,11 +79,13 @@ async function withTemporaryDirectory(
   }
 }
 
-function configureGiteaPath(root: string, environment: ToolEnvironment): void {
+/** Puts a fake gt binary on PATH for hook tests. */
+function prependGiteaTools(root: string, environment: ToolEnvironment): void {
   prependPath(environment, createFakeToolDirectory(root, "fake-tools", "gt"));
 }
 
-function readGitConfigValue(env: Record<string, string | undefined>, key: string): string | undefined {
+/** Reads one entry from the injected GIT_CONFIG_COUNT environment block. */
+function getGitConfigValue(env: Record<string, string | undefined>, key: string): string | undefined {
   const count = Number.parseInt(env[GIT_CONFIG_COUNT_ENV] ?? "0", 10) || 0;
   for (let index = 0; index < count; index++) {
     if (env[`${GIT_CONFIG_KEY_PREFIX}${index}`] === key) return env[`${GIT_CONFIG_VALUE_PREFIX}${index}`];
@@ -165,11 +176,11 @@ describe("providers", () => {
       const calls: { url: string; init: RequestInit | undefined }[] = [];
       const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
         calls.push({ url: String(url), init });
-        return new Response(JSON.stringify({ token: "ghs_test", expires_at: "2030-01-01T00:00:00Z" }), { status: 201 });
+        return new Response(JSON.stringify({ token: TEST_GITHUB_TOKEN, expires_at: "2030-01-01T00:00:00Z" }), { status: 201 });
       }) as typeof fetch;
 
       const token = await mintToken(identity, root, fakeFetch);
-      expect(token.token).toBe("ghs_test");
+      expect(token.token).toBe(TEST_GITHUB_TOKEN);
       expect(calls[0].url).toBe("https://api.github.com/app/installations/67890/access_tokens");
       expect((calls[0].init?.headers as Record<string, string>).Authorization).toMatch(/^Bearer /);
     });
@@ -209,7 +220,7 @@ describe("providers", () => {
     const config = createConfig();
     const gitea = config.identities.find((identity) => identity.id === GITEA_AGENT_IDENTITY_ID)!;
     await withTemporaryDirectory((root, environment) => {
-      configureGiteaPath(root, environment);
+      prependGiteaTools(root, environment);
       const giteaEnv = giteaGitEnv(config, gitea);
       expect(giteaEnv.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent");
       expect(giteaEnv.config.some(([key]) => key.startsWith("url.ssh://git@gitea-bot/"))).toBe(true);
@@ -223,11 +234,11 @@ describe("providers", () => {
     });
 
     const github = config.identities.find((identity) => identity.id === "github-test")!;
-    const githubEnv = githubGitEnv(github, parseRemote(OTTI_REMOTE_URL, config.hosts)!, "ghs_test");
-    expect(githubEnv.env[GH_TOKEN_ENV]).toBe("ghs_test");
+    const githubEnv = githubGitEnv(github, parseRemote(OTTI_REMOTE_URL, config.hosts)!, TEST_GITHUB_TOKEN);
+    expect(githubEnv.env[GH_TOKEN_ENV]).toBe(TEST_GITHUB_TOKEN);
     expect(githubEnv.env[GH_HOST_ENV]).toBe("github.com");
     expect(githubEnv.env.GIT_AUTHOR_EMAIL).toContain("test[bot]");
-    const expectedHeader = `${GITHUB_EXTRA_HEADER_PREFIX}${Buffer.from(`${GITHUB_TOKEN_USERNAME}:ghs_test`).toString("base64")}`;
+    const expectedHeader = `${GITHUB_EXTRA_HEADER_PREFIX}${Buffer.from(`${GITHUB_TOKEN_USERNAME}:${TEST_GITHUB_TOKEN}`).toString("base64")}`;
     expect(githubEnv.config).toContainEqual([GITHUB_EXTRA_HEADER_KEY, expectedHeader]);
     expect(githubEnv.config.some(([key]) => key.includes("credential."))).toBe(false);
   });
@@ -237,7 +248,7 @@ describe("selection", () => {
   test("does not auto-select an identity and stores the explicit choice", async () => {
     await withTemporaryDirectory((root) => {
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", GITEA_REMOTE_URL);
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
 
       const before = resolve(config, checkout);
       expect(before.agent.map((identity) => identity.id)).toContain(GITEA_AGENT_IDENTITY_ID);
@@ -262,7 +273,7 @@ describe("selection", () => {
   test("reports an unreadable selection file without auto-selecting", async () => {
     await withTemporaryDirectory((root) => {
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", GITEA_REMOTE_URL);
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
       writeFileSync(selectionPath(repoInfo(checkout)!.gitDir), INVALID_SELECTION_CONTENT);
       const resolved = resolve(config, checkout);
       expect(resolved.selected).toBeNull();
@@ -273,10 +284,29 @@ describe("selection", () => {
   test("reports a checkout with no applicable identity", async () => {
     await withTemporaryDirectory((root) => {
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", "ssh://git@gitea-bot/other/repo.git");
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, "ssh://git@gitea-bot/other/repo.git");
       const resolved = resolve(config, checkout);
       expect(resolved.agent).toEqual([]);
       expect(resolved.problem).toBe(NO_APPLICABLE_IDENTITY_DETAIL);
+    });
+  });
+
+  test("redacts credentials from unknown remote messages", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(
+        root,
+        TEST_CHECKOUT_DIRECTORY,
+        "https://example-user:example-secret@example.invalid/example/Agents.git?token=hidden",
+      );
+      const resolved = resolve(config, checkout);
+      expect(resolved.problem).toBe("unknown remote: https://example.invalid/example/Agents.git");
+      const listTool = createIdentityListTool(config, root);
+      const result = (await listTool.execute({ directory: TEST_CHECKOUT_DIRECTORY })) as { content: string };
+      expect(result.content).not.toContain("example-secret");
+      expect(result.content).not.toContain("example-user");
+      expect(result.content).not.toContain("hidden");
+      expect(result.content).toContain("https://example.invalid/example/Agents.git");
     });
   });
 });
@@ -284,9 +314,9 @@ describe("selection", () => {
 describe("shell identity hook", () => {
   test("injects gitea env only after explicit selection and commits with it", async () => {
     await withTemporaryDirectory(async (root, environment) => {
-      configureGiteaPath(root, environment);
+      prependGiteaTools(root, environment);
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", GITEA_REMOTE_URL);
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
       const tokenSource = async (): Promise<InstallationToken> => ({ token: "unused", expiresAt: "" });
 
       const beforeEvent = { cwd: checkout, env: { PATH: process.env.PATH } as Record<string, string | undefined> };
@@ -299,19 +329,19 @@ describe("shell identity hook", () => {
         env: {
           PATH: process.env.PATH,
           [GIT_CONFIG_COUNT_ENV]: "1",
-          [`${GIT_CONFIG_KEY_PREFIX}0`]: "core.autocrlf",
-          [`${GIT_CONFIG_VALUE_PREFIX}0`]: "false",
+          [`${GIT_CONFIG_KEY_PREFIX}0`]: TEST_GIT_CONFIG_KEY,
+          [`${GIT_CONFIG_VALUE_PREFIX}0`]: TEST_GIT_CONFIG_VALUE,
         } as Record<string, string | undefined>,
       };
       await applyIdentityToShell(event, config, tokenSource);
       expect(event.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent");
       expect(event.env.GIT_COMMITTER_EMAIL).toBe("example-agent@noreply.gitea.example.test");
       expect(event.env[GITEA_CLI_USER_ENV]).toBe("example-agent");
-      expect(readGitConfigValue(event.env, "core.autocrlf")).toBe("false");
+      expect(getGitConfigValue(event.env, TEST_GIT_CONFIG_KEY)).toBe(TEST_GIT_CONFIG_VALUE);
       expect(Number(event.env[GIT_CONFIG_COUNT_ENV])).toBeGreaterThan(1);
 
-      writeFileSync(join(checkout, "tracked.txt"), "content\n");
-      runRealGit(checkout, ["add", "tracked.txt"]);
+      writeFileSync(join(checkout, TRACKED_FILE_NAME), TEST_FILE_CONTENT);
+      runRealGit(checkout, ["add", TRACKED_FILE_NAME]);
       execFileSync(findTool("git"), ["commit", "-q", "-m", "hook commit"], { cwd: checkout, env: event.env });
       const author = execFileSync(findTool("git"), ["log", "-1", "--format=%an <%ae>"], { cwd: checkout })
         .toString()
@@ -323,29 +353,31 @@ describe("shell identity hook", () => {
   test("injects github app token and extra header for a selected identity", async () => {
     await withTemporaryDirectory(async (root) => {
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", OTTI_REMOTE_URL);
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, OTTI_REMOTE_URL);
       useIdentity(config, "github-test", checkout);
-      const tokenSource = async (): Promise<InstallationToken> => ({ token: "ghs_test", expiresAt: "" });
+      const tokenSource = async (): Promise<InstallationToken> => ({ token: TEST_GITHUB_TOKEN, expiresAt: "" });
       const event = { cwd: checkout, env: { PATH: process.env.PATH } as Record<string, string | undefined> };
       await applyIdentityToShell(event, config, tokenSource);
-      expect(event.env[GH_TOKEN_ENV]).toBe("ghs_test");
+      expect(event.env[GH_TOKEN_ENV]).toBe(TEST_GITHUB_TOKEN);
       expect(event.env[GH_HOST_ENV]).toBe("github.com");
       expect(event.env.GIT_AUTHOR_NAME).toBe("Test Bot");
-      const expectedHeader = `${GITHUB_EXTRA_HEADER_PREFIX}${Buffer.from(`${GITHUB_TOKEN_USERNAME}:ghs_test`).toString("base64")}`;
-      expect(readGitConfigValue(event.env, GITHUB_EXTRA_HEADER_KEY)).toBe(expectedHeader);
+      const expectedHeader = `${GITHUB_EXTRA_HEADER_PREFIX}${Buffer.from(`${GITHUB_TOKEN_USERNAME}:${TEST_GITHUB_TOKEN}`).toString("base64")}`;
+      expect(getGitConfigValue(event.env, GITHUB_EXTRA_HEADER_KEY)).toBe(expectedHeader);
     });
   });
 
-  test("leaves the shell environment unchanged when injection fails", async () => {
+  test("fails closed when the selected identity cannot be injected", async () => {
     await withTemporaryDirectory(async (root) => {
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", OTTI_REMOTE_URL);
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, OTTI_REMOTE_URL);
       useIdentity(config, "github-test", checkout);
       const tokenSource = async (): Promise<InstallationToken> => {
         throw new Error("token exchange failed");
       };
       const event = { cwd: checkout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> };
-      await applyIdentityToShell(event, config, tokenSource);
+      await expect(applyIdentityToShell(event, config, tokenSource)).rejects.toThrow(
+        "cannot apply identity github-test: token exchange failed",
+      );
       expect(event.env).toEqual({ PATH: "/usr/bin:/bin" });
     });
   });
@@ -355,20 +387,20 @@ describe("identity tools", () => {
   test("lists available identities with descriptions and switches explicitly", async () => {
     await withTemporaryDirectory(async (root) => {
       const config = createConfig();
-      const checkout = createTestCheckout(root, "checkout", GITEA_REMOTE_URL);
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
       const listTool = createIdentityListTool(config, root);
       const switchTool = createIdentitySwitchTool(config, root);
 
-      const initial = (await listTool.execute({ directory: "checkout" })) as { content: string };
+      const initial = (await listTool.execute({ directory: TEST_CHECKOUT_DIRECTORY })) as { content: string };
       expect(initial.content).toContain(`target: gitea/example/Agents`);
       expect(initial.content).toContain("selected: (none)");
       expect(initial.content).toContain("gitea-bot");
-      expect(initial.content).toContain("Gitea agent for example repositories");
+      expect(initial.content).toContain(TEST_GITEA_IDENTITY_DESCRIPTION);
       expect(initial.content).not.toContain("owner-gitea");
       expect(initial.content).not.toContain("github-test");
       expect(initial.content).toContain(NO_IDENTITY_SELECTED_DETAIL);
 
-      const switched = (await switchTool.execute({ identity: "gitea-bot", directory: "checkout" })) as {
+      const switched = (await switchTool.execute({ identity: "gitea-bot", directory: TEST_CHECKOUT_DIRECTORY })) as {
         content: string;
       };
       expect(switched.content).toContain("selected gitea-bot (example-agent) for gitea/example/Agents");
@@ -377,10 +409,10 @@ describe("identity tools", () => {
       expect(after.content).toContain("selected: gitea-bot");
       expect(after.content).toContain("* gitea-bot");
 
-      await expect(switchTool.execute({ identity: "owner-gitea", directory: "checkout" })).rejects.toThrow(
+      await expect(switchTool.execute({ identity: "owner-gitea", directory: TEST_CHECKOUT_DIRECTORY })).rejects.toThrow(
         "owner identity",
       );
-      await expect(switchTool.execute({ identity: "github-test", directory: "checkout" })).rejects.toThrow(
+      await expect(switchTool.execute({ identity: "github-test", directory: TEST_CHECKOUT_DIRECTORY })).rejects.toThrow(
         "not available",
       );
     });

@@ -33,8 +33,9 @@ The hook applies only an explicit selection, and only when the shell command
 starts in the checkout carrying that selection: commit author env, Gitea URL
 rewrite plus `gt` credential helper and `GITEA_CLI_USER`, or a cached GitHub
 App installation token via `GH_TOKEN`/`GH_HOST` and an HTTP authorization
-header. With no selection, or on failure, the shell environment is unchanged.
-The identity layer configures and never blocks.
+header. With no selection the shell environment is unchanged; if a selected
+identity cannot be injected, the hook fails closed instead of allowing ambient
+credentials.
 
 ## Files
 
@@ -72,7 +73,7 @@ under `identity.credentialsPath`, outside the workspace at 0600.
   config or a shell profile.
 - Only run agents on trusted branches. The App key can write to the repos it is
   installed on.
-- The shell hook never blocks a command: identity resolution only injects the
-  author and credentials for an explicitly selected identity, and any failure
-  leaves the command environment unchanged. Branch and merge discipline is the
-  caller's concern.
+- The shell hook injects the author and credentials only for an explicitly
+  selected identity; a broken selection or injection failure fails the shell
+  command instead of falling back to ambient credentials. Branch and merge
+  discipline is the caller's concern.

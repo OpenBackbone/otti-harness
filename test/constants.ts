@@ -2,6 +2,20 @@ import type { Config } from "../src/identity/types"
 
 /** File name of the synthetic GitHub App private key under the test credentials path. */
 export const TEST_CREDENTIAL_KEY = "test.pem"
+/** Description of the synthetic Gitea identity. */
+export const TEST_GITEA_IDENTITY_DESCRIPTION = "Gitea agent for example repositories"
+/** Description of the synthetic GitHub identity. */
+export const TEST_GITHUB_IDENTITY_DESCRIPTION = "GitHub App for the Otti repository"
+/** Installation token returned by fake GitHub App token exchanges. */
+export const TEST_GITHUB_TOKEN = "ghs_test"
+/** Directory name used for one test checkout. */
+export const TEST_CHECKOUT_DIRECTORY = "checkout"
+/** Content written to the tracked file before a hook commit test. */
+export const TEST_FILE_CONTENT = "updated content\n"
+/** Git config key used to verify preserving existing shell config entries. */
+export const TEST_GIT_CONFIG_KEY = "core.autocrlf"
+/** Git config value paired with TEST_GIT_CONFIG_KEY. */
+export const TEST_GIT_CONFIG_VALUE = "false"
 
 /** Synthetic identity plugin config used by tests. */
 export const TEST_IDENTITY_CONFIG: Config = {
@@ -25,7 +39,7 @@ export const TEST_IDENTITY_CONFIG: Config = {
       account: "example-agent",
       name: "OpenCode Agent",
       email: "example-agent@noreply.gitea.example.test",
-      description: "Gitea agent for example repositories",
+      description: TEST_GITEA_IDENTITY_DESCRIPTION,
       provider: "gitea",
       repos: ["example/*"],
       agent: true,
@@ -36,7 +50,7 @@ export const TEST_IDENTITY_CONFIG: Config = {
       account: "test[bot]",
       name: "Test Bot",
       email: "123+test[bot]@users.noreply.github.com",
-      description: "GitHub App for the Otti repository",
+      description: TEST_GITHUB_IDENTITY_DESCRIPTION,
       provider: "github-app",
       repos: ["OpenBackbone/otti"],
       agent: true,

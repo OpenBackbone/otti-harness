@@ -6,6 +6,7 @@ import { InvalidOptionsError, expandHomeDirectory, parseIdentityConfig, parseIde
 import { parseRemote } from "../src/identity/remote"
 import { TEST_IDENTITY_CONFIG, TEST_PLUGIN_OPTIONS } from "./constants"
 
+/** Wraps identity config overrides in the plugin options shape. */
 function withIdentity(overrides: Record<string, unknown>): Record<string, unknown> {
   return { identity: { ...TEST_IDENTITY_CONFIG, ...overrides } }
 }
@@ -87,6 +88,7 @@ describe("otti-identity options", () => {
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, canonical: "not-a-url" } } }),
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, web: 42 } } }),
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { canonical: "ssh://git@192.0.2.10:222/" } } }),
+      withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { canonical: "ssh://git@192.0.2.10:222/", ssh_alias: "gitea-bot" } } }),
       withIdentity({ hosts: { ...TEST_IDENTITY_CONFIG.hosts, gitea: { ...TEST_IDENTITY_CONFIG.hosts.gitea, aliases: [""] } } }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], uses: ["read"] }] }),
       withIdentity({ identities: [{ ...TEST_IDENTITY_CONFIG.identities[0], unknown: true }] }),

@@ -6,6 +6,7 @@ import {
 import { giteaGitEnv, giteaToolEnv, type ProviderEnv } from "./providers/gitea"
 import { githubGitEnv, type InstallationTokenSource } from "./providers/github-app"
 import { resolve } from "./resolve"
+import { hasSelectionFile } from "./selection"
 import type { Config, Identity, ParsedRemote } from "./types"
 
 /** The shell event fields the identity hook reads and updates. */
@@ -14,6 +15,7 @@ export interface IdentityShellEvent {
   env: Record<string, string | undefined>;
 }
 
+/** Builds the environment and git config entries that inject one selected identity. */
 async function buildIdentityProviderEnvironment(
   config: Config,
   identity: Identity,
@@ -32,6 +34,7 @@ async function buildIdentityProviderEnvironment(
   throw new Error(`identity ${identity.id} is not an agent identity`)
 }
 
+/** Appends provider git config entries to the shell's existing GIT_CONFIG_COUNT block. */
 function applyGitConfigEnvironment(
   env: Record<string, string | undefined>,
   entries: readonly [string, string][],
@@ -45,20 +48,27 @@ function applyGitConfigEnvironment(
   env[GIT_CONFIG_COUNT_ENV] = String(start + entries.length)
 }
 
-/** Injects the explicitly selected identity into one shell environment; failures leave it unchanged. */
+/** Injects the explicitly selected identity into one shell environment; fails closed on broken selections. */
 export async function applyIdentityToShell(
   event: IdentityShellEvent,
   config: Config,
   tokenSource: InstallationTokenSource,
 ): Promise<void> {
+  const resolved = resolve(config, event.cwd)
+  const identity = resolved.selected
+  if (!identity) {
+    if (resolved.repo && hasSelectionFile(resolved.repo.gitDir)) {
+      throw new Error(`identity selection cannot be applied: ${resolved.problem ?? "unknown error"}`)
+    }
+    return
+  }
+  if (!resolved.remote) return
   try {
-    const resolved = resolve(config, event.cwd)
-    const identity = resolved.selected
-    if (!identity || !resolved.remote) return
     const providerEnvironment = await buildIdentityProviderEnvironment(config, identity, resolved.remote, tokenSource)
     Object.assign(event.env, providerEnvironment.env)
     applyGitConfigEnvironment(event.env, providerEnvironment.config)
-  } catch {
-    return
+  } catch (error) {
+    const detail = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").slice(0, 300)
+    throw new Error(`cannot apply identity ${identity.id}: ${detail}`)
   }
 }

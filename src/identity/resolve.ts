@@ -6,7 +6,7 @@ import {
   UNKNOWN_PUSH_REMOTE_MESSAGE,
   UNREADABLE_SELECTION_DETAIL,
 } from "../constants";
-import { formatRemoteLabel, matchesRepo, parseRemote } from "./remote";
+import { formatRemoteLabel, matchesRepo, parseRemote, redactRemoteUrl } from "./remote";
 import { hasSelectionFile, readSelection, writeSelection } from "./selection";
 import { LayerError, type Config, type Identity, type ParsedRemote, type RepoInfo, type Resolved, type Selection } from "./types";
 
@@ -33,7 +33,7 @@ export function resolve(config: Config, cwd: string): Resolved {
       owner: [],
       selection: null,
       selected: null,
-      problem: repo.url ? `unknown remote: ${repo.url}` : "checkout has no push remote",
+      problem: repo.url ? `unknown remote: ${redactRemoteUrl(repo.url)}` : "checkout has no push remote",
     };
   }
 

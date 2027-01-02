@@ -22,6 +22,7 @@ interface SwitchInput extends DirectoryInput {
   identity: string;
 }
 
+/** Resolves an optional checkout directory against the session directory. */
 function resolveCheckoutDirectory(locationDirectory: string, directory: string | undefined): string {
   return directory ? resolvePath(locationDirectory, directory) : locationDirectory
 }

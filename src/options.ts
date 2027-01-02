@@ -41,11 +41,13 @@ export function isNonEmptyStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string" && item.length > 0)
 }
 
+/** Reads a required plain object option, naming the field on failure. */
 function readRequiredRecord(value: unknown, field: string): Record<string, unknown> {
   if (!isPlainRecord(value)) throw new InvalidOptionsError(`${field} must be an object`)
   return value
 }
 
+/** Rejects option keys outside the allowed set for one section. */
 function rejectUnknownKeys(
   record: Record<string, unknown>,
   allowed: readonly string[],
@@ -56,6 +58,7 @@ function rejectUnknownKeys(
   }
 }
 
+/** Reads a required non-empty string option. */
 function requireNonEmptyString(value: unknown, field: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new InvalidOptionsError(`${field} must be a non-empty string`)
@@ -63,11 +66,13 @@ function requireNonEmptyString(value: unknown, field: string): string {
   return value
 }
 
+/** Reads an optional non-empty string option. */
 function readOptionalString(value: unknown, field: string): string | undefined {
   if (value === undefined) return undefined
   return requireNonEmptyString(value, field)
 }
 
+/** Reads a required non-negative integer option. */
 function readNonNegativeInteger(value: unknown, field: string): number {
   if (!Number.isInteger(value) || (value as number) < 0) {
     throw new InvalidOptionsError(`${field} must be a non-negative integer`)
@@ -81,6 +86,7 @@ export function expandHomeDirectory(directory: string): string {
   return join(homedir(), directory.slice(HOME_DIRECTORY_PREFIX.length))
 }
 
+/** Returns the lowercase hostname of an absolute URL option. */
 function readUrlHostname(value: string, field: string): string {
   try {
     return new URL(value).hostname.toLowerCase()
@@ -89,12 +95,14 @@ function readUrlHostname(value: string, field: string): string {
   }
 }
 
+/** Normalizes a canonical base URL to end with a slash and returns its hostname. */
 function normalizeCanonicalUrl(value: unknown, field: string): { canonical: string; hostname: string } {
   const raw = requireNonEmptyString(value, field)
   const hostname = readUrlHostname(raw, field)
   return { canonical: raw.endsWith("/") ? raw : `${raw}/`, hostname }
 }
 
+/** Validates the credentials directory option and expands a leading home prefix. */
 function parseCredentialsPath(value: unknown): string | undefined {
   if (value === undefined) return undefined
   const expanded = expandHomeDirectory(requireNonEmptyString(value, "identity.credentialsPath"))
@@ -206,6 +214,7 @@ function parseAgentProfile(base: IdentityBase, field: string): { name: string; e
   return { name: base.name, email: base.email }
 }
 
+/** Validates an owner identity, which agents cannot select. */
 function parseOwnerIdentity(entry: Record<string, unknown>, field: string, base: IdentityBase): Identity {
   if (entry.agent !== false) throw new InvalidOptionsError(`${field}: owner identity must set agent: false`)
   if (entry.repos !== undefined) throw new InvalidOptionsError(`${field}: owner identity must not list repos`)
@@ -213,14 +222,17 @@ function parseOwnerIdentity(entry: Record<string, unknown>, field: string, base:
   return { ...base, provider: "owner", agent: false }
 }
 
+/** Requires a Gitea host to name its gt account and a credential route for git. */
 function requireGiteaHostCredential(host: HostConfig, hostId: string, field: string): void {
-  if (!host.ssh_alias && !(host.web && host.gt_user)) {
-    throw new InvalidOptionsError(
-      `${field}: gitea host ${hostId} needs ssh_alias or web with gt_user to inject credentials`,
-    )
+  if (!host.gt_user) {
+    throw new InvalidOptionsError(`${field}: gitea host ${hostId} needs gt_user to inject gt credentials`)
+  }
+  if (!host.ssh_alias && !host.web) {
+    throw new InvalidOptionsError(`${field}: gitea host ${hostId} needs ssh_alias or web to inject git credentials`)
   }
 }
 
+/** Validates a Gitea agent identity against its host. */
 function parseGiteaIdentity(entry: Record<string, unknown>, field: string, base: IdentityBase, host: HostConfig): Identity {
   if (entry.app !== undefined) throw new InvalidOptionsError(`${field}: app is only valid for github-app identities`)
   requireGiteaHostCredential(host, base.host, field)
@@ -237,6 +249,7 @@ function parseGiteaIdentity(entry: Record<string, unknown>, field: string, base:
   }
 }
 
+/** Validates a GitHub App agent identity against its app block. */
 function parseGithubAppIdentity(entry: Record<string, unknown>, field: string, base: IdentityBase): Identity {
   const profile = parseAgentProfile(base, field)
   return {

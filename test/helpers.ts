@@ -12,8 +12,10 @@ import {
   TRACKED_FILE_NAME,
 } from "./constants"
 
+/** Callback stored by a fake plugin hook registration. */
 export type Hook = (event: Record<string, unknown>) => Promise<void> | void
 
+/** Shape of one tool registered through the fake tool transform. */
 export interface FakeToolInfo {
   name: string
   description: string
@@ -22,6 +24,7 @@ export interface FakeToolInfo {
   execute: (input: unknown, context?: unknown) => Promise<unknown> | unknown
 }
 
+/** Inputs for building a fake OpenCode plugin context. */
 export interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
   locationDirectory?: string
@@ -55,9 +58,11 @@ export function createFakeContext(input: FakeContextOptions = {}) {
 }
 
 /** Sets environment variables for one test and puts the previous values back afterwards. */
+/** Saves and restores environment variables around one test. */
 export class ToolEnvironment {
   private readonly previous = new Map<string, string | undefined>()
 
+  /** Sets or clears one environment variable for the test. */
   set(name: string, value: string | undefined): void {
     if (!this.previous.has(name)) this.previous.set(name, process.env[name])
     if (value === undefined) {
@@ -67,6 +72,7 @@ export class ToolEnvironment {
     process.env[name] = value
   }
 
+  /** Restores every environment variable touched by this instance. */
   restore(): void {
     for (const [name, value] of this.previous) {
       if (value === undefined) delete process.env[name]

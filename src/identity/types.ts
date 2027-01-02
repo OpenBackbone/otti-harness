@@ -45,7 +45,6 @@ export interface RepoInfo {
   branch?: string;
   remote?: string;
   url?: string;
-  origin?: string;
 }
 
 export interface Selection {
