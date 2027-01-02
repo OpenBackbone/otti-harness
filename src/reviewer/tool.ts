@@ -1,23 +1,35 @@
 import {
   ASSISTANT_MESSAGE_TYPE,
+  LINE_SEPARATOR,
+  PARAGRAPH_SEPARATOR,
   REQUEST_REVIEW_TOOL,
   REQUEST_REVIEW_TOOL_DESCRIPTION,
   REVIEWER_SESSION_TITLE_PREFIX,
   REVIEW_FAILED_MESSAGE,
   REVIEW_GOAL_DESCRIPTION,
   REVIEW_GOAL_KEY,
+  REVIEW_GOAL_LABEL,
+  REVIEW_INVALID_SESSION_PREFIX,
   REVIEW_MISSING_REPLY_MESSAGE,
   REVIEW_NOTES_DESCRIPTION,
   REVIEW_NOTES_KEY,
+  REVIEW_NOTES_LABEL,
+  REVIEW_OUTPUT_KEY,
+  REVIEW_OUTPUT_SESSION_ID_DESCRIPTION,
+  REVIEW_OUTPUT_TEXT_DESCRIPTION,
   REVIEW_OUT_OF_SCOPE_DESCRIPTION,
   REVIEW_OUT_OF_SCOPE_KEY,
+  REVIEW_OUT_OF_SCOPE_LABEL,
   REVIEW_SESSION_ID_DESCRIPTION,
   REVIEW_SESSION_ID_KEY,
+  REVIEW_SESSION_ID_LABEL,
   REVIEW_TARGET_DESCRIPTION,
   REVIEW_TARGET_KEY,
-  REVIEW_TEXT_JOINER,
+  REVIEW_TARGET_LABEL,
+  REVIEW_TOOL_TRANSFORM_MISSING_MESSAGE,
   REVIEW_WORKTREE_DESCRIPTION,
   REVIEW_WORKTREE_KEY,
+  REVIEW_WORKTREE_LABEL,
   TEXT_CONTENT_TYPE,
 } from "../constants"
 import { HarnessError } from "../errors"
@@ -34,68 +46,92 @@ export interface RequestReviewInput {
   sessionID?: string
 }
 
-/** Tool execution metadata subset needed to link the child reviewer session. */
-interface ReviewToolContext {
-  sessionID?: string
+/** Structured output returned by the requestReview tool. */
+export interface RequestReviewOutput {
+  sessionID: string
+  review: string
 }
 
-/** Subset of a session assistant message inspected when extracting the review reply. */
-interface SessionMessageLike {
-  type?: string
-  error?: { message?: string }
-  content?: ReadonlyArray<{ type?: string; text?: string }>
+type SessionMessages = Awaited<ReturnType<PluginContext["session"]["context"]>>
+type SessionMessage = SessionMessages[number]
+type AssistantMessage = Extract<SessionMessage, { type: typeof ASSISTANT_MESSAGE_TYPE }>
+type AssistantTextPart = Extract<AssistantMessage["content"][number], { type: typeof TEXT_CONTENT_TYPE }>
+
+/** Reports whether an assistant content part carries non-empty text. */
+function isNonEmptyTextPart(part: AssistantMessage["content"][number]): part is AssistantTextPart {
+  return part.type === TEXT_CONTENT_TYPE && part.text.length > 0
 }
 
 /** Formats the prompt sent to the reviewer subagent for a fresh or resumed review. */
 export function buildReviewPrompt(input: RequestReviewInput): string {
   const lines = [
-    `Target: ${input.target}`,
-    `Worktree: ${input.worktree}`,
-    `Goal and Done when: ${input.goal}`,
+    `${REVIEW_TARGET_LABEL} ${input.target}`,
+    `${REVIEW_WORKTREE_LABEL} ${input.worktree}`,
+    `${REVIEW_GOAL_LABEL} ${input.goal}`,
   ]
-  if (input.outOfScope) lines.push(`Out of scope: ${input.outOfScope}`)
-  if (input.notes) lines.push(`Notes: ${input.notes}`)
-  return lines.join("\n")
+  if (input.outOfScope) lines.push(`${REVIEW_OUT_OF_SCOPE_LABEL} ${input.outOfScope}`)
+  if (input.notes) lines.push(`${REVIEW_NOTES_LABEL} ${input.notes}`)
+  return lines.join(LINE_SEPARATOR)
 }
 
-/** Extracts the text of the latest assistant message from a completed review session. */
-export function extractLatestAssistantText(messages: readonly SessionMessageLike[]): string {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message?.type !== ASSISTANT_MESSAGE_TYPE) continue
-    if (message.error) {
-      const detail = message.error.message ?? REVIEW_FAILED_MESSAGE
-      throw new HarnessError(`${REVIEW_FAILED_MESSAGE}: ${detail}`)
-    }
-    const textParts = (message.content ?? [])
-      .filter((part) => part.type === TEXT_CONTENT_TYPE && typeof part.text === "string" && part.text.length > 0)
-      .map((part) => part.text as string)
-    if (textParts.length > 0) return textParts.join(REVIEW_TEXT_JOINER)
+/** Extracts text from the latest assistant message produced after the current prompt started. */
+export function extractLatestAssistantText(messages: SessionMessages): string {
+  let latestAssistant: AssistantMessage | undefined
+  for (const message of messages) {
+    if (message.type === ASSISTANT_MESSAGE_TYPE) latestAssistant = message
   }
-  throw new HarnessError(REVIEW_MISSING_REPLY_MESSAGE)
+  if (!latestAssistant) throw new HarnessError(REVIEW_MISSING_REPLY_MESSAGE)
+  if (latestAssistant.error) {
+    const detail = latestAssistant.error.message ?? REVIEW_FAILED_MESSAGE
+    throw new HarnessError(`${REVIEW_FAILED_MESSAGE}: ${detail}`)
+  }
+  const textParts = latestAssistant.content.filter(isNonEmptyTextPart).map((part) => part.text)
+  if (textParts.length === 0) throw new HarnessError(REVIEW_MISSING_REPLY_MESSAGE)
+  return textParts.join(PARAGRAPH_SEPARATOR)
 }
 
-/** Creates a child session for a fresh review or reuses the supplied sessionID for re-review. */
+/** Verifies a reused sessionID belongs to the configured reviewer and calling parent session. */
+async function validateReusedSession(
+  ctx: PluginContext,
+  config: ReviewerConfig,
+  sessionID: string,
+  parentSessionID: string | undefined,
+): Promise<string> {
+  const session = await ctx.session.get({ sessionID })
+  if (session.agent !== config.agentId) {
+    throw new HarnessError(`${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: agent is not ${config.agentId}`)
+  }
+  if (parentSessionID && session.parentID !== parentSessionID) {
+    throw new HarnessError(`${REVIEW_INVALID_SESSION_PREFIX} ${sessionID}: parent session does not match`)
+  }
+  return session.id
+}
+
+/** Creates a child session for a fresh review or validates the supplied sessionID for re-review. */
 async function resolveReviewSessionId(
   ctx: PluginContext,
   config: ReviewerConfig,
   input: RequestReviewInput,
-  toolContext: ReviewToolContext | undefined,
-): Promise<string> {
-  if (input.sessionID) return input.sessionID
+  parentSessionID: string | undefined,
+): Promise<{ sessionID: string; seenMessageIDs: Set<string> }> {
+  if (input.sessionID) {
+    const sessionID = await validateReusedSession(ctx, config, input.sessionID, parentSessionID)
+    const existingMessages = await ctx.session.context({ sessionID })
+    return { sessionID, seenMessageIDs: new Set(existingMessages.map((message) => message.id)) }
+  }
   const created = await ctx.session.create({
-    ...(toolContext?.sessionID ? { parentID: toolContext.sessionID } : {}),
+    ...(parentSessionID ? { parentID: parentSessionID } : {}),
     title: `${REVIEWER_SESSION_TITLE_PREFIX} ${input.target}`,
     agent: config.agentId,
     ...(config.model ? { model: config.model } : {}),
     location: { directory: input.worktree },
   })
-  return created.id
+  return { sessionID: created.id, seenMessageIDs: new Set() }
 }
 
-/** Formats the returned reviewer session ID and reply for the root agent. */
-function formatReviewOutput(sessionID: string, review: string): string {
-  return `sessionID: ${sessionID}\n\n${review}`
+/** Formats the returned reviewer session ID and reply as readable text alongside structured output. */
+function formatReviewOutput(output: RequestReviewOutput): string {
+  return `${REVIEW_SESSION_ID_LABEL} ${output.sessionID}${PARAGRAPH_SEPARATOR}${output.review}`
 }
 
 /** Builds the agent-facing requestReview tool for one plugin context and reviewer config. */
@@ -116,27 +152,35 @@ export function createRequestReviewTool(ctx: PluginContext, config: ReviewerConf
       required: [REVIEW_TARGET_KEY, REVIEW_WORKTREE_KEY, REVIEW_GOAL_KEY],
       additionalProperties: false,
     },
+    output: {
+      type: "object" as const,
+      properties: {
+        [REVIEW_SESSION_ID_KEY]: { type: "string" as const, description: REVIEW_OUTPUT_SESSION_ID_DESCRIPTION },
+        [REVIEW_OUTPUT_KEY]: { type: "string" as const, description: REVIEW_OUTPUT_TEXT_DESCRIPTION },
+      },
+      required: [REVIEW_SESSION_ID_KEY, REVIEW_OUTPUT_KEY],
+      additionalProperties: false,
+    },
     options: { codemode: true },
-    execute: async (input: unknown, context?: unknown) => {
+    execute: async (input: unknown, context?: { sessionID?: string }) => {
       const request = input as RequestReviewInput
-      const sessionID = await resolveReviewSessionId(
-        ctx,
-        config,
-        request,
-        context as ReviewToolContext | undefined,
-      )
+      const { sessionID, seenMessageIDs } = await resolveReviewSessionId(ctx, config, request, context?.sessionID)
       await ctx.session.prompt({ sessionID, text: buildReviewPrompt(request) })
       await ctx.session.wait({ sessionID })
       const messages = await ctx.session.context({ sessionID })
-      const review = extractLatestAssistantText(messages as unknown as SessionMessageLike[])
-      return { content: formatReviewOutput(sessionID, review) }
+      const newMessages = messages.filter((message) => !seenMessageIDs.has(message.id))
+      const output: RequestReviewOutput = {
+        sessionID,
+        review: extractLatestAssistantText(newMessages),
+      }
+      return { output, content: formatReviewOutput(output) }
     },
   }
 }
 
 /** Registers the requestReview tool with OpenCode. */
 export async function registerReviewerTool(ctx: PluginContext, config: ReviewerConfig): Promise<void> {
-  if (!ctx.tool?.transform) return
+  if (!ctx.tool?.transform) throw new HarnessError(REVIEW_TOOL_TRANSFORM_MISSING_MESSAGE)
   const tool = createRequestReviewTool(ctx, config)
   await ctx.tool.transform((editor) => {
     editor.add(tool)

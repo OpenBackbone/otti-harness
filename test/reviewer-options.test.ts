@@ -1,28 +1,36 @@
 import { describe, expect, test } from "bun:test"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { REVIEWER_DEFAULT_AGENT_ID, REVIEWER_DEFAULT_DESCRIPTION } from "../src/constants"
+import { REVIEWER_DEFAULT_DESCRIPTION, REVIEWER_PLUGIN_ID } from "../src/constants"
 import { InvalidOptionsError, parseReviewerPluginOptions } from "../src/options"
 import {
+  TEST_INVALID_MODEL_SPECS,
   TEST_REVIEWER_AGENT_ID,
   TEST_REVIEWER_DESCRIPTION,
+  TEST_REVIEWER_MODEL_ID,
   TEST_REVIEWER_MODEL_SPEC,
+  TEST_REVIEWER_MODEL_VARIANT,
   TEST_REVIEWER_MODEL_WITHOUT_VARIANT,
+  TEST_REVIEWER_PROVIDER_ID,
+  TEST_RULES_HOME_RELATIVE_PATH,
+  TEST_RULES_PRIMARY_PATH,
+  TEST_RULES_RELATIVE_PATH,
+  TEST_RULES_SECONDARY_PATH,
 } from "./constants"
 
 describe("parseReviewerPluginOptions", () => {
   test("applies defaults and expands home paths in codingRules", () => {
     const parsed = parseReviewerPluginOptions({
       reviewer: {
-        codingRules: ["~/rules/core.md", "/abs/rules/lang.md"],
+        codingRules: [TEST_RULES_HOME_RELATIVE_PATH, TEST_RULES_SECONDARY_PATH],
       },
     })
-    expect(parsed.reviewer.agentId).toBe(REVIEWER_DEFAULT_AGENT_ID)
+    expect(parsed.reviewer.agentId).toBe(REVIEWER_PLUGIN_ID)
     expect(parsed.reviewer.description).toBe(REVIEWER_DEFAULT_DESCRIPTION)
     expect(parsed.reviewer.model).toBeUndefined()
     expect(parsed.reviewer.codingRules).toEqual([
-      join(homedir(), "rules/core.md"),
-      "/abs/rules/lang.md",
+      join(homedir(), TEST_RULES_RELATIVE_PATH),
+      TEST_RULES_SECONDARY_PATH,
     ])
   })
 
@@ -32,15 +40,15 @@ describe("parseReviewerPluginOptions", () => {
         agentId: TEST_REVIEWER_AGENT_ID,
         description: TEST_REVIEWER_DESCRIPTION,
         model: TEST_REVIEWER_MODEL_SPEC,
-        codingRules: ["/abs/rules.md"],
+        codingRules: [TEST_RULES_PRIMARY_PATH],
       },
     })
     expect(parsed.reviewer.agentId).toBe(TEST_REVIEWER_AGENT_ID)
     expect(parsed.reviewer.description).toBe(TEST_REVIEWER_DESCRIPTION)
     expect(parsed.reviewer.model).toEqual({
-      providerID: "example-provider",
-      id: "example-model",
-      variant: "low",
+      providerID: TEST_REVIEWER_PROVIDER_ID,
+      id: TEST_REVIEWER_MODEL_ID,
+      variant: TEST_REVIEWER_MODEL_VARIANT,
     })
   })
 
@@ -48,12 +56,12 @@ describe("parseReviewerPluginOptions", () => {
     const parsed = parseReviewerPluginOptions({
       reviewer: {
         model: TEST_REVIEWER_MODEL_WITHOUT_VARIANT,
-        codingRules: ["/abs/rules.md"],
+        codingRules: [TEST_RULES_PRIMARY_PATH],
       },
     })
     expect(parsed.reviewer.model).toEqual({
-      providerID: "example-provider",
-      id: "example-model",
+      providerID: TEST_REVIEWER_PROVIDER_ID,
+      id: TEST_REVIEWER_MODEL_ID,
     })
   })
 
@@ -63,16 +71,16 @@ describe("parseReviewerPluginOptions", () => {
   })
 
   test("rejects relative codingRules paths", () => {
-    expect(() => parseReviewerPluginOptions({ reviewer: { codingRules: ["rules/core.md"] } })).toThrow(
-      InvalidOptionsError,
-    )
+    expect(() =>
+      parseReviewerPluginOptions({ reviewer: { codingRules: [TEST_RULES_RELATIVE_PATH] } }),
+    ).toThrow(InvalidOptionsError)
   })
 
   test("rejects malformed model strings", () => {
-    for (const model of ["no-slash", "/model", "provider/", "provider/model#", "provider/#low"]) {
-      expect(() => parseReviewerPluginOptions({ reviewer: { model, codingRules: ["/abs/rules.md"] } })).toThrow(
-        InvalidOptionsError,
-      )
+    for (const model of TEST_INVALID_MODEL_SPECS) {
+      expect(() =>
+        parseReviewerPluginOptions({ reviewer: { model, codingRules: [TEST_RULES_PRIMARY_PATH] } }),
+      ).toThrow(InvalidOptionsError)
     }
   })
 
@@ -80,7 +88,7 @@ describe("parseReviewerPluginOptions", () => {
     expect(() =>
       parseReviewerPluginOptions({
         reviewer: {
-          codingRules: ["/abs/rules.md"],
+          codingRules: [TEST_RULES_PRIMARY_PATH],
           permissions: [],
         },
       }),
@@ -88,14 +96,14 @@ describe("parseReviewerPluginOptions", () => {
     expect(() =>
       parseReviewerPluginOptions({
         reviewer: {
-          codingRules: ["/abs/rules.md"],
-          instructions: ["/abs/rules.md"],
+          codingRules: [TEST_RULES_PRIMARY_PATH],
+          instructions: [TEST_RULES_PRIMARY_PATH],
         },
       }),
     ).toThrow(InvalidOptionsError)
     expect(() =>
       parseReviewerPluginOptions({
-        reviewer: { codingRules: ["/abs/rules.md"] },
+        reviewer: { codingRules: [TEST_RULES_PRIMARY_PATH] },
         extra: true,
       }),
     ).toThrow(InvalidOptionsError)

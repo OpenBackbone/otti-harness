@@ -1,29 +1,23 @@
-import { readFileSync } from "node:fs"
 import {
+  CODING_RULES_FILE_HEADING_PREFIX,
   CODING_RULES_HEADING,
-  FILE_ENCODING,
+  PARAGRAPH_SEPARATOR,
+  REVIEWER_OPTIONS_FIELD,
+  REVIEWER_CODING_RULES_FIELD,
   REVIEWER_PROMPT_HEADING,
   REVIEWER_PROMPT_RELATIVE_PATH,
-  REVIEWER_SECTION_SEPARATOR,
 } from "../constants"
-import { HarnessError } from "../errors"
-import { readPromptAsset } from "../task/instructions"
-
-/** Reads one user-configured coding-rules file, naming the path on failure. */
-function readCodingRulesFile(filePath: string): string {
-  try {
-    return readFileSync(filePath, FILE_ENCODING).trim()
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error)
-    throw new HarnessError(`cannot load codingRules file ${filePath} (${detail})`)
-  }
-}
+import { readPromptAsset, readTextFileWithContext } from "../task/instructions"
 
 /** Loads all configured coding-rules files in order and formats them under labeled sections. */
 export function loadCodingRules(paths: readonly string[]): string {
+  const labelPrefix = `${REVIEWER_OPTIONS_FIELD}.${REVIEWER_CODING_RULES_FIELD} file`
   return paths
-    .map((filePath) => `### ${filePath}\n\n${readCodingRulesFile(filePath)}`)
-    .join(REVIEWER_SECTION_SEPARATOR)
+    .map((filePath) => {
+      const content = readTextFileWithContext(filePath, `${labelPrefix} ${filePath}`).trim()
+      return `${CODING_RULES_FILE_HEADING_PREFIX}${filePath}${PARAGRAPH_SEPARATOR}${content}`
+    })
+    .join(PARAGRAPH_SEPARATOR)
 }
 
 /** Builds the combined reviewer subagent instructions from the baked-in prompt and configured coding rules. */
@@ -31,7 +25,7 @@ export function buildReviewerInstructions(pluginRoot: string, codingRulesPaths: 
   const reviewerPrompt = readPromptAsset(pluginRoot, REVIEWER_PROMPT_RELATIVE_PATH).trim()
   const codingRules = loadCodingRules(codingRulesPaths)
   return [
-    `${REVIEWER_PROMPT_HEADING}\n\n${reviewerPrompt}`,
-    `${CODING_RULES_HEADING}\n\n${codingRules}`,
-  ].join(REVIEWER_SECTION_SEPARATOR)
+    `${REVIEWER_PROMPT_HEADING}${PARAGRAPH_SEPARATOR}${reviewerPrompt}`,
+    `${CODING_RULES_HEADING}${PARAGRAPH_SEPARATOR}${codingRules}`,
+  ].join(PARAGRAPH_SEPARATOR)
 }

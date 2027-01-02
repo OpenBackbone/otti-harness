@@ -5,21 +5,26 @@ import { join } from "node:path"
 import {
   CODING_RULES_HEADING,
   REQUEST_REVIEW_TOOL,
-  REVIEWER_DEFAULT_AGENT_ID,
-  REVIEWER_PERMISSIONS,
+  REVIEWER_PLUGIN_ID,
   REVIEWER_PROMPT_HEADING,
   REVIEWER_SUBAGENT_MODE,
   REVIEW_FAILED_MESSAGE,
+  REVIEW_INVALID_SESSION_PREFIX,
   REVIEW_MISSING_REPLY_MESSAGE,
+  REVIEW_TOOL_TRANSFORM_MISSING_MESSAGE,
 } from "../src/constants"
-import { extractLatestAssistantText } from "../src/reviewer/tool"
 import reviewerPlugin from "../src/reviewer/index"
 import {
   TEMPORARY_DIRECTORY_PREFIX,
   TEST_CODING_RULES_PRIMARY,
   TEST_CODING_RULES_SECONDARY,
+  TEST_OTHER_AGENT_ID,
+  TEST_OTHER_PARENT_SESSION_ID,
   TEST_PARENT_SESSION_ID,
+  TEST_REVIEWER_MODEL_ID,
   TEST_REVIEWER_MODEL_SPEC,
+  TEST_REVIEWER_MODEL_VARIANT,
+  TEST_REVIEWER_PROVIDER_ID,
   TEST_REVIEW_ERROR_MESSAGE,
   TEST_REVIEW_GOAL,
   TEST_REVIEW_NOTES,
@@ -28,8 +33,10 @@ import {
   TEST_REVIEW_SESSION_ID,
   TEST_REVIEW_TARGET,
   TEST_REVIEW_WORKTREE,
+  TEST_RULES_PRIMARY_PATH,
+  TEST_STALE_APPROVE_REPLY,
 } from "./constants"
-import { createFakeContext } from "./helpers"
+import { captureWarnings, createAssistantTextMessage, createFakeContext } from "./helpers"
 
 const tempDirs: string[] = []
 
@@ -50,6 +57,16 @@ function createRulesFiles(): { primary: string; secondary: string } {
   return { primary, secondary }
 }
 
+/** Builds a review request fixture with optional overrides. */
+function buildRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    target: TEST_REVIEW_TARGET,
+    worktree: TEST_REVIEW_WORKTREE,
+    goal: TEST_REVIEW_GOAL,
+    ...overrides,
+  }
+}
+
 describe("otti-reviewer entrypoint", () => {
   test("registers a read-only subagent with baked-in prompt and ordered codingRules", async () => {
     const rules = createRulesFiles()
@@ -61,20 +78,17 @@ describe("otti-reviewer entrypoint", () => {
         },
       },
       createdSessionID: TEST_REVIEW_SESSION_ID,
-      sessionMessages: [
-        { type: "assistant", content: [{ type: "text", text: TEST_REVIEW_REPLY }] },
-      ],
     })
     await reviewerPlugin.setup(fake.context as never)
 
-    const agent = fake.agents.get(REVIEWER_DEFAULT_AGENT_ID)
+    const agent = fake.agents.get(REVIEWER_PLUGIN_ID)
     expect(agent).toBeDefined()
     expect(agent?.mode).toBe(REVIEWER_SUBAGENT_MODE)
-    expect(agent?.permissions).toEqual(REVIEWER_PERMISSIONS.map((permission) => ({ ...permission })))
+    expect(agent?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
     expect(agent?.model).toEqual({
-      providerID: "example-provider",
-      id: "example-model",
-      variant: "low",
+      providerID: TEST_REVIEWER_PROVIDER_ID,
+      id: TEST_REVIEWER_MODEL_ID,
+      variant: TEST_REVIEWER_MODEL_VARIANT,
     })
     expect(agent?.instructions).toContain(REVIEWER_PROMPT_HEADING)
     expect(agent?.instructions).toContain("Coding rules first.")
@@ -90,14 +104,23 @@ describe("otti-reviewer entrypoint", () => {
   test("fails loudly naming the missing codingRules file", async () => {
     const missing = join(tmpdir(), "does-not-exist-coding-rules.md")
     const fake = createFakeContext({
-      rawOptions: {
-        reviewer: { codingRules: [missing] },
-      },
+      rawOptions: { reviewer: { codingRules: [missing] } },
     })
     await expect(reviewerPlugin.setup(fake.context as never)).rejects.toThrow(missing)
   })
 
-  test("requestReview creates a child session, waits, and returns sessionID plus review", async () => {
+  test("fails loudly when tool.transform is unavailable", async () => {
+    const rules = createRulesFiles()
+    const fake = createFakeContext({
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      omitToolTransform: true,
+    })
+    await expect(reviewerPlugin.setup(fake.context as never)).rejects.toThrow(
+      REVIEW_TOOL_TRANSFORM_MISSING_MESSAGE,
+    )
+  })
+
+  test("requestReview creates a child session, waits, and returns structured output", async () => {
     const rules = createRulesFiles()
     const fake = createFakeContext({
       rawOptions: {
@@ -108,8 +131,8 @@ describe("otti-reviewer entrypoint", () => {
       },
       createdSessionID: TEST_REVIEW_SESSION_ID,
       sessionMessages: [
-        { type: "user", content: [{ type: "text", text: "ignored" }] },
-        { type: "assistant", content: [{ type: "text", text: TEST_REVIEW_REPLY }] },
+        { id: "msg_user", type: "user", content: [{ type: "text", text: "ignored" }] },
+        createAssistantTextMessage("msg_reply", TEST_REVIEW_REPLY),
       ],
     })
     await reviewerPlugin.setup(fake.context as never)
@@ -118,24 +141,19 @@ describe("otti-reviewer entrypoint", () => {
     const tool = fake.tools[0]!
     expect(tool.options).toEqual({ codemode: true })
     const result = (await tool.execute(
-      {
-        target: TEST_REVIEW_TARGET,
-        worktree: TEST_REVIEW_WORKTREE,
-        goal: TEST_REVIEW_GOAL,
-        outOfScope: TEST_REVIEW_OUT_OF_SCOPE,
-      },
+      buildRequest({ outOfScope: TEST_REVIEW_OUT_OF_SCOPE }),
       { sessionID: TEST_PARENT_SESSION_ID },
-    )) as { content: string }
+    )) as { output: { sessionID: string; review: string }; content: string }
 
     expect(fake.sessionCalls.created).toEqual([
       {
         parentID: TEST_PARENT_SESSION_ID,
         title: `Review: ${TEST_REVIEW_TARGET}`,
-        agent: REVIEWER_DEFAULT_AGENT_ID,
+        agent: REVIEWER_PLUGIN_ID,
         model: {
-          providerID: "example-provider",
-          id: "example-model",
-          variant: "low",
+          providerID: TEST_REVIEWER_PROVIDER_ID,
+          id: TEST_REVIEWER_MODEL_ID,
+          variant: TEST_REVIEWER_MODEL_VARIANT,
         },
         location: { directory: TEST_REVIEW_WORKTREE },
       },
@@ -148,67 +166,125 @@ describe("otti-reviewer entrypoint", () => {
     expect(fake.sessionCalls.prompted[0]?.text).toContain(TEST_REVIEW_OUT_OF_SCOPE)
     expect(fake.sessionCalls.waited).toEqual([{ sessionID: TEST_REVIEW_SESSION_ID }])
     expect(fake.sessionCalls.context).toEqual([{ sessionID: TEST_REVIEW_SESSION_ID }])
+    expect(result.output).toEqual({ sessionID: TEST_REVIEW_SESSION_ID, review: TEST_REVIEW_REPLY })
     expect(result.content).toBe(`sessionID: ${TEST_REVIEW_SESSION_ID}\n\n${TEST_REVIEW_REPLY}`)
   })
 
-  test("requestReview reuses sessionID for re-review", async () => {
+  test("requestReview validates and reuses sessionID for re-review", async () => {
     const rules = createRulesFiles()
+    const prior = createAssistantTextMessage("msg_old", TEST_STALE_APPROVE_REPLY)
+    const fresh = createAssistantTextMessage("msg_new", TEST_REVIEW_REPLY)
     const fake = createFakeContext({
-      rawOptions: {
-        reviewer: { codingRules: [rules.primary] },
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      sessionRecord: {
+        id: TEST_REVIEW_SESSION_ID,
+        agent: REVIEWER_PLUGIN_ID,
+        parentID: TEST_PARENT_SESSION_ID,
       },
-      sessionMessages: [
-        { type: "assistant", content: [{ type: "text", text: TEST_REVIEW_REPLY }] },
-      ],
+      sessionMessages: [prior],
+      sessionMessagesAfterPrompt: [prior, fresh],
     })
     await reviewerPlugin.setup(fake.context as never)
 
-    const result = (await fake.tools[0]!.execute({
-      target: TEST_REVIEW_TARGET,
-      worktree: TEST_REVIEW_WORKTREE,
-      goal: TEST_REVIEW_GOAL,
-      notes: TEST_REVIEW_NOTES,
-      sessionID: TEST_REVIEW_SESSION_ID,
-    })) as { content: string }
+    const result = (await fake.tools[0]!.execute(
+      buildRequest({ notes: TEST_REVIEW_NOTES, sessionID: TEST_REVIEW_SESSION_ID }),
+      { sessionID: TEST_PARENT_SESSION_ID },
+    )) as { output: { sessionID: string; review: string }; content: string }
 
     expect(fake.sessionCalls.created).toEqual([])
+    expect(fake.sessionCalls.fetched).toEqual([{ sessionID: TEST_REVIEW_SESSION_ID }])
     expect(fake.sessionCalls.prompted[0]?.sessionID).toBe(TEST_REVIEW_SESSION_ID)
     expect(fake.sessionCalls.prompted[0]?.text).toContain(TEST_REVIEW_NOTES)
-    expect(result.content).toBe(`sessionID: ${TEST_REVIEW_SESSION_ID}\n\n${TEST_REVIEW_REPLY}`)
+    expect(result.output).toEqual({ sessionID: TEST_REVIEW_SESSION_ID, review: TEST_REVIEW_REPLY })
+  })
+
+  test("requestReview rejects a reused session owned by another agent or parent", async () => {
+    const rules = createRulesFiles()
+    const wrongAgent = createFakeContext({
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      sessionRecord: {
+        id: TEST_REVIEW_SESSION_ID,
+        agent: TEST_OTHER_AGENT_ID,
+        parentID: TEST_PARENT_SESSION_ID,
+      },
+    })
+    await reviewerPlugin.setup(wrongAgent.context as never)
+    await expect(
+      wrongAgent.tools[0]!.execute(buildRequest({ sessionID: TEST_REVIEW_SESSION_ID }), {
+        sessionID: TEST_PARENT_SESSION_ID,
+      }),
+    ).rejects.toThrow(REVIEW_INVALID_SESSION_PREFIX)
+
+    const wrongParent = createFakeContext({
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      sessionRecord: {
+        id: TEST_REVIEW_SESSION_ID,
+        agent: REVIEWER_PLUGIN_ID,
+        parentID: TEST_OTHER_PARENT_SESSION_ID,
+      },
+    })
+    await reviewerPlugin.setup(wrongParent.context as never)
+    await expect(
+      wrongParent.tools[0]!.execute(buildRequest({ sessionID: TEST_REVIEW_SESSION_ID }), {
+        sessionID: TEST_PARENT_SESSION_ID,
+      }),
+    ).rejects.toThrow(REVIEW_INVALID_SESSION_PREFIX)
+  })
+
+  test("requestReview does not return a stale approval when the new turn has no text", async () => {
+    const rules = createRulesFiles()
+    const prior = createAssistantTextMessage("msg_old", TEST_STALE_APPROVE_REPLY)
+    const emptyNew = createAssistantTextMessage("msg_new", "")
+    const fake = createFakeContext({
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      sessionRecord: {
+        id: TEST_REVIEW_SESSION_ID,
+        agent: REVIEWER_PLUGIN_ID,
+        parentID: TEST_PARENT_SESSION_ID,
+      },
+      sessionMessages: [prior],
+      sessionMessagesAfterPrompt: [prior, { id: "msg_user_2", type: "user", content: [] }, emptyNew],
+    })
+    await reviewerPlugin.setup(fake.context as never)
+
+    await expect(
+      fake.tools[0]!.execute(buildRequest({ sessionID: TEST_REVIEW_SESSION_ID }), {
+        sessionID: TEST_PARENT_SESSION_ID,
+      }),
+    ).rejects.toThrow(REVIEW_MISSING_REPLY_MESSAGE)
+  })
+
+  test("requestReview fails loudly on an assistant error or missing reply", async () => {
+    const rules = createRulesFiles()
+    const errored = createFakeContext({
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      sessionMessages: [
+        { id: "msg_err", type: "assistant", error: { message: TEST_REVIEW_ERROR_MESSAGE }, content: [] },
+      ],
+    })
+    await reviewerPlugin.setup(errored.context as never)
+    await expect(errored.tools[0]!.execute(buildRequest())).rejects.toThrow(
+      `${REVIEW_FAILED_MESSAGE}: ${TEST_REVIEW_ERROR_MESSAGE}`,
+    )
+
+    const missing = createFakeContext({
+      rawOptions: { reviewer: { codingRules: [rules.primary] } },
+      sessionMessages: [{ id: "msg_u", type: "user", content: [] }],
+    })
+    await reviewerPlugin.setup(missing.context as never)
+    await expect(missing.tools[0]!.execute(buildRequest())).rejects.toThrow(REVIEW_MISSING_REPLY_MESSAGE)
   })
 
   test("stays inactive when options are invalid", async () => {
-    const warnings: string[] = []
-    const originalWarn = console.warn
-    console.warn = (message?: unknown) => {
-      warnings.push(String(message))
-    }
-    try {
-      const fake = createFakeContext({
-        rawOptions: { reviewer: { codingRules: ["/abs/rules.md"], permissions: [] } },
+    let fake: ReturnType<typeof createFakeContext> | undefined
+    const warnings = await captureWarnings(async () => {
+      fake = createFakeContext({
+        rawOptions: { reviewer: { codingRules: [TEST_RULES_PRIMARY_PATH], permissions: [] } },
       })
       await reviewerPlugin.setup(fake.context as never)
-      expect(fake.agents.size).toBe(0)
-      expect(fake.tools).toEqual([])
-      expect(warnings.some((warning) => warning.includes("invalid options"))).toBe(true)
-    } finally {
-      console.warn = originalWarn
-    }
-  })
-})
-
-describe("extractLatestAssistantText", () => {
-  test("throws when the latest assistant message errored", () => {
-    expect(() =>
-      extractLatestAssistantText([
-        { type: "assistant", error: { message: TEST_REVIEW_ERROR_MESSAGE } },
-      ]),
-    ).toThrow(`${REVIEW_FAILED_MESSAGE}: ${TEST_REVIEW_ERROR_MESSAGE}`)
-  })
-
-  test("throws when no assistant text reply exists", () => {
-    expect(() => extractLatestAssistantText([{ type: "user", content: [] }])).toThrow(
-      REVIEW_MISSING_REPLY_MESSAGE,
-    )
+    })
+    expect(fake?.agents.size).toBe(0)
+    expect(fake?.tools).toEqual([])
+    expect(warnings.some((warning) => warning.includes("invalid options"))).toBe(true)
   })
 })

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { SHELL_CREATE_BEFORE_HOOK } from "../src/constants"
 import identityPlugin from "../src/identity/index"
-import { createFakeContext } from "./helpers"
+import { captureWarnings, createFakeContext } from "./helpers"
 import { TEST_PLUGIN_OPTIONS } from "./constants"
 
 
@@ -49,19 +49,13 @@ describe("otti-identity entrypoint", () => {
   })
 
   test("stays inactive when options are invalid", async () => {
-    const warnings: string[] = []
-    const originalWarn = console.warn
-    console.warn = (message?: unknown) => {
-      warnings.push(String(message))
-    }
-    try {
-      const fake = await setupIdentity({ identity: { enabled: false } })
-      expect(fake.skills).toEqual([])
-      expect(fake.tools).toEqual([])
-      expect(fake.hooks[SHELL_CREATE_BEFORE_HOOK]).toBeUndefined()
-      expect(warnings.some((warning) => warning.includes("invalid options"))).toBe(true)
-    } finally {
-      console.warn = originalWarn
-    }
+    let fake: ReturnType<typeof createFakeContext> | undefined
+    const warnings = await captureWarnings(async () => {
+      fake = await setupIdentity({ identity: { enabled: false } })
+    })
+    expect(fake?.skills).toEqual([])
+    expect(fake?.tools).toEqual([])
+    expect(fake?.hooks[SHELL_CREATE_BEFORE_HOOK]).toBeUndefined()
+    expect(warnings.some((warning) => warning.includes("invalid options"))).toBe(true)
   })
 })
