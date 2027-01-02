@@ -17,6 +17,7 @@ import {
   GITHUB_TOKEN_USERNAME,
   NO_APPLICABLE_IDENTITY_DETAIL,
   NO_IDENTITY_SELECTED_DETAIL,
+  REDACTED_REMOTE_PLACEHOLDER,
   SELECTION_FILE_NAME,
   UNREADABLE_SELECTION_DETAIL,
 } from "../src/constants";
@@ -312,12 +313,12 @@ describe("selection", () => {
       const malformed = createTestCheckout(
         root,
         TEST_MALFORMED_CHECKOUT_DIRECTORY,
-        "https://bad-user:bad-secret@example.invalid:bad/example/Agents.git",
+        "https://user@example.com:dummy@host:bad/org/repo.git",
       );
       const malformedResult = resolve(config, malformed);
-      expect(malformedResult.problem).toBe("unknown remote: https://example.invalid:bad/example/Agents.git");
-      expect(malformedResult.problem).not.toContain("bad-user");
-      expect(malformedResult.problem).not.toContain("bad-secret");
+      expect(malformedResult.problem).toBe(`unknown remote: ${REDACTED_REMOTE_PLACEHOLDER}`);
+      expect(malformedResult.problem).not.toContain("user");
+      expect(malformedResult.problem).not.toContain("dummy");
     });
   });
 });

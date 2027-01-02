@@ -38,6 +38,8 @@ export const IDENTITY_INPUT_DESCRIPTION = "Identity id from identity_list"
 export const NOT_IN_CHECKOUT_MESSAGE = "not in a git checkout"
 /** Error for a checkout whose push remote is missing or not in the configured hosts. */
 export const UNKNOWN_PUSH_REMOTE_MESSAGE = "checkout has no known push remote"
+/** Placeholder for a remote URL that cannot be parsed safely. */
+export const REDACTED_REMOTE_PLACEHOLDER = "<unparseable remote>"
 /** Detail when no identity is selected for the checkout. */
 export const NO_IDENTITY_SELECTED_DETAIL = `no identity selected; use ${IDENTITY_SWITCH_TOOL} or ask the owner`
 /** Detail when a checkout has no applicable agent identity. */

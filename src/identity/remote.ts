@@ -1,3 +1,4 @@
+import { REDACTED_REMOTE_PLACEHOLDER } from "../constants";
 import type { HostConfig, ParsedRemote } from "./types";
 
 /** Splits a git remote URL into its lowercase host and cleaned path segments. */
@@ -86,8 +87,7 @@ export function redactRemoteUrl(value: string): string {
     url.hash = "";
     return url.toString();
   } catch {
-    const withoutQuery = trimmed.replace(/[?#].*$/, "");
-    return withoutQuery.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^/@]*@/i, "$1");
+    return REDACTED_REMOTE_PLACEHOLDER;
   }
 }
 
