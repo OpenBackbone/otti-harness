@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { delimiter, join } from "node:path"
 import { tmpdir } from "node:os"
@@ -12,152 +12,15 @@ import {
   WORKSPACE_LAYOUT_PATH_ENV,
 } from "../src/constants"
 import { createBunCommandRunner, registerSharedCommandEnvironment } from "../src/command"
-import agentsPlugin from "../src/agents/index"
 import identityPlugin from "../src/identity/index"
 import { createIdentityCommandEnvironment } from "../src/identity/runtime"
 import { createFakeContext } from "./helpers"
-
-async function setupAgents(fake: ReturnType<typeof createFakeContext>): Promise<void> {
-  await agentsPlugin.setup(fake.context as never)
-}
 
 async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promise<void> {
   await identityPlugin.setup(fake.context as never)
 }
 
 describe("plugin setup", () => {
-  test("otti-agents registers subagent roles and brief injection", async () => {
-    const fake = createFakeContext({
-      agents: [
-        { id: "build" },
-        { id: "worker" },
-        { id: "errand-runner" },
-        { id: "reviewer" },
-      ],
-      sessions: {
-        sub: { agent: "errand-runner", parentID: "root" },
-        primary: { agent: "build" },
-        unknown: { agent: "custom-agent", parentID: "root" },
-      },
-    })
-    await setupAgents(fake)
-    const byId = new Map(fake.agents.map((agent) => [agent.id, agent]))
-    expect(byId.get("build")?.mode).toBe("primary")
-    expect(byId.get("worker")?.mode).toBe("subagent")
-    expect(byId.get("worker")?.permissions).toEqual([])
-    expect(byId.get("errand-runner")?.mode).toBe("subagent")
-    expect(byId.get("errand-runner")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
-    expect(byId.get("reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
-    await fake.hooks.prompt!({ sessionID: "sub" })
-    expect(fake.instructionPuts).toHaveLength(1)
-    expect(String(fake.instructionPuts[0]?.value)).toContain("one read-only shell errand")
-    expect(String(fake.instructionPuts[0]?.value)).toContain("## Behaviour guidelines")
-    expect(String(fake.instructionPuts[0]?.value)).toContain("## Coding guidelines")
-    await fake.hooks.prompt!({ sessionID: "sub" })
-    expect(fake.instructionPuts).toHaveLength(2)
-    expect(String(fake.instructionPuts[1]?.value)).toContain("one read-only shell errand")
-    await fake.hooks.prompt!({ sessionID: "primary" })
-    await fake.hooks.prompt!({ sessionID: "unknown" })
-    expect(fake.instructionPuts).toHaveLength(4)
-    expect(String(fake.instructionPuts[2]?.value)).toContain("## Behaviour guidelines")
-    expect(String(fake.instructionPuts[2]?.value)).not.toContain("one read-only shell errand")
-    expect(String(fake.instructionPuts[3]?.value)).toContain("## Behaviour guidelines")
-    expect(String(fake.instructionPuts[3]?.value)).not.toContain("one read-only shell errand")
-    expect(fake.instructionRemoves).toEqual([])
-  })
-
-  test("otti-agents applies configured subagent options to declared agents", async () => {
-    const fake = createFakeContext({
-      rawOptions: {
-        subagents: {
-          worker: { model: "opencode-go/muse-ember-1.1", variant: "high" },
-          reviewer: { system: "Review only this pull request." },
-        },
-      },
-      agents: [
-        { id: "worker" },
-        {
-          id: "reviewer",
-          permissions: [{ action: "edit", resource: "*", effect: "deny" }],
-        },
-      ],
-      sessions: { sub: { agent: "reviewer", parentID: "root" } },
-    })
-    await setupAgents(fake)
-    const byId = new Map(fake.agents.map((agent) => [agent.id, agent]))
-    expect(byId.get("worker")?.model).toEqual({ providerID: "opencode-go", id: "muse-ember-1.1", variant: "high" })
-    expect(byId.get("reviewer")?.permissions).toEqual([{ action: "edit", resource: "*", effect: "deny" }])
-    await fake.hooks.prompt!({ sessionID: "sub" })
-    expect(String(fake.instructionPuts[0]?.value)).toContain("Review only this pull request.")
-  })
-
-  test("otti-agents adds a full edit deny even when a scoped rule exists", async () => {
-    const fake = createFakeContext({
-      agents: [
-        {
-          id: "reviewer",
-          permissions: [{ action: "edit", resource: "src/**", effect: "deny" }],
-        },
-      ],
-    })
-    await setupAgents(fake)
-    expect(fake.agents[0]?.permissions).toEqual([
-      { action: "edit", resource: "src/**", effect: "deny" },
-      { action: "edit", resource: "*", effect: "deny" },
-    ])
-  })
-
-  test("otti-agents registers note tools that write to the session Context", async () => {
-    const fake = createFakeContext()
-    await setupAgents(fake)
-    expect([...fake.tools.keys()].sort()).toEqual(["otti_note_add", "otti_note_list", "otti_note_supersede", "otti_todo_add", "otti_todo_list", "otti_todo_set"])
-    const context = { sessionID: "s1", agent: "build" }
-    const added = await fake.tools.get("otti_note_add")!.execute({ note: "hello", kind: "decision" }, context)
-    expect(added.content).toContain("N1 [decision] hello")
-    const listed = await fake.tools.get("otti_note_list")!.execute({}, context)
-    expect(listed.content).toContain("N1 [decision] hello")
-    const replaced = await fake.tools.get("otti_note_supersede")!.execute({ id: "N1", note: "hello again" }, context)
-    expect(replaced.content).toContain("N2 [decision] hello again (supersedes N1)")
-    const todo = await fake.tools.get("otti_todo_add")!.execute({ todo: "write tests" }, context)
-    expect(todo.content).toContain("T1 [pending] write tests")
-    const todoDone = await fake.tools.get("otti_todo_set")!.execute({ id: "T1", status: "done" }, context)
-    expect(todoDone.content).toContain("T1 [done] write tests")
-  })
-
-  test("otti-agents renders a deterministic compaction summary from the Context", async () => {
-    const fake = createFakeContext()
-    await setupAgents(fake)
-    const context = { sessionID: "s1", agent: "build" }
-    await fake.tools.get("otti_note_add")!.execute({ note: "remember this" }, context)
-    await fake.tools.get("otti_todo_add")!.execute({ todo: "the task" }, context)
-    const event: { sessionID: string; result?: { summary: string } } = { sessionID: "s1" }
-    await fake.hooks.compaction!(event)
-    expect(event.result?.summary).toContain("Deterministic session-context compaction")
-    expect(event.result?.summary).toContain("N1 [note] remember this")
-    expect(event.result?.summary).toContain("Next: work on todo T1: the task")
-  })
-
-  test("otti-agents leaves the default agent list untouched when no role agents are defined", async () => {
-    const fake = createFakeContext()
-    await setupAgents(fake)
-    expect(fake.agents.map((agent) => [agent.id, agent.mode])).toEqual([
-      ["build", "primary"],
-      ["plan", "primary"],
-    ])
-  })
-
-  test("otti-agents stays inactive on invalid options and logs a warning", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      const fake = createFakeContext({ rawOptions: { task: { enabled: true } } })
-      await setupAgents(fake)
-      expect(fake.tools.size).toBe(0)
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("invalid options"))
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
   test("registers identity shell PATH and environment hooks when a registry and wrappers exist", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "otti-identity-plugin-"))
     try {
@@ -194,7 +57,7 @@ describe("plugin setup", () => {
     }
   })
 
-  test("task command runner executes identity wrappers first on PATH", async () => {
+  test("identity command runner executes identity wrappers first on PATH", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "otti-identity-runner-"))
     try {
       const bin = join(workspace, ".opencode", "bin")

@@ -1,20 +1,15 @@
 # otti-harness
 
-One package containing two portable [OpenCode](https://opencode.ai) V2 plugins:
+One portable [OpenCode](https://opencode.ai) V2 plugin:
 
-- **`otti-agents`** (export `./agents`) — subagent registration and briefs,
-  injected behaviour/coding guidelines, and per-session notes and todos over
-  the plugin Context store. No forge coupling, no task groups, no guards.
 - **`otti-identity`** (export `./identity`) — forge credentials: wrapper
   commands (`agent-identity`, `git`, `gh`, `gt`) first on `PATH` that resolve
   the checkout's identity and inject commit author and credentials, then run
   the real command unchanged. It blocks nothing. See
   [`src/identity/README.md`](src/identity/README.md) for the identity model.
 
-There is no combined default entrypoint. Add one plugin entry per export,
-each carrying only its own options section (see Install). The two plugins
-interact only through the shell environment and wrapper-first `PATH` that
-`otti-identity` exports; `otti-agents` never calls a forge.
+The package has one entrypoint, `otti-identity`, carrying its own options
+section (see Install).
 
 ## Install
 
@@ -22,12 +17,6 @@ interact only through the shell environment and wrapper-first `PATH` that
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    {
-      "package": "otti-harness/agents",
-      "options": {
-        "subagents": {}
-      }
-    },
     {
       "package": "otti-harness/identity",
       "options": {
@@ -43,53 +32,16 @@ interact only through the shell environment and wrapper-first `PATH` that
 ```
 
 All options are optional; omitted fields take the defaults listed in the
-Configuration reference. Each parser rejects unknown keys, and invalid
-options make only that plugin log a warning and stay inactive.
+Configuration reference. The parser rejects unknown keys, and invalid options
+make the plugin log a warning and stay inactive.
 
 > Migrating from the pre-rewrite config: the `task`, `guards`, `reviewers`,
 > `codingRules`, and `binaries` sections are no longer accepted, and neither
 > are `identity.prPolicyCheckerPath` or `identity.sync`. A config still
-> carrying them makes that plugin log `invalid options` and stay inactive
-> until the stale keys are removed.
-
-## otti-agents
-
-### Subagents and briefs
-
-Subagents are declared in OpenCode's `agents` config. Agents named `worker`,
-`errand-runner` (or `errand`), and `reviewer` (or `reviewer-*`,
-`pr-reviewer`) are configured as subagents; the read-only roles
-(`errand-runner`, `reviewer`) also get an edit-deny permission. The
-`subagents` plugin option applies model, variant, and system-brief overrides
-to those declared agents; the plugin does not create agents. On every prompt,
-each session's plugin-managed instruction entry is synced:
-
-- subagent sessions (those with a parent session) get their role brief —
-  worker: one briefed subtask, stub-only rule, no scope shrinking;
-  errand-runner: read-only errand with distilled evidence output;
-  reviewer: cross-family PR review posting an `Auto-Review:` verdict;
-- every session gets the bundled behaviour guidelines
-  (`src/agents/prompts/behaviour-guidelines.md`) and coding rules
-  (`src/task/prompts/coding-rules.md` plus its Rust annex, always together).
-
-Assets load through warn-once cached loaders: a missing bundled asset logs one
-warning and that section is skipped instead of failing prompts.
-
-### Notes and todos
-
-Tools in the `otti` namespace, stored per session in the plugin Context
-(`otti-harness.context:<sessionID>`), shared by both stores:
-
-| Tool | What it does |
-| --- | --- |
-| `otti_note_add {note, kind?}` | Append a durable note (kinds: `note`, `owner_instruction`, `requirement`, `decision`, `blocker`, `open_question`, `caveat`, `failed_approach`). |
-| `otti_note_list {}` | List the session's active notes. |
-| `otti_note_supersede {id, note}` | Replace an active note; the original is marked superseded and the replacement inherits its kind. |
-| `otti_todo_add {todo}` | Append a pending todo. |
-| `otti_todo_list {}` | List the session's todos with statuses. |
-| `otti_todo_set {id, status}` | Set a todo's status (`pending`, `in_progress`, `done`, `blocked`). |
-
-Notes and todos are session-local: no ancestor resolution, no group state.
+> carrying them makes the plugin log `invalid options` and stay inactive
+> until the stale keys are removed. The `otti-agents` plugin and the
+> `./agents` export were removed; the coding rules live in
+> [`AspadaX/.agents`](https://github.com/AspadaX/.agents) again.
 
 ## otti-identity
 
@@ -125,24 +77,15 @@ expands to the home directory.
 | `workspaceLayoutPath` | `"workspace.yaml"` | Workspace layout file used to resolve host addresses and checkouts. |
 | `ingressRoutesPath` | `"routes.yaml"` | Ingress routes file used to resolve host web domains. |
 
-### otti-agents options
-
-`otti-agents` accepts only the `subagents` map (role or agent name to
-optional `model`/`variant`/`system` entries). `model` is `providerID/modelID`;
-`variant` requires `model`; `system` replaces the bundled role brief.
-Subagent agents themselves are declared in OpenCode's `agents` config.
-
 ## Scope
 
 The package is intentionally generic:
 
-- `otti-agents` is forge-free and stores nothing forge-shaped; per-session
-  notes and todos live in plugin storage.
 - `otti-identity` manages git identity wrappers and forge credential providers
   from a workspace registry, while machine-specific hosts, keys, and paths
   stay in local configuration.
-- The bundled behaviour guidelines and coding rules are the default
-  instructions; repositories can still keep their own skills and documentation.
+- Coding rules and other agent instructions live in workspace repositories,
+  not in this package.
 
 ## Development
 

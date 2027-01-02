@@ -1,11 +1,10 @@
 {
   "name": "otti-harness",
   "version": "0.1.0",
-  "description": "Portable OpenCode V2 package with two plugins: subagent registration, guideline injection, and per-session notes/todos (otti-agents), plus resolver-only forge credential injection (otti-identity).",
+  "description": "Portable OpenCode V2 plugin for resolver-only forge credential injection (otti-identity).",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    "./agents": "./src/agents/index.ts",
     "./identity": "./src/identity/index.ts"
   },
   "files": [
