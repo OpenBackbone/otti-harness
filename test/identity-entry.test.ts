@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { delimiter, dirname, join } from "node:path"
 import { BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, SHELL_CREATE_BEFORE_HOOK, WORKSPACE_ENV } from "../src/constants"
 import identityPlugin from "../src/identity/index"
 import { getOptionValue } from "../src/identity/command-line"
@@ -42,6 +42,46 @@ describe("otti-identity entrypoint", () => {
       expect(event.env.PATH?.startsWith(`${bin}:`)).toBe(true)
       expect(event.env[IDENTITY_ROOT_ENV]).toBe(event.env[PLUGIN_ROOT_ENV])
       expect(existsSync(join(event.env[IDENTITY_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test("registers the bundled git identity skill", async () => {
+    const { workspace } = createIdentityWorkspace()
+    try {
+      const fake = await setupIdentityInWorkspace(workspace)
+      const skills = fake.skills as Array<{
+        id: string
+        name: string
+        description: string
+        autoinvoke: boolean
+        path: string
+        content: string
+      }>
+      expect(skills.map((skill) => skill.id)).toEqual(["git"])
+      const skill = skills[0]!
+      expect(skill.name).toBe("Git")
+      expect(skill.autoinvoke).toBe(true)
+      expect(skill.description).toContain("Agent git identity selection")
+      expect(existsSync(skill.path)).toBe(true)
+      expect(skill.content).toContain("## Procedures")
+      expect(existsSync(join(dirname(skill.path), "gitea.md"))).toBe(true)
+      expect(existsSync(join(dirname(skill.path), "github.md"))).toBe(true)
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  test("does not register identity skills when the plugin is disabled", async () => {
+    const { workspace } = createIdentityWorkspace()
+    try {
+      const fake = createFakeContext({
+        locationDirectory: workspace,
+        rawOptions: { identity: { enabled: false } },
+      })
+      await identityPlugin.setup(fake.context as never)
+      expect(fake.skills).toEqual([])
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }

@@ -109,6 +109,11 @@ export const FILE_ENCODING = "utf8"
 /** Command binary names used for missing-binary errors. */
 export const COMMAND_NOT_FOUND_EXIT_CODE = 127
 
+/** Git identity skill bundled with otti-identity. */
+export const GIT_SKILL_ID = "git"
+export const GIT_SKILL_RELATIVE_PATH = "src/identity/skills/git/SKILL.md"
+export const GIT_SKILL_AUTOINVOKE = true
+
 // Shared names and values of the identity layer; the plugin, CLI, wrappers and
 // tests import them from here instead of repeating the literals.
 
