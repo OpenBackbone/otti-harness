@@ -3,6 +3,10 @@ import { isAbsolute, join } from "node:path"
 import {
   HOME_DIRECTORY_PREFIX,
   LOG_PREFIX,
+  MODEL_PROVIDER_SEPARATOR,
+  MODEL_VARIANT_SEPARATOR,
+  REVIEWER_DEFAULT_AGENT_ID,
+  REVIEWER_DEFAULT_DESCRIPTION,
 } from "./constants"
 import type { AppConfig, Config, HostConfig, Identity } from "./identity/types"
 import type { PluginContext } from "./plugin-root"
@@ -12,10 +16,32 @@ export interface IdentityPluginOptions {
   identity: Config
 }
 
+/** Parsed model reference matching OpenCode's agent and session model schema. */
+export interface ModelReference {
+  providerID: string
+  id: string
+  variant?: string
+}
+
+/** Normalized config owned by the otti-reviewer plugin. */
+export interface ReviewerConfig {
+  agentId: string
+  description: string
+  model?: ModelReference
+  codingRules: string[]
+}
+
+/** Options owned by the otti-reviewer plugin. */
+export interface ReviewerPluginOptions {
+  reviewer: ReviewerConfig
+}
+
 /** Raised when plugin options are missing a field or hold a value of the wrong type. */
 export class InvalidOptionsError extends Error {}
 
 const PLUGIN_OPTION_KEYS = ["identity"] as const
+const REVIEWER_PLUGIN_OPTION_KEYS = ["reviewer"] as const
+const REVIEWER_CONFIG_KEYS = ["agentId", "description", "model", "codingRules"] as const
 const CONFIG_KEYS = ["credentialsPath", "hosts", "identities"] as const
 const HOST_KEYS = ["canonical", "web", "aliases", "ssh_alias", "gt_user"] as const
 const IDENTITY_KEYS = ["id", "host", "account", "name", "email", "description", "provider", "repos", "agent", "app"] as const
@@ -326,7 +352,70 @@ function loadOptions<T>(ctx: PluginContext, parse: (raw: unknown) => T): T | und
   }
 }
 
+/** Validates a model reference string (`provider/model` or `provider/model#variant`). */
+function parseModelReference(value: unknown, field: string): ModelReference | undefined {
+  if (value === undefined) return undefined
+  const raw = requireNonEmptyString(value, field)
+  const providerIndex = raw.indexOf(MODEL_PROVIDER_SEPARATOR)
+  if (providerIndex <= 0 || providerIndex === raw.length - 1) {
+    throw new InvalidOptionsError(`${field} must be formatted as provider/model or provider/model#variant`)
+  }
+  const providerID = raw.slice(0, providerIndex)
+  const rest = raw.slice(providerIndex + 1)
+  const variantIndex = rest.indexOf(MODEL_VARIANT_SEPARATOR)
+  if (variantIndex === -1) return { providerID, id: rest }
+  const id = rest.slice(0, variantIndex)
+  const variant = rest.slice(variantIndex + 1)
+  if (id.length === 0 || variant.length === 0) {
+    throw new InvalidOptionsError(`${field} must be formatted as provider/model or provider/model#variant`)
+  }
+  return { providerID, id, variant }
+}
+
+/** Validates the codingRules file path list and expands leading home prefixes. */
+function parseCodingRules(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new InvalidOptionsError(`${field} must list at least one file path`)
+  }
+  return value.map((entry, index) => {
+    const itemField = `${field}[${index}]`
+    const expanded = expandHomeDirectory(requireNonEmptyString(entry, itemField))
+    if (!isAbsolute(expanded)) {
+      throw new InvalidOptionsError(`${itemField} must be absolute or start with ~/`)
+    }
+    return expanded
+  })
+}
+
+/** Validates an otti-reviewer config and returns it normalized. */
+export function parseReviewerConfig(raw: unknown): ReviewerConfig {
+  const options = readRequiredRecord(raw, "reviewer")
+  rejectUnknownKeys(options, REVIEWER_CONFIG_KEYS, "reviewer")
+  const agentId = readOptionalString(options.agentId, "reviewer.agentId") ?? REVIEWER_DEFAULT_AGENT_ID
+  const description = readOptionalString(options.description, "reviewer.description") ?? REVIEWER_DEFAULT_DESCRIPTION
+  const model = parseModelReference(options.model, "reviewer.model")
+  const codingRules = parseCodingRules(options.codingRules, "reviewer.codingRules")
+  return {
+    agentId,
+    description,
+    ...(model === undefined ? {} : { model }),
+    codingRules,
+  }
+}
+
+/** Validates the otti-reviewer plugin options and returns the resolved config. */
+export function parseReviewerPluginOptions(raw: unknown): ReviewerPluginOptions {
+  const options = readRequiredRecord(raw, "options")
+  rejectUnknownKeys(options, REVIEWER_PLUGIN_OPTION_KEYS, "options")
+  return { reviewer: parseReviewerConfig(options.reviewer) }
+}
+
 /** Parses otti-identity options, warning and disabling the plugin on invalid input. */
 export function loadIdentityPluginOptions(ctx: PluginContext): IdentityPluginOptions | undefined {
   return loadOptions(ctx, parseIdentityPluginOptions)
+}
+
+/** Parses otti-reviewer options, warning and disabling the plugin on invalid input. */
+export function loadReviewerPluginOptions(ctx: PluginContext): ReviewerPluginOptions | undefined {
+  return loadOptions(ctx, parseReviewerPluginOptions)
 }

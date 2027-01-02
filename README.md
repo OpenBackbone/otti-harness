@@ -1,15 +1,18 @@
 # otti-harness
 
-One portable [OpenCode](https://opencode.ai) V2 plugin:
+Portable [OpenCode](https://opencode.ai) V2 plugins:
 
 - **`otti-identity`** (export `./identity`) — explicit forge identity
   selection for agents. It registers `identity_list` and `identity_switch`
   tools and a shell hook that injects the selected identity's commit author
   and forge credentials into `git`, `gh` and `gt`. See
   [`src/identity/README.md`](src/identity/README.md) for the identity model.
+- **`otti-reviewer`** (export `./reviewer`) — read-only reviewer subagent
+  and `requestReview` tool. It bakes in the review procedure and deny-edit
+  permissions, injects user-configured `codingRules` files, and returns
+  findings directly to the root agent without posting to any forge.
 
-The package has one entrypoint, `otti-identity`, carrying its own options
-section (see Install).
+Each plugin is its own entrypoint carrying its own options section (see Install).
 
 ## Install
 
@@ -68,14 +71,27 @@ section (see Install).
           ]
         }
       }
+    },
+    {
+      "package": "otti-harness/reviewer",
+      "options": {
+        "reviewer": {
+          "agentId": "otti-reviewer",
+          "description": "Reviews a change against coding rules first, then code quality.",
+          "model": "example-provider/example-model#low",
+          "codingRules": [
+            "~/rules/coding-rules.md"
+          ]
+        }
+      }
     }
   ]
 }
 ```
 
 The parser rejects unknown keys, and invalid options make the plugin log a
-warning and stay inactive. `credentialsPath` must be absolute or start with
-`~/`, which expands to the home directory.
+warning and stay inactive. `credentialsPath` and `codingRules` paths must be
+absolute or start with `~/`, which expands to the home directory.
 
 ## otti-identity
 
@@ -128,6 +144,17 @@ Agent identities need `id`, `host`, `account`, `name`, `email`, `provider`,
 `ssh_alias` or `web`. GitHub App identities also need
 `app: { id, installation, key }`. Owner identities set `provider: owner` and
 `agent: false`.
+
+### `reviewer` (otti-reviewer)
+
+| Option | Required | Description |
+| --- | --- | --- |
+| `codingRules` | yes | Non-empty list of absolute or `~/` file paths injected into the reviewer subagent. Missing or unreadable files fail loudly. |
+| `agentId` | no | Subagent ID registered with OpenCode (default: `otti-reviewer`). |
+| `description` | no | Subagent description shown by OpenCode. |
+| `model` | no | Optional `provider/model` or `provider/model#variant` override for the reviewer subagent and child sessions. |
+
+`mode: "subagent"` and `permissions: [{ action: "edit", resource: "*", effect: "deny" }]` are baked in and not configurable. The review procedure (`src/reviewer/prompts/reviewer.md`) is also baked in; coding-rules files stay outside this repository.
 
 ## Scope
 

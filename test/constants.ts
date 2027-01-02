@@ -108,3 +108,20 @@ export const GIT_INIT_ARGUMENTS = ["init", "-q", "-b", "main"]
 export const GIT_REMOTE_ADD_ARGUMENTS = ["remote", "add"]
 /** Author line expected when the configured gitea identity commits. */
 export const TEST_GITEA_AUTHOR = "OpenCode Agent <example-agent@noreply.gitea.example.test>"
+
+/** Synthetic reviewer constants used by otti-reviewer tests. */
+export const TEST_REVIEWER_MODEL_SPEC = "example-provider/example-model#low"
+export const TEST_REVIEWER_MODEL_WITHOUT_VARIANT = "example-provider/example-model"
+export const TEST_REVIEWER_AGENT_ID = "custom-reviewer"
+export const TEST_REVIEWER_DESCRIPTION = "Synthetic reviewer for automated tests"
+export const TEST_CODING_RULES_PRIMARY = "# Primary coding rules\n\nUse named constants.\n"
+export const TEST_CODING_RULES_SECONDARY = "# Secondary coding rules\n\nKeep branches flat.\n"
+export const TEST_REVIEW_SESSION_ID = "ses_review_1"
+export const TEST_PARENT_SESSION_ID = "ses_parent_1"
+export const TEST_REVIEW_TARGET = "example/demo#42 at 0123456789abcdef"
+export const TEST_REVIEW_WORKTREE = "/workspace/.worktrees/demo"
+export const TEST_REVIEW_GOAL = "Add helper without duplicating existing utilities"
+export const TEST_REVIEW_OUT_OF_SCOPE = "CLI flags"
+export const TEST_REVIEW_NOTES = "Fix range: aaa..bbb"
+export const TEST_REVIEW_REPLY = "Coding rules check: pass\n\nAPPROVE"
+export const TEST_REVIEW_ERROR_MESSAGE = "model request failed"

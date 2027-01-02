@@ -72,3 +72,52 @@ export const FAILURE_MESSAGE_MAX_LENGTH = 300
 export const IDENTITY_FAILURE_FALLBACK = "identity error"
 /** Cached installation tokens refresh this long before their expiry. */
 export const TOKEN_EXPIRY_MARGIN_MILLISECONDS = 60_000
+
+// Shared names and values of the reviewer layer; the plugin, tool and tests
+// import them from here instead of repeating the literals.
+
+/** Plugin ID of otti-reviewer, also used as the default reviewer subagent ID. */
+export const REVIEWER_PLUGIN_ID = "otti-reviewer"
+export const REVIEWER_DEFAULT_AGENT_ID = "otti-reviewer"
+export const REVIEWER_DEFAULT_DESCRIPTION =
+  "Reviews a change against the configured coding rules first, then code quality; read-only and returns findings to the root agent."
+export const REVIEWER_SUBAGENT_MODE = "subagent" as const
+export const REVIEWER_PROMPT_RELATIVE_PATH = "src/reviewer/prompts/reviewer.md"
+/** Baked-in read-only permission rule for the reviewer subagent. */
+export const REVIEWER_PERMISSIONS = [
+  { action: "edit", resource: "*", effect: "deny" as const },
+] as const
+
+/** Headings separating injected reviewer instructions and configured coding rules. */
+export const REVIEWER_PROMPT_HEADING = "## Review procedure"
+export const CODING_RULES_HEADING = "## Coding rules"
+export const REVIEWER_SECTION_SEPARATOR = "\n\n"
+
+/** Agent-facing tool that starts or resumes a review in the reviewer subagent. */
+export const REQUEST_REVIEW_TOOL = "requestReview"
+export const REQUEST_REVIEW_TOOL_DESCRIPTION =
+  "Run the configured read-only reviewer subagent on a change and return its findings and verdict (APPROVE or CHANGES) to the root agent. Pass sessionID to re-review fixes in the same reviewer session."
+export const REVIEW_TARGET_KEY = "target"
+export const REVIEW_WORKTREE_KEY = "worktree"
+export const REVIEW_GOAL_KEY = "goal"
+export const REVIEW_OUT_OF_SCOPE_KEY = "outOfScope"
+export const REVIEW_NOTES_KEY = "notes"
+export const REVIEW_SESSION_ID_KEY = "sessionID"
+export const REVIEW_TARGET_DESCRIPTION = "Change or PR reference and full head SHA (for example owner/repo#1 at <sha>)"
+export const REVIEW_WORKTREE_DESCRIPTION = "Checkout or worktree path containing the change to review"
+export const REVIEW_GOAL_DESCRIPTION = "Goal and completion criteria for the change"
+export const REVIEW_OUT_OF_SCOPE_DESCRIPTION = "Explicit non-goals for this change"
+export const REVIEW_NOTES_DESCRIPTION = "Optional reuse map, CI output, or fix range for re-review"
+export const REVIEW_SESSION_ID_DESCRIPTION = "Previous reviewer sessionID to resume for re-review"
+
+/** Title prefix for child reviewer sessions. */
+export const REVIEWER_SESSION_TITLE_PREFIX = "Review:"
+/** Separator used when joining multiple text parts from the reviewer reply. */
+export const REVIEW_TEXT_JOINER = "\n\n"
+/** Message kinds checked when reading the final assistant reply from a review session. */
+export const ASSISTANT_MESSAGE_TYPE = "assistant"
+export const TEXT_CONTENT_TYPE = "text"
+export const MODEL_PROVIDER_SEPARATOR = "/"
+export const MODEL_VARIANT_SEPARATOR = "#"
+export const REVIEW_MISSING_REPLY_MESSAGE = "reviewer session finished without an assistant text reply"
+export const REVIEW_FAILED_MESSAGE = "reviewer session failed"

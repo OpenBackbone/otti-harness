@@ -25,20 +25,64 @@ export interface FakeToolInfo {
   execute: (input: unknown, context?: unknown) => Promise<unknown> | unknown
 }
 
+/** Shape of one agent record mutated through the fake agent transform. */
+export interface FakeAgentInfo {
+  id: string
+  description?: string
+  mode?: string
+  instructions?: string
+  permissions?: Array<{ action: string; resource: string; effect: string }>
+  model?: { providerID: string; id: string; variant?: string }
+}
+
+/** Recorded call shapes for the fake session domain. */
+export interface FakeSessionCalls {
+  created: Array<Record<string, unknown>>
+  prompted: Array<Record<string, unknown>>
+  waited: Array<Record<string, unknown>>
+  context: Array<Record<string, unknown>>
+}
+
 /** Inputs for building a fake OpenCode plugin context. */
 export interface FakeContextOptions {
   rawOptions?: Record<string, unknown>
   locationDirectory?: string
+  createdSessionID?: string
+  sessionMessages?: unknown[]
 }
 
-/** Builds a minimal OpenCode plugin context for otti-identity entry tests. */
+/** Builds a minimal OpenCode plugin context for otti-identity and otti-reviewer tests. */
 export function createFakeContext(input: FakeContextOptions = {}) {
   const skills: unknown[] = []
   const tools: FakeToolInfo[] = []
+  const agents = new Map<string, FakeAgentInfo>()
   const hooks: Record<string, Hook> = {}
+  const sessionCalls: FakeSessionCalls = {
+    created: [],
+    prompted: [],
+    waited: [],
+    context: [],
+  }
+  const sessionMessages = input.sessionMessages ?? []
+  const createdSessionID = input.createdSessionID ?? "ses_created"
   const context = {
     options: input.rawOptions ?? {},
     location: { directory: input.locationDirectory ?? "/workspace" },
+    agent: {
+      transform: async (
+        callback: (editor: {
+          update: (id: string, update: (agent: FakeAgentInfo) => void) => void
+        }) => void,
+      ) => {
+        callback({
+          update: (id, update) => {
+            const existing = agents.get(id) ?? { id }
+            update(existing)
+            agents.set(id, existing)
+          },
+        })
+      },
+    },
     skill: {
       transform: async (callback: (editor: { add: (skill: unknown) => void }) => void) => {
         callback({ add: (skill) => skills.push(skill) })
@@ -49,13 +93,29 @@ export function createFakeContext(input: FakeContextOptions = {}) {
         callback({ add: (tool) => tools.push(tool) })
       },
     },
+    session: {
+      create: async (args: Record<string, unknown>) => {
+        sessionCalls.created.push(args)
+        return { id: createdSessionID }
+      },
+      prompt: async (args: Record<string, unknown>) => {
+        sessionCalls.prompted.push(args)
+      },
+      wait: async (args: Record<string, unknown>) => {
+        sessionCalls.waited.push(args)
+      },
+      context: async (args: Record<string, unknown>) => {
+        sessionCalls.context.push(args)
+        return sessionMessages
+      },
+    },
     shell: {
       hook: async (name: string, callback: Hook) => {
         hooks[name] = callback
       },
     },
   }
-  return { context, skills, tools, hooks }
+  return { context, skills, tools, agents, hooks, sessionCalls }
 }
 
 /** Sets environment variables for one test and puts the previous values back afterwards. */
