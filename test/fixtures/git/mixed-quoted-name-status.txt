@@ -1,3 +1,0 @@
-R100	"a\"old.txt"	"a\"new.txt"
-R100	"dir \303\251/old.txt"	"dir \303\251/n\303\252w.txt"
-R100	"tab\told.txt"	tab-new.txt

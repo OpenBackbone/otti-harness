@@ -1,96 +1,79 @@
 # Agent identity
 
-The registry and wrappers that give each workspace checkout the right commit author
-and credential, and keep the owner's terminal separate from the agent shell.
+Agent-facing identity selection and per-command credential injection for
+OpenCode shells.
 
 ```mermaid
 flowchart LR
-  subgraph checkout["checkout · canonical remote"]
-    R["Gitea: workspace.yaml git_base<br/>GitHub: https://github.com/…"]
+  subgraph agent["agent"]
+    T["identity_list / identity_switch tools"]
   end
-  subgraph owner["owner terminal"]
-    O["owner account"]
+  subgraph plugin["otti-identity plugin"]
+    CFG[("plugin options")]
+    SEL[("worktree selection<br/>.git/agent-identity.json")]
+    HOOK["shell.create.before hook"]
+    T --> CFG
+    T --> SEL
+    HOOK --> CFG
+    HOOK --> SEL
   end
-  subgraph agent["OpenCode shell"]
-    A["git · gh · gt"]
-    W["wrappers"]
+  subgraph shell["OpenCode shell command"]
+    TOOLS["git · gh · gt"]
   end
-  subgraph layer["identity layer"]
-    RES["resolver"]
-    REG[("identity registry")]
-    SEL[("worktree selection")]
-    CLI["agent-identity"]
-    W --> RES
-    RES --> REG
-    RES --> SEL
-    CLI --> RES
-  end
-  O -->|"owner credentials"| R
-  A --> W
-  W -->|"gitea-bot / GitHub Apps"| R
+  HOOK -->|"selected identity env + git config"| TOOLS
 ```
 
-The plugin only puts the wrapper directory on `PATH` and exports the path
-settings. The wrappers resolve the checkout's selected identity, inject the
-author and credential, and exec the real `git`/`gh`/`gt` with all arguments
-untouched; when no identity resolves the command runs unchanged. The identity
-layer configures and never blocks. Owner identities are listed in `status`
-but `use` refuses them.
+The plugin validates its options (hosts, identities with descriptions, and
+the credentials directory) and registers the bundled git skill, the
+`identity_list` and `identity_switch` tools, and the shell hook. Agents look
+up the identities available for a checkout and switch explicitly; when the
+choice is unclear they ask the owner. Nothing is auto-selected.
+
+The hook applies only an explicit selection, and only when the shell command
+starts in the checkout carrying that selection: commit author env, Gitea URL
+rewrite plus `gt` credential helper and `GITEA_CLI_USER`, or a cached GitHub
+App installation token via `GH_TOKEN`/`GH_HOST` and an HTTP authorization
+header. With no selection the shell environment is unchanged; if a selected
+identity cannot be injected, the hook fails closed instead of allowing ambient
+credentials.
 
 ## Files
 
-Paths are relative to the workspace root. The registry location is a plugin
-option (default `.opencode/identities.yaml`); the wrapper `bin/` directory is
-derived as its sibling, not an option.
-
-- `identities.yaml` — hosts, checkouts, identities, uses and providers.
-- `bin/` — the `agent-identity`, `git`, `gh` and `gt` wrapper entry points.
-- `src/identity/` — resolver, providers, CLI and wrapper exec (this directory).
+- `src/identity/` — resolver, providers, tools and shell hook (this directory).
+- `src/identity/tools.ts` — the `identity_list` and `identity_switch` tools.
+- `src/identity/runtime.ts` — the shell hook that injects the selected identity.
 - `src/identity/skills/git/` — the bundled `git` identity skill and its
   `gitea.md` and `github.md` host guides, registered by the plugin.
-- `src/identity/runtime.ts` — the plugin hook that injects `PATH` and
-  environment values; shared names and defaults live in `src/constants.ts`.
-- `test/identity.test.ts` and `test/fixtures/identity/` — tests and fixtures.
+- `test/identity.test.ts` — tests and synthetic fixtures.
 
-A host entry with `model: gitea` resolves its address and web domain from the
-configured workspace layout and ingress routes files; the identity file does not
-repeat the address or domain. The GitHub host is public.
+Hosts carry explicit `canonical` (and Gitea `web`) URLs; hostnames and the SSH
+alias (and `web` hostname) become aliases. GitHub App keys are read from
+`identity.credentialsPath`; the identity `app.key` is a relative file name.
+Each identity has an optional `description` shown to agents in `identity_list`.
 
-Wrappers execute the installed plugin sources using `OTTI_HARNESS_ROOT`, which
-the plugin sets for shells and plugin-spawned commands:
+## Tools
 
-```sh
-exec bun "$OTTI_HARNESS_ROOT/src/identity/cli.ts" "$@"
-exec bun "$OTTI_HARNESS_ROOT/src/identity/agent-exec.ts" git "$@"
-```
-
-## Commands
-
-```sh
-agent-identity status [--json]
-agent-identity use <identity-id>
-agent-identity check [--ci] [--workspace PATH]
-agent-identity migrate [--dry-run] [--workspace PATH]
-```
-
-`status` shows the resolved checkout identity; `use` selects an agent identity
-for the checkout. `check` reports drift; `migrate` repairs old alias remotes
-and repo-local credential overrides.
+- `identity_list({ directory? })` — available agent identities, their
+  descriptions and the current selection; `directory` defaults to the session
+  directory.
+- `identity_switch({ identity, directory? })` — select one available agent
+  identity for the worktree; refuses owner and out-of-scope identities.
 
 ## Setup
 
-The Gitea provider uses an SSH alias and the `gt` keyring account; the registry
-declares the alias and the workspace layout resolves the host. `agent-identity
-check` reports a missing SSH host mapping. The GitHub provider uses the GitHub
-Apps registered in the registry; keys stay outside the workspace.
+The Gitea provider uses an SSH alias and the `gt` keyring account; the host
+entry declares the alias and `gt_user`, and the remote canonical base. The
+GitHub provider uses the GitHub Apps configured in the identities; keys live
+under `identity.credentialsPath`, outside the workspace at 0600.
 
 ## Safety
 
 - No secrets in this directory; keys stay outside the repos at 0600.
-- Credentials are minted or selected per command, never stored in remotes, git config
-  or a shell profile.
+- Credentials are minted or selected per command, never stored in remotes, git
+  config or a shell profile.
 - Only run agents on trusted branches. The App key can write to the repos it is
   installed on.
-- The wrappers never block a command: identity resolution only injects the
-  author and credentials, and any resolution failure passes the command
-  through unchanged. Branch and merge discipline is the caller's concern.
+- The shell hook injects the author and credentials only for an explicitly
+  selected identity; a broken selection or injection failure fails the shell
+  command instead of falling back to ambient credentials. Branch and merge
+  discipline is the caller's concern.

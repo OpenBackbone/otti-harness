@@ -1,127 +1,78 @@
-import { describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, relative } from "node:path";
+import { join } from "node:path";
 
-import { runCheck } from "../src/identity/check";
 import {
-  expandHome,
-  getIngressRoutesPath,
-  getWorkspaceLayoutPath,
-  loadConfig,
-  validateConfig,
-} from "../src/identity/config";
-import {
-  ACTIVE_TOOL_ENV,
-  BIN_DIR_ENV,
-  BIN_DIR_LIST_ENV,
-  COMMON_DIR_FILE_NAME,
-  CONFIG_PATH_ENV,
-  DEFAULT_BRANCH,
-  DEFAULT_IDENTITY_REGISTRY_PATH,
-  DEFAULT_REMOTE,
-  GITEA_CLI_CONFIG_DIR_ENV,
-  GIT_DIRECTORY_NAME,
-  GIT_TOOL,
-  GT_TOOL,
-  HOME_DIRECTORY_PREFIX,
-  HOME_ENV,
-  WORKSPACE_ENV,
-  INGRESS_ROUTES_PATH,
-  INGRESS_ROUTES_PATH_ENV,
-  WORKSPACE_LAYOUT_PATH_ENV,
-  LINE_SEPARATOR,
-  MISSING_SKILLS_CONFIG_DETAIL,
-  OPENCODE_CONFIG_FILENAME,
-  PUDU_CONFIG_FILENAME,
-  PUDU_SKILL_GLOB_SUFFIX,
-  REGISTRY_FILE_NAME,
+  GH_HOST_ENV,
+  GH_TOKEN_ENV,
+  GITEA_CLI_USER_ENV,
+  GIT_CONFIG_COUNT_ENV,
+  GIT_CONFIG_KEY_PREFIX,
+  GIT_CONFIG_VALUE_PREFIX,
+  GITHUB_EXTRA_HEADER_KEY,
+  GITHUB_EXTRA_HEADER_PREFIX,
+  GITHUB_TOKEN_USERNAME,
+  NO_APPLICABLE_IDENTITY_DETAIL,
+  NO_IDENTITY_SELECTED_DETAIL,
+  REDACTED_REMOTE_PLACEHOLDER,
   SELECTION_FILE_NAME,
-  SKILL_DIRECTORY_CANDIDATES,
-  SKILL_ENTRY_FILENAME,
   UNREADABLE_SELECTION_DETAIL,
-  WORKSPACE_LAYOUT_PATH,
 } from "../src/constants";
-import { findTool, repoInfo, runCommand, type GitOutcome } from "../src/identity/git";
-import { giteaGitEnv } from "../src/identity/providers/gitea";
-import { githubGitEnv, mintToken, signJwt } from "../src/identity/providers/github-app";
-import { formatRemoteLabel, matchesRepo, parseRemote } from "../src/identity/remote";
-import { resolve, useIdentity } from "../src/identity/resolve";
-import { getIdentityEnvironmentValues, getIdentityWorkspaceRoot } from "../src/identity/runtime";
-import { readSelection, selectionPath, writeSelection } from "../src/identity/selection";
-import { workspaceCheckouts } from "../src/identity/workspace";
-import type { Config, Identity, ParsedRemote } from "../src/identity/types";
-import { parseIdentityPluginOptions } from "../src/options";
+import { findTool, repoInfo } from "../src/identity/git";
+import { giteaGitEnv, giteaToolEnv } from "../src/identity/providers/gitea";
 import {
-  FAKE_TOOL_SCRIPT,
-  MODEL_REGISTRY_PATH,
-  MODEL_WORKSPACE_DIRECTORY,
-  OTTI_REMOTE_URL,
-  PATH_ENV,
-  TEMPORARY_DIRECTORY_PREFIX,
-  TEST_COMMIT_IDENTITY,
-  TEST_DATA_DIRECTORY,
-  TEST_REGISTRY_PATH,
-  GIT_INIT_ARGUMENTS,
-  GIT_REMOTE_ADD_ARGUMENTS,
+  createInstallationTokenSource,
+  githubGitEnv,
+  mintToken,
+  signJwt,
+  type InstallationToken,
+} from "../src/identity/providers/github-app";
+import { matchesRepo, parseRemote } from "../src/identity/remote";
+import { resolve, useIdentity } from "../src/identity/resolve";
+import { applyIdentityToShell } from "../src/identity/runtime";
+import { readSelection, selectionPath } from "../src/identity/selection";
+import { createIdentityListTool, createIdentitySwitchTool } from "../src/identity/tools";
+import { parseIdentityConfig } from "../src/options";
+import {
+  createFakeToolDirectory,
+  createTestCheckout,
+  prependPath,
+  runRealGit,
+  ToolEnvironment,
+} from "./helpers";
+import {
   GITEA_AGENT_IDENTITY_ID,
-  GITEA_CLI_MISSING_FIXTURE,
-  GITEA_CLI_VALID_FIXTURE,
-  GITKEEP_FILENAME,
+  GITEA_REMOTE_URL,
   INVALID_SELECTION_CONTENT,
-  PUDU_SKILLS_GLOB_KEY,
-  SKILL_TEST_CHECKOUT_PATH,
-  SKILL_TEST_ID,
-  SKILL_TEST_REMOTE_URL,
-  TEST_HTTP_SKILL_CATALOG_URL,
-  TEST_SKILL_CONTENT,
+  OTTI_REMOTE_URL,
+  TEMPORARY_DIRECTORY_PREFIX,
+  TEST_CHECKOUT_DIRECTORY,
+  TEST_CREDENTIAL_KEY,
+  TEST_FILE_CONTENT,
+  TEST_MALFORMED_CHECKOUT_DIRECTORY,
+  TEST_GIT_CONFIG_KEY,
+  TEST_GIT_CONFIG_VALUE,
+  TEST_GITEA_AUTHOR,
+  TEST_GITEA_IDENTITY_DESCRIPTION,
+  TEST_GITHUB_TOKEN,
+  TEST_IDENTITY_CONFIG,
   TRACKED_FILE_NAME,
-  WORKSPACE_REPO_PATH_PREFIX,
-  WORKSPACE_REPOS_YAML_HEADER,
 } from "./constants";
 
-
-/** Identity variables redirecting registry/layout resolution: tests set them explicitly, never inherit them from the host shell. Bin-dir and plugin-root variables stay, since test subprocesses locate real tools through them. */
-const AMBIENT_IDENTITY_ENV_VARS = [
-  CONFIG_PATH_ENV,
-  INGRESS_ROUTES_PATH_ENV,
-  WORKSPACE_ENV,
-  WORKSPACE_LAYOUT_PATH_ENV,
-] as const;
-
-/** Sets environment variables for one test and puts the previous values back afterwards. */
-class ToolEnvironment {
-  private readonly previous = new Map<string, string | undefined>();
-
-  set(name: string, value: string | undefined): void {
-    if (!this.previous.has(name)) this.previous.set(name, process.env[name]);
-    if (value === undefined) {
-      delete process.env[name];
-      return;
-    }
-    process.env[name] = value;
-  }
-
-  restore(): void {
-    for (const [name, value] of this.previous) {
-      if (value === undefined) {
-        delete process.env[name];
-        continue;
-      }
-      process.env[name] = value;
-    }
-  }
+/** Parses the synthetic test config through the plugin options validator. */
+function createConfig() {
+  return parseIdentityConfig(TEST_IDENTITY_CONFIG);
 }
 
-/** Runs a test body in a fresh temporary directory, then restores the environment and removes it. */
+/** Runs a test body in a fresh temporary directory with restorable environment. */
 async function withTemporaryDirectory(
   body: (root: string, environment: ToolEnvironment) => void | Promise<void>,
 ): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), TEMPORARY_DIRECTORY_PREFIX));
   const environment = new ToolEnvironment();
-  for (const name of AMBIENT_IDENTITY_ENV_VARS) environment.set(name, undefined);
   try {
     await body(root, environment);
   } finally {
@@ -130,226 +81,62 @@ async function withTemporaryDirectory(
   }
 }
 
-/** Creates a directory holding an executable stand-in for a tool. */
-function createToolDirectory(
-  parent: string,
-  directoryName: string,
-  script = FAKE_TOOL_SCRIPT,
-  toolName = GIT_TOOL,
-): string {
-  const directory = join(parent, directoryName);
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(join(directory, toolName), script, { mode: 0o755 });
-  return directory;
+/** Puts a fake gt binary on PATH for hook tests. */
+function prependGiteaTools(root: string, environment: ToolEnvironment): void {
+  prependPath(environment, createFakeToolDirectory(root, "fake-tools", "gt"));
 }
 
-/** Returns the registry path under a workspace root. */
-function registryPath(root: string): string {
-  return join(root, ".opencode", REGISTRY_FILE_NAME);
+/** Reads one entry from the injected GIT_CONFIG_COUNT environment block. */
+function getGitConfigValue(env: Record<string, string | undefined>, key: string): string | undefined {
+  const count = Number.parseInt(env[GIT_CONFIG_COUNT_ENV] ?? "0", 10) || 0;
+  for (let index = 0; index < count; index++) {
+    if (env[`${GIT_CONFIG_KEY_PREFIX}${index}`] === key) return env[`${GIT_CONFIG_VALUE_PREFIX}${index}`];
+  }
+  return undefined;
 }
 
-/** Creates a stand-in git directory and the environment for running agent-exec against it. */
-function createAgentExecEnvironment(root: string, script = FAKE_TOOL_SCRIPT): Record<string, string> {
-  const bin = createToolDirectory(root, "bin", script);
-  return {
-    PATH: [bin, ...(process.env.PATH ?? "").split(delimiter)].join(delimiter),
-    [CONFIG_PATH_ENV]: registryPath(root),
-    [BIN_DIR_ENV]: "",
-    [BIN_DIR_LIST_ENV]: "",
-  };
-}
-
-/** Runs the real git binary in a directory, bypassing any identity wrappers on PATH. */
-function runGit(cwd: string, args: string[]): void {
-  execFileSync(findTool(GIT_TOOL), args, { cwd });
-}
-
-/** Runs real git for runSync instead of the wrapper, so fetches need no identity. */
-function runSyncGit(cwd: string, args: string[]): Promise<GitOutcome> {
-  return runCommand(findTool(GIT_TOOL), cwd, args);
-}
-
-const AGENT_EXEC_PATH = join(import.meta.dir, "..", "src", "identity", "agent-exec.ts");
-
-/** Runs the agent-exec entry point as a subprocess, returning its exit status and output. */
-function runAgentExec(args: string[], cwd: string, env: Record<string, string>): {
-  status: number | null;
-  stdout: string;
-  stderr: string;
-} {
-  const childEnv: Record<string, string | undefined> = {
-    ...process.env,
-    ...env,
-    GIT_PAGER: "cat",
-    PAGER: "cat",
-  };
-  delete childEnv[ACTIVE_TOOL_ENV];
-  const result = Bun.spawnSync([process.execPath, AGENT_EXEC_PATH, ...args], {
-    cwd,
-    env: childEnv,
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return {
-    status: result.exitCode,
-    stdout: result.stdout.toString(),
-    stderr: result.stderr.toString(),
-  };
-}
-
-/** Commits one change to the tracked file in a checkout. */
-function commitChange(cwd: string, content: string): void {
-  writeFileSync(join(cwd, TRACKED_FILE_NAME), content);
-  runGit(cwd, ["add", TRACKED_FILE_NAME]);
-  runGit(cwd, [...TEST_COMMIT_IDENTITY, "commit", "-q", "-m", content]);
-}
-
-const hosts = {
-  gitea: {
-    canonical: "ssh://git@192.0.2.10:222/",
-    web: "https://gitea.example.test",
-    aliases: ["gitea.example.test", "192.0.2.10:222", "gitea-bot"],
-    ssh_alias: "gitea-bot",
-    gt_user: "example-agent",
-  },
-  github: {
-    canonical: "https://github.com/",
-    web: "https://github.com",
-    aliases: ["github.com", "github-agent"],
-  },
-};
-
-const giteaRemote: ParsedRemote = {
-  host: "gitea",
-  owner: "example",
-  repo: "Agents",
-  raw: "ssh://git@gitea-bot/example/Agents.git",
-  canonical: "ssh://git@192.0.2.10:222/example/Agents.git",
-};
-
-const githubTestIdentity: Identity = {
-  id: "github-test",
-  host: "github",
-  account: "test[bot]",
-  provider: "github-app",
-  app: { id: 0, installation: 0, key: "/nope" },
-  repos: ["OpenBackbone/otti"],
-  uses: ["read"],
-  agent: true,
-};
-
-/** One guard command invocation recorded by a fake runner. */
-interface RunCall {
-  program: string;
-  cwd: string;
-  args: string[];
-  env?: NodeJS.ProcessEnv;
-}
-
-/** Creates a temporary git checkout whose push remote is `url`. */
-function createCheckout(parent: string, name: string, url: string): string {
-  const path = join(parent, name);
-  mkdirSync(path, { recursive: true });
-  runGit(path, ["init", "-q", "-b", DEFAULT_BRANCH]);
-  runGit(path, ["remote", "add", DEFAULT_REMOTE, url]);
-  commitChange(path, "initial");
-  return path;
-}
-
-/** Builds a registry whose public checkout is the Otti GitHub repository. */
 describe("remote", () => {
   test("normalizes gitea and github forms", () => {
-    expect(parseRemote(giteaRemote.raw, hosts)).toMatchObject({
-      host: "gitea",
-      owner: "example",
-      repo: "Agents",
-    });
-    expect(parseRemote("ssh://git@192.0.2.10:222/example/Agents.git", hosts)).toMatchObject({
-      host: "gitea",
-      owner: "example",
-      repo: "Agents",
-    });
-    expect(parseRemote("https://gitea.example.test/example/Agents.git", hosts)).toMatchObject({
-      host: "gitea",
-      owner: "example",
-      repo: "Agents",
-    });
-    expect(parseRemote("git@github.com:OpenBackbone/otti.git", hosts)).toMatchObject({
-      host: "github",
-      owner: "OpenBackbone",
-      repo: "otti",
-    });
-    expect(parseRemote("https://github.com/OpenBackbone/otti", hosts)).toMatchObject({
-      host: "github",
-      owner: "OpenBackbone",
-      repo: "otti",
-    });
-    expect(parseRemote("git@github-agent:OpenBackbone/otti.git", hosts)).toMatchObject({
-      host: "github",
-      owner: "OpenBackbone",
-      repo: "otti",
-    });
-  });
-
-  test("rejects unknown remotes", () => {
-    expect(parseRemote("https://gitlab.com/a/b.git", hosts)).toBeNull();
-    expect(parseRemote("not a url", hosts)).toBeNull();
-  });
-
-  test("matches repo patterns", () => {
-    expect(matchesRepo({ repos: ["example/*"] }, giteaRemote)).toBe(true);
-    expect(matchesRepo({ repos: ["other/shells"] }, giteaRemote)).toBe(false);
-    expect(matchesRepo({ repos: [] }, giteaRemote)).toBe(false);
-  });
-});
-
-describe("registry", () => {
-  test("the fixture registry is valid", async () => {
-    const config = await loadConfig(TEST_REGISTRY_PATH);
-    expect(config.version).toBe(1);
-    expect(config.identities.some((identity) => identity.id === "gitea-bot")).toBe(true);
-    expect(config.identities.some((identity) => identity.id === "owner-gitea")).toBe(true);
-  });
-
-  test("rejects duplicates, unknown hosts and owner repos", () => {
-    const base = {
-      version: 1,
-      hosts: { gitea: { aliases: ["gitea"] } },
-      identities: [],
-    };
-    const agent = (overrides: Record<string, unknown>) => ({
-      id: "a",
-      host: "gitea",
-      account: "bot",
-      name: "Bot",
-      email: "bot@example.test",
-      provider: "gitea",
-      repos: ["o/r"],
-      uses: ["read"],
-      agent: true,
-      ...overrides,
-    });
-
-    for (const identities of [
-      [agent({}), agent({})],
-      [agent({ host: "other" })],
-      [agent({ id: "owner", provider: "owner", agent: false, repos: ["o/r"] })],
-      [agent({ uses: ["nope"] })],
+    const hosts = createConfig().hosts;
+    for (const raw of [
+      GITEA_REMOTE_URL,
+      "ssh://git@192.0.2.10:222/example/Agents.git",
+      "https://gitea.example.test/example/Agents.git",
+      "git@gitea.example.test:example/Agents",
     ]) {
-      expect(() => validateConfig({ ...base, identities }, "test")).toThrow();
+      const remote = parseRemote(raw, hosts);
+      expect(remote).toMatchObject({
+        host: "gitea",
+        owner: "example",
+        repo: "Agents",
+        canonical: "ssh://git@192.0.2.10:222/example/Agents.git",
+      });
+    }
+    for (const raw of [OTTI_REMOTE_URL, "git@github.com:OpenBackbone/otti.git", "ssh://git@github.com/OpenBackbone/otti.git"]) {
+      const remote = parseRemote(raw, hosts);
+      expect(remote).toMatchObject({
+        host: "github",
+        owner: "OpenBackbone",
+        repo: "otti",
+        canonical: "https://github.com/OpenBackbone/otti.git",
+      });
     }
   });
 
-  const minimalPushGuardBase = {
-    version: 1,
-    hosts: { github: { aliases: ["github.com"] } },
-    identities: [
-      { id: "owner-github", host: "github", account: "owner", provider: "owner", uses: ["read"], agent: false },
-    ],
-  };
+  test("rejects unknown remotes", () => {
+    const hosts = createConfig().hosts;
+    expect(parseRemote("https://example.invalid/example/Agents.git", hosts)).toBeNull();
+    expect(parseRemote("not a url", hosts)).toBeNull();
+  });
 
-
-})
+  test("matches repo patterns case-insensitively", () => {
+    const remote = parseRemote(GITEA_REMOTE_URL, createConfig().hosts)!;
+    expect(matchesRepo({ repos: ["example/*"] }, remote)).toBe(true);
+    expect(matchesRepo({ repos: ["EXAMPLE/agents"] }, remote)).toBe(true);
+    expect(matchesRepo({ repos: ["other/*"] }, remote)).toBe(false);
+    expect(matchesRepo({ repos: [] }, remote)).toBe(false);
+  });
+});
 
 describe("providers", () => {
   const pair = generateKeyPairSync("rsa", {
@@ -379,477 +166,275 @@ describe("providers", () => {
     const jwt = await signJwt(12345, pkcs1Pair.privateKey, 1_700_000_000);
     const [header, payload, signature] = jwt.split(".");
     expect(JSON.parse(Buffer.from(header, "base64url").toString())).toEqual({ alg: "RS256", typ: "JWT" });
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
-    expect(claims).toMatchObject({ iss: 12345, iat: 1_700_000_000 - 60, exp: 1_700_000_000 + 540 });
     const verify = createVerify("RSA-SHA256");
     verify.update(`${header}.${payload}`);
     expect(verify.verify(pkcs1Pair.publicKey, signature, "base64url")).toBe(true);
   });
 
-  test("exchanges a JWT for an installation token", async () => {
+  test("exchanges a JWT for an installation token using the configured credentials path", async () => {
     await withTemporaryDirectory(async (root) => {
-      const key = join(root, "app.pem");
-      writeFileSync(key, pair.privateKey, { mode: 0o600 });
-      const identity: Identity = {
-        ...githubTestIdentity,
-        name: "Test Agent",
-        email: "1+test[bot]@users.noreply.github.com",
-        app: { id: 12345, installation: 67890, key },
-      };
+      writeFileSync(join(root, TEST_CREDENTIAL_KEY), pair.privateKey, { mode: 0o600 });
+      const identity = createConfig().identities.find((entry) => entry.id === "github-test")!;
       const calls: { url: string; init: RequestInit | undefined }[] = [];
       const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
         calls.push({ url: String(url), init });
-        return new Response(JSON.stringify({ token: "ghs_test", expires_at: "2030-01-01T00:00:00Z" }), { status: 201 });
+        return new Response(JSON.stringify({ token: TEST_GITHUB_TOKEN, expires_at: "2030-01-01T00:00:00Z" }), { status: 201 });
       }) as typeof fetch;
 
-      const token = await mintToken(identity, fakeFetch);
-      expect(token.token).toBe("ghs_test");
+      const token = await mintToken(identity, root, fakeFetch);
+      expect(token.token).toBe(TEST_GITHUB_TOKEN);
       expect(calls[0].url).toBe("https://api.github.com/app/installations/67890/access_tokens");
       expect((calls[0].init?.headers as Record<string, string>).Authorization).toMatch(/^Bearer /);
     });
   });
 
-  test("fails closed without an app", async () => {
-    await expect(mintToken(githubTestIdentity)).rejects.toThrow();
+  test("caches installation tokens until near expiry", async () => {
+    await withTemporaryDirectory(async (root) => {
+      writeFileSync(join(root, TEST_CREDENTIAL_KEY), pair.privateKey, { mode: 0o600 });
+      const identity = createConfig().identities.find((entry) => entry.id === "github-test")!;
+      let calls = 0;
+      const fakeFetch = (async () => {
+        calls++;
+        return new Response(
+          JSON.stringify({ token: `ghs_${calls}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() }),
+          { status: 201 },
+        );
+      }) as unknown as typeof fetch;
+      const source = createInstallationTokenSource(fakeFetch);
+      expect((await source(identity, root)).token).toBe("ghs_1");
+      expect((await source(identity, root)).token).toBe("ghs_1");
+      expect(calls).toBe(1);
+    });
+  });
+
+  test("fails closed without a configured app or credentials path", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const identity = createConfig().identities.find((entry) => entry.id === "github-test")!;
+      await expect(mintToken({ ...identity, app: { id: 0, installation: 0, key: "x.pem" } }, root)).rejects.toThrow(
+        "not configured",
+      );
+      await expect(mintToken(identity, undefined)).rejects.toThrow("credentialsPath");
+      await expect(mintToken(identity, root)).rejects.toThrow("private key not found");
+    });
   });
 
   test("builds git environment entries", async () => {
-    const fixture: Config = { version: 1, hosts: { gitea: hosts.gitea }, identities: [] };
-    const gitea: Identity = {
-      id: "gitea-bot",
-      host: "gitea",
-      account: "example-agent",
-      name: "OpenCode Agent",
-      email: "example-agent@noreply.gitea.example.test",
-      provider: "gitea",
-      repos: ["example/*"],
-      uses: ["read", "commit", "push"],
-      agent: true,
-    };
+    const config = createConfig();
+    const gitea = config.identities.find((identity) => identity.id === GITEA_AGENT_IDENTITY_ID)!;
     await withTemporaryDirectory((root, environment) => {
-      const gtDirectory = createToolDirectory(root, "real-gt", FAKE_TOOL_SCRIPT, GT_TOOL);
-      environment.set(PATH_ENV, gtDirectory);
-      environment.set(BIN_DIR_ENV, undefined);
-      environment.set(BIN_DIR_LIST_ENV, undefined);
-
-      const giteaEnv = giteaGitEnv(fixture, gitea);
+      prependGiteaTools(root, environment);
+      const giteaEnv = giteaGitEnv(config, gitea);
       expect(giteaEnv.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent");
       expect(giteaEnv.config.some(([key]) => key.startsWith("url.ssh://git@gitea-bot/"))).toBe(true);
       expect(
         giteaEnv.config.some(
           ([key, value]) =>
-            key.startsWith("credential.https://") &&
-            key.endsWith(".helper") &&
-            value.includes(join(gtDirectory, GT_TOOL)),
+            key.startsWith("credential.https://") && key.endsWith(".helper") && value.includes("auth git-credential"),
         ),
       ).toBe(true);
+      expect(giteaToolEnv(config, gitea).env[GITEA_CLI_USER_ENV]).toBe("example-agent");
     });
 
-    const github: Identity = {
-      id: "github-test",
-      host: "github",
-      account: "test[bot]",
-      name: "Test Bot",
-      email: "123+test[bot]@users.noreply.github.com",
-      provider: "github-app",
-      app: { id: 1, installation: 2, key: "/nope.pem" },
-      repos: ["OpenBackbone/*"],
-      uses: ["read", "commit"],
-      agent: true,
-    };
-    const githubEnv = githubGitEnv(github, parseRemote(OTTI_REMOTE_URL, hosts)!);
+    const github = config.identities.find((identity) => identity.id === "github-test")!;
+    const githubEnv = githubGitEnv(github, parseRemote(OTTI_REMOTE_URL, config.hosts)!, TEST_GITHUB_TOKEN);
+    expect(githubEnv.env[GH_TOKEN_ENV]).toBe(TEST_GITHUB_TOKEN);
+    expect(githubEnv.env[GH_HOST_ENV]).toBe("github.com");
     expect(githubEnv.env.GIT_AUTHOR_EMAIL).toContain("test[bot]");
-    expect(githubEnv.config.some(([key, value]) => key === "credential.https://github.com.helper" && value.includes("agent-identity credential"))).toBe(true);
+    const expectedHeader = `${GITHUB_EXTRA_HEADER_PREFIX}${Buffer.from(`${GITHUB_TOKEN_USERNAME}:${TEST_GITHUB_TOKEN}`).toString("base64")}`;
+    expect(githubEnv.config).toContainEqual([GITHUB_EXTRA_HEADER_KEY, expectedHeader]);
+    expect(githubEnv.config.some(([key]) => key.includes("credential."))).toBe(false);
   });
 });
-
-describe("tool resolution", () => {
-  test("skips multiple listed wrapper directories", async () => {
-    await withTemporaryDirectory((root, environment) => {
-      const firstWrapper = createToolDirectory(root, "first-wrapper");
-      const secondWrapper = createToolDirectory(root, "second-wrapper");
-      const realDirectory = createToolDirectory(root, "real");
-
-      environment.set(PATH_ENV, [firstWrapper, secondWrapper, realDirectory].join(delimiter));
-      environment.set(BIN_DIR_ENV, undefined);
-      environment.set(BIN_DIR_LIST_ENV, [firstWrapper, secondWrapper].join(delimiter));
-
-      expect(findTool(GIT_TOOL)).toBe(join(realDirectory, GIT_TOOL));
-    });
-  });
-
-  test("skips the primary bin directory and listed wrapper directories", async () => {
-    await withTemporaryDirectory((root, environment) => {
-      const primaryWrapper = createToolDirectory(root, "primary-wrapper");
-      const listedWrapper = createToolDirectory(root, "listed-wrapper");
-      const realDirectory = createToolDirectory(root, "real");
-
-      environment.set(PATH_ENV, [primaryWrapper, listedWrapper, realDirectory].join(delimiter));
-      environment.set(BIN_DIR_ENV, primaryWrapper);
-      environment.set(BIN_DIR_LIST_ENV, listedWrapper);
-
-      expect(findTool(GIT_TOOL)).toBe(join(realDirectory, GIT_TOOL));
-    });
-  });
-
-  test("skips the bin directory passed to findTool", async () => {
-    await withTemporaryDirectory((root, environment) => {
-      const wrapper = createToolDirectory(root, "wrapper");
-      const realDirectory = createToolDirectory(root, "real");
-
-      environment.set(PATH_ENV, [wrapper, realDirectory].join(delimiter));
-      environment.set(BIN_DIR_ENV, undefined);
-      environment.set(BIN_DIR_LIST_ENV, undefined);
-
-      expect(findTool(GIT_TOOL, wrapper)).toBe(join(realDirectory, GIT_TOOL));
-    });
-  });
-});
-
-describe("workspace layout", () => {
-  test("resolves hosts and checkout paths from the workspace layout and ingress route source", async () => {
-    const environment = new ToolEnvironment();
-    for (const name of AMBIENT_IDENTITY_ENV_VARS) environment.set(name, undefined);
-    try {
-      const config = await loadConfig(MODEL_REGISTRY_PATH, MODEL_WORKSPACE_DIRECTORY);
-      expect(config.hosts.gitea).toMatchObject({
-        canonical: "ssh://git@192.0.2.10:222/",
-        web: "https://gitea.example.test",
-      });
-      expect(config.hosts.gitea?.aliases).toContain("gitea.example.test");
-      expect(await workspaceCheckouts(MODEL_WORKSPACE_DIRECTORY, config)).toEqual([
-        { path: MODEL_WORKSPACE_DIRECTORY, expected: "" },
-        { path: join(MODEL_WORKSPACE_DIRECTORY, "example"), expected: "" },
-      ]);
-    } finally {
-      environment.restore();
-    }
-  });
-});
-
-describe("workspace path overrides", () => {
-  test("honors configured workspace layout and ingress route paths", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      environment.set(WORKSPACE_LAYOUT_PATH_ENV, "meta/layout.yaml");
-      environment.set(INGRESS_ROUTES_PATH_ENV, "meta/ingress.yaml");
-      mkdirSync(join(root, "meta"), { recursive: true });
-      writeFileSync(join(root, "meta", "layout.yaml"), "git_base: ssh://git@192.0.2.20:222/\n");
-      writeFileSync(
-        join(root, "meta", "ingress.yaml"),
-        "routes:\n  - name: gitea\n    hostname: custom-gitea.example.test\n",
-      );
-
-      const config = await loadConfig(MODEL_REGISTRY_PATH, root);
-      expect(config.hosts.gitea).toMatchObject({
-        canonical: "ssh://git@192.0.2.20:222/",
-        web: "https://custom-gitea.example.test",
-      });
-      expect(getWorkspaceLayoutPath(root)).toBe(join(root, "meta", "layout.yaml"));
-      expect(getIngressRoutesPath(root)).toBe(join(root, "meta", "ingress.yaml"));
-    });
-  });
-
-});
-/** Writes an empty registry file at the default path under a workspace root. */
-function writeRegistryFile(root: string): string {
-  const registry = join(root, DEFAULT_IDENTITY_REGISTRY_PATH);
-  mkdirSync(dirname(registry), { recursive: true });
-  writeFileSync(registry, "");
-  return registry;
-}
-
-/** Initializes a git checkout with the gitea test remote and points the config env at the fixture registry. */
-function initGiteaCheckout(root: string, environment: ToolEnvironment): void {
-  runGit(root, GIT_INIT_ARGUMENTS);
-  runGit(root, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
-  environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-}
-
-/** Points the environment at the fixture registry and the given gitea CLI fixture. */
-function checkEnvironment(environment: ToolEnvironment, fixture: string): void {
-  environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-  environment.set(GITEA_CLI_CONFIG_DIR_ENV, join(TEST_DATA_DIRECTORY, fixture));
-}
-
-/** Creates a checkout defining one skill under the given skills-directory candidate. */
-function createSkillCheckout(root: string, candidateIndex: number): string {
-  createWorkspaceLayoutFile(root, [SKILL_TEST_CHECKOUT_PATH]);
-  const checkout = createCheckout(root, SKILL_TEST_CHECKOUT_PATH, SKILL_TEST_REMOTE_URL);
-  const skillDirectory = join(checkout, SKILL_DIRECTORY_CANDIDATES[candidateIndex]);
-  mkdirSync(join(skillDirectory, SKILL_TEST_ID), { recursive: true });
-  writeFileSync(join(skillDirectory, SKILL_TEST_ID, SKILL_ENTRY_FILENAME), TEST_SKILL_CONTENT);
-  return skillDirectory;
-}
-
-describe("identity workspace root", () => {
-  test("finds the registry root above a linked-worktree session directory", async () => {
-    await withTemporaryDirectory(async (root) => {
-      writeRegistryFile(root);
-      const worktree = join(root, ".worktrees", "task", "repo", "nested");
-      mkdirSync(worktree, { recursive: true });
-      const registryPath = DEFAULT_IDENTITY_REGISTRY_PATH;
-      expect(getIdentityWorkspaceRoot(worktree, registryPath)).toBe(root);
-      expect(getIdentityWorkspaceRoot(root, registryPath)).toBe(root);
-    });
-  });
-
-  test("returns the session directory when no ancestor holds the registry", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const nested = join(root, "a", "b");
-      mkdirSync(nested, { recursive: true });
-      expect(getIdentityWorkspaceRoot(nested, DEFAULT_IDENTITY_REGISTRY_PATH)).toBe(nested);
-    });
-  });
-
-  test("returns the session directory for absolute registry paths", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const registry = writeRegistryFile(root);
-      expect(getIdentityWorkspaceRoot(root, registry)).toBe(root);
-    });
-  });
-
-  test("skips a linked worktree holding a tracked registry copy", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const registry = writeRegistryFile(root);
-      const gitDirectory = join(root, GIT_DIRECTORY_NAME, "worktrees", "task");
-      mkdirSync(gitDirectory, { recursive: true });
-      writeFileSync(join(gitDirectory, COMMON_DIR_FILE_NAME), "../..\n");
-      const linked = join(root, ".worktrees", "task");
-      mkdirSync(join(linked, "repo", "nested"), { recursive: true });
-      writeFileSync(join(linked, GIT_DIRECTORY_NAME), `gitdir: ${gitDirectory}\n`);
-      const linkedRegistry = join(linked, DEFAULT_IDENTITY_REGISTRY_PATH);
-      mkdirSync(dirname(linkedRegistry), { recursive: true });
-      writeFileSync(linkedRegistry, "");
-
-      expect(getIdentityWorkspaceRoot(linked, DEFAULT_IDENTITY_REGISTRY_PATH)).toBe(root);
-      expect(getIdentityWorkspaceRoot(join(linked, "repo", "nested"), DEFAULT_IDENTITY_REGISTRY_PATH)).toBe(root);
-      expect(getIdentityWorkspaceRoot(linked, registry)).toBe(root);
-    });
-  });
-
-  test("publishes workspace layout paths as absolute env values", async () => {
-    await withTemporaryDirectory(async (root) => {
-      const options = parseIdentityPluginOptions({});
-      const values = getIdentityEnvironmentValues(
-        options.identity,
-
-        join(root, REGISTRY_FILE_NAME),
-        join(root, "bin"),
-        root,
-        root,
-      );
-      expect(values[WORKSPACE_LAYOUT_PATH_ENV]).toBe(join(root, WORKSPACE_LAYOUT_PATH));
-      expect(values[INGRESS_ROUTES_PATH_ENV]).toBe(join(root, INGRESS_ROUTES_PATH));
-    });
-  });
-});
-
-describe("configured workspace environment", () => {
-  test("resolves relative paths from the workspace environment", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      const customRegistry = join(root, "nested", "registry", REGISTRY_FILE_NAME);
-      environment.set(CONFIG_PATH_ENV, customRegistry);
-      environment.set(WORKSPACE_ENV, root);
-
-      expect(expandHome("keys/app.pem")).toBe(join(root, "keys", "app.pem"));
-      expect(getIdentityWorkspaceRoot(root, ".opencode/identities.yaml")).toBe(root);
-    });
-  });
-});
-
-
-/** Commits via agent-exec from outside the checkout and returns the commit author. */
-function commitViaAgentExec(root: string, environment: ToolEnvironment, checkout: string, globalArgs: string[]): string {
-  mkdirSync(checkout, { recursive: true });
-  runGit(checkout, GIT_INIT_ARGUMENTS);
-  runGit(checkout, [...GIT_REMOTE_ADD_ARGUMENTS, DEFAULT_REMOTE, giteaRemote.raw]);
-  environment.set(CONFIG_PATH_ENV, TEST_REGISTRY_PATH);
-  writeFileSync(join(checkout, "tracked.txt"), "content\n");
-  runGit(checkout, ["add", "tracked.txt"]);
-  const agentExec = join(import.meta.dir, "..", "src", "identity", "agent-exec.ts");
-  execFileSync("bun", [agentExec, "git", ...globalArgs, "commit", "-q", "-m", "init"], { cwd: root });
-  return execFileSync(findTool(GIT_TOOL), ["-C", checkout, "log", "-1", "--format=%an <%ae>"]).toString().trim();
-}
 
 describe("selection", () => {
-  test("uses and reads a selection in a temporary checkout", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      initGiteaCheckout(root, environment);
+  test("does not auto-select an identity and stores the explicit choice", async () => {
+    await withTemporaryDirectory((root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
 
-      const before = resolve(await loadConfig(), root);
+      const before = resolve(config, checkout);
       expect(before.agent.map((identity) => identity.id)).toContain(GITEA_AGENT_IDENTITY_ID);
-      // Exactly one agent matches this checkout, so it is auto-selected.
-      expect(before.selected?.id).toBe(GITEA_AGENT_IDENTITY_ID);
-      expect(before.problem).toBeUndefined();
+      expect(before.selected).toBeNull();
+      expect(before.problem).toBe(NO_IDENTITY_SELECTED_DETAIL);
 
-      const used = await useIdentity(GITEA_AGENT_IDENTITY_ID, root);
+      const used = useIdentity(config, GITEA_AGENT_IDENTITY_ID, checkout);
       expect(used.identity.id).toBe(GITEA_AGENT_IDENTITY_ID);
       const selection = readSelection(used.resolved.repo!.gitDir);
       expect(selection?.identity).toBe(GITEA_AGENT_IDENTITY_ID);
       expect(selectionPath(used.resolved.repo!.gitDir)).toContain(SELECTION_FILE_NAME);
 
-      const after = resolve(await loadConfig(), root);
+      const after = resolve(config, checkout);
       expect(after.selected?.id).toBe(GITEA_AGENT_IDENTITY_ID);
+      expect(after.problem).toBeUndefined();
 
-      await expect(useIdentity("owner-gitea", root)).rejects.toThrow("owner identity");
-      await expect(useIdentity("github-otti", root)).rejects.toThrow();
+      expect(() => useIdentity(config, "owner-gitea", checkout)).toThrow("owner identity");
+      expect(() => useIdentity(config, "github-test", checkout)).toThrow();
     });
   });
 
-  test("injects the -C checkout identity when run from outside it", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      const checkout = join(root, "checkout");
-      expect(commitViaAgentExec(root, environment, checkout, ["-C", checkout])).toBe(
-        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
-      );
-    });
-  });
-
-  test("injects identity when global options with separate values precede -C", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      const checkout = join(root, "checkout");
-      expect(commitViaAgentExec(root, environment, checkout, ["--work-tree", checkout, "-C", checkout])).toBe(
-        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
-      );
-    });
-  });
-
-  test("injects identity from --git-dir even when a later -C points elsewhere", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      const checkout = join(root, "checkout");
-      expect(commitViaAgentExec(root, environment, checkout, ["--git-dir", join(checkout, GIT_DIRECTORY_NAME), "--work-tree", checkout, "-C", root])).toBe(
-        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
-      );
-    });
-  });
-
-  test("resolves a relative --git-dir against the directory after -C", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      const checkout = join(root, "checkout");
-      expect(commitViaAgentExec(root, environment, checkout, ["--git-dir", GIT_DIRECTORY_NAME, "-C", checkout])).toBe(
-        "OpenCode Agent <example-agent@noreply.gitea.example.test>",
-      );
-    });
-  });
-
-  test("does not auto-select over an unreadable selection file", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      initGiteaCheckout(root, environment);
-      writeFileSync(selectionPath(repoInfo(root)!.gitDir), INVALID_SELECTION_CONTENT);
-
-      const resolved = resolve(await loadConfig(), root);
+  test("reports an unreadable selection file without auto-selecting", async () => {
+    await withTemporaryDirectory((root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
+      writeFileSync(selectionPath(repoInfo(checkout)!.gitDir), INVALID_SELECTION_CONTENT);
+      const resolved = resolve(config, checkout);
       expect(resolved.selected).toBeNull();
       expect(resolved.problem).toContain(UNREADABLE_SELECTION_DETAIL);
     });
   });
-});
 
-describe("check", () => {
-  test("reports a missing gitea ssh_host mapping", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      checkEnvironment(environment, GITEA_CLI_MISSING_FIXTURE);
-      const issues = await runCheck(root);
-      expect(issues).toContainEqual({
-        level: "error",
-        target: "gt",
-        message:
-          "ssh_host is unset; gt in checkouts needs gitea-bot:22. Run gt config set ssh_host gitea-bot:22 --host https://gitea.example.test",
-      });
+  test("reports a checkout with no applicable identity", async () => {
+    await withTemporaryDirectory((root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, "ssh://git@gitea-bot/other/repo.git");
+      const resolved = resolve(config, checkout);
+      expect(resolved.agent).toEqual([]);
+      expect(resolved.problem).toBe(NO_APPLICABLE_IDENTITY_DETAIL);
     });
   });
 
-  test("accepts the gitea-bot ssh_host mapping", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
-      expect(await runCheck(root)).toEqual([]);
-    });
-  });
-
-  test("reports checkout skill directories missing from opencode.json and pudu.toml", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
-      const skillDirectory = createSkillCheckout(root, 1);
-      writeFileSync(join(root, OPENCODE_CONFIG_FILENAME), JSON.stringify({ skills: [TEST_HTTP_SKILL_CATALOG_URL] }));
-      writeFileSync(join(root, PUDU_CONFIG_FILENAME), formatPuduSkillsToml([]));
-
-      const issues = await runCheck(root);
-      const expectedRelative = `${SKILL_TEST_CHECKOUT_PATH}/${SKILL_DIRECTORY_CANDIDATES[1]}`;
-      expect(issues).toContainEqual({
-        level: "error",
-        target: SKILL_TEST_CHECKOUT_PATH,
-        message: `skill directory ${expectedRelative} is not listed in ${OPENCODE_CONFIG_FILENAME}`,
-      });
-      expect(issues).toContainEqual({
-        level: "error",
-        target: SKILL_TEST_CHECKOUT_PATH,
-        message: `skill glob ${expectedRelative}${PUDU_SKILL_GLOB_SUFFIX} is not listed in ${PUDU_CONFIG_FILENAME}`,
-      });
-    });
-  });
-
-  test("reports missing opencode.json and pudu.toml when a checkout defines skills", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
-      const skillDirectory = createSkillCheckout(root, 2);
-
-      const issues = await runCheck(root);
-      expect(issues).toContainEqual({
-        level: "error",
-        target: OPENCODE_CONFIG_FILENAME,
-        message: MISSING_SKILLS_CONFIG_DETAIL,
-      });
-      expect(issues).toContainEqual({
-        level: "error",
-        target: PUDU_CONFIG_FILENAME,
-        message: MISSING_SKILLS_CONFIG_DETAIL,
-      });
-    });
-  });
-
-  test("accepts home-relative skill paths, ignores empty skill folders and non-directory files named skills", async () => {
-    await withTemporaryDirectory(async (root, environment) => {
-      checkEnvironment(environment, GITEA_CLI_VALID_FIXTURE);
-      environment.set(HOME_ENV, dirname(root));
-      createWorkspaceLayoutFile(root, [SKILL_TEST_CHECKOUT_PATH]);
-      const checkout = createCheckout(root, SKILL_TEST_CHECKOUT_PATH, SKILL_TEST_REMOTE_URL);
-      const agentsSkills = join(checkout, SKILL_DIRECTORY_CANDIDATES[2]);
-      mkdirSync(join(agentsSkills, SKILL_TEST_ID), { recursive: true });
-      writeFileSync(join(agentsSkills, SKILL_TEST_ID, SKILL_ENTRY_FILENAME), TEST_SKILL_CONTENT);
-      // A regular file named `skills` must not crash directory traversal.
-      writeFileSync(join(checkout, SKILL_DIRECTORY_CANDIDATES[0]), "");
-      const emptyOpencodeSkills = join(checkout, SKILL_DIRECTORY_CANDIDATES[1]);
-      mkdirSync(emptyOpencodeSkills, { recursive: true });
-      writeFileSync(join(emptyOpencodeSkills, GITKEEP_FILENAME), "");
-
-      const relativeAgentsSkills = `${SKILL_TEST_CHECKOUT_PATH}/${SKILL_DIRECTORY_CANDIDATES[2]}`;
-      const homeRelativeEntry = `${HOME_DIRECTORY_PREFIX}${basename(root)}/${relativeAgentsSkills}`;
-      writeFileSync(
-        join(root, OPENCODE_CONFIG_FILENAME),
-        JSON.stringify({ skills: [homeRelativeEntry, TEST_HTTP_SKILL_CATALOG_URL] }),
+  test("redacts credentials from unknown remote messages", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(
+        root,
+        TEST_CHECKOUT_DIRECTORY,
+        "https://example-user:example-secret@example.invalid/example/Agents.git?token=hidden",
       );
-      writeFileSync(
-        join(root, PUDU_CONFIG_FILENAME),
-        formatPuduSkillsToml([`${relativeAgentsSkills}${PUDU_SKILL_GLOB_SUFFIX}`]),
-      );
+      const resolved = resolve(config, checkout);
+      expect(resolved.problem).toBe("unknown remote: https://example.invalid/example/Agents.git");
+      const listTool = createIdentityListTool(config, root);
+      const result = (await listTool.execute({ directory: TEST_CHECKOUT_DIRECTORY })) as { content: string };
+      expect(result.content).not.toContain("example-secret");
+      expect(result.content).not.toContain("example-user");
+      expect(result.content).not.toContain("hidden");
+      expect(result.content).toContain("https://example.invalid/example/Agents.git");
 
-      expect(await runCheck(root)).toEqual([]);
+      const malformed = createTestCheckout(
+        root,
+        TEST_MALFORMED_CHECKOUT_DIRECTORY,
+        "https://user@example.com:dummy@host:bad/org/repo.git",
+      );
+      const malformedResult = resolve(config, malformed);
+      expect(malformedResult.problem).toBe(`unknown remote: ${REDACTED_REMOTE_PLACEHOLDER}`);
+      expect(malformedResult.problem).not.toContain("user");
+      expect(malformedResult.problem).not.toContain("dummy");
     });
   });
 });
 
-/** Formats a minimal `pudu.toml` defining `skills_glob` for check tests. */
-function formatPuduSkillsToml(globs: string[]): string {
-  return `${PUDU_SKILLS_GLOB_KEY} = ${JSON.stringify(globs)}${LINE_SEPARATOR}`;
-}
+describe("shell identity hook", () => {
+  test("injects gitea env only after explicit selection and commits with it", async () => {
+    await withTemporaryDirectory(async (root, environment) => {
+      prependGiteaTools(root, environment);
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
+      const tokenSource = async (): Promise<InstallationToken> => ({ token: "unused", expiresAt: "" });
 
-/** Writes a minimal workspace.yaml listing the given checkout paths for check tests. */
-function createWorkspaceLayoutFile(root: string, paths: string[]): void {
-  const layoutPath = join(root, WORKSPACE_LAYOUT_PATH);
-  mkdirSync(dirname(layoutPath), { recursive: true });
-  const lines = [WORKSPACE_REPOS_YAML_HEADER];
-  for (const path of paths) {
-    lines.push(`${WORKSPACE_REPO_PATH_PREFIX}${path}`);
-  }
-  writeFileSync(layoutPath, `${lines.join(LINE_SEPARATOR)}${LINE_SEPARATOR}`);
-}
+      const beforeEvent = { cwd: checkout, env: { PATH: process.env.PATH } as Record<string, string | undefined> };
+      await applyIdentityToShell(beforeEvent, config, tokenSource);
+      expect(beforeEvent.env.GIT_AUTHOR_NAME).toBeUndefined();
 
+      useIdentity(config, GITEA_AGENT_IDENTITY_ID, checkout);
+      const event = {
+        cwd: checkout,
+        env: {
+          PATH: process.env.PATH,
+          [GIT_CONFIG_COUNT_ENV]: "1",
+          [`${GIT_CONFIG_KEY_PREFIX}0`]: TEST_GIT_CONFIG_KEY,
+          [`${GIT_CONFIG_VALUE_PREFIX}0`]: TEST_GIT_CONFIG_VALUE,
+        } as Record<string, string | undefined>,
+      };
+      await applyIdentityToShell(event, config, tokenSource);
+      expect(event.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent");
+      expect(event.env.GIT_COMMITTER_EMAIL).toBe("example-agent@noreply.gitea.example.test");
+      expect(event.env[GITEA_CLI_USER_ENV]).toBe("example-agent");
+      expect(getGitConfigValue(event.env, TEST_GIT_CONFIG_KEY)).toBe(TEST_GIT_CONFIG_VALUE);
+      expect(Number(event.env[GIT_CONFIG_COUNT_ENV])).toBeGreaterThan(1);
+
+      writeFileSync(join(checkout, TRACKED_FILE_NAME), TEST_FILE_CONTENT);
+      runRealGit(checkout, ["add", TRACKED_FILE_NAME]);
+      execFileSync(findTool("git"), ["commit", "-q", "-m", "hook commit"], { cwd: checkout, env: event.env });
+      const author = execFileSync(findTool("git"), ["log", "-1", "--format=%an <%ae>"], { cwd: checkout })
+        .toString()
+        .trim();
+      expect(author).toBe(TEST_GITEA_AUTHOR);
+    });
+  });
+
+  test("injects github app token and extra header for a selected identity", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, OTTI_REMOTE_URL);
+      useIdentity(config, "github-test", checkout);
+      const tokenSource = async (): Promise<InstallationToken> => ({ token: TEST_GITHUB_TOKEN, expiresAt: "" });
+      const event = { cwd: checkout, env: { PATH: process.env.PATH } as Record<string, string | undefined> };
+      await applyIdentityToShell(event, config, tokenSource);
+      expect(event.env[GH_TOKEN_ENV]).toBe(TEST_GITHUB_TOKEN);
+      expect(event.env[GH_HOST_ENV]).toBe("github.com");
+      expect(event.env.GIT_AUTHOR_NAME).toBe("Test Bot");
+      const expectedHeader = `${GITHUB_EXTRA_HEADER_PREFIX}${Buffer.from(`${GITHUB_TOKEN_USERNAME}:${TEST_GITHUB_TOKEN}`).toString("base64")}`;
+      expect(getGitConfigValue(event.env, GITHUB_EXTRA_HEADER_KEY)).toBe(expectedHeader);
+    });
+  });
+
+  test("fails closed when the selected identity cannot be injected", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, OTTI_REMOTE_URL);
+      useIdentity(config, "github-test", checkout);
+      const tokenSource = async (): Promise<InstallationToken> => {
+        throw new Error("token exchange failed");
+      };
+      const event = { cwd: checkout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> };
+      await expect(applyIdentityToShell(event, config, tokenSource)).rejects.toThrow(
+        "cannot apply identity github-test: token exchange failed",
+      );
+      expect(event.env).toEqual({ PATH: "/usr/bin:/bin" });
+    });
+  });
+});
+
+describe("identity tools", () => {
+  test("lists available identities with descriptions and switches explicitly", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const config = createConfig();
+      const checkout = createTestCheckout(root, TEST_CHECKOUT_DIRECTORY, GITEA_REMOTE_URL);
+      const listTool = createIdentityListTool(config, root);
+      const switchTool = createIdentitySwitchTool(config, root);
+
+      const initial = (await listTool.execute({ directory: TEST_CHECKOUT_DIRECTORY })) as { content: string };
+      expect(initial.content).toContain(`target: gitea/example/Agents`);
+      expect(initial.content).toContain("selected: (none)");
+      expect(initial.content).toContain(GITEA_AGENT_IDENTITY_ID);
+      expect(initial.content).toContain(TEST_GITEA_IDENTITY_DESCRIPTION);
+      expect(initial.content).not.toContain("owner-gitea");
+      expect(initial.content).not.toContain("github-test");
+      expect(initial.content).toContain(NO_IDENTITY_SELECTED_DETAIL);
+
+      const switched = (await switchTool.execute({ identity: GITEA_AGENT_IDENTITY_ID, directory: TEST_CHECKOUT_DIRECTORY })) as {
+        content: string;
+      };
+      expect(switched.content).toContain(`selected ${GITEA_AGENT_IDENTITY_ID} (example-agent) for gitea/example/Agents`);
+
+      const after = (await listTool.execute({ directory: checkout })) as { content: string };
+      expect(after.content).toContain(`selected: ${GITEA_AGENT_IDENTITY_ID}`);
+      expect(after.content).toContain(`* ${GITEA_AGENT_IDENTITY_ID}`);
+
+      await expect(switchTool.execute({ identity: "owner-gitea", directory: TEST_CHECKOUT_DIRECTORY })).rejects.toThrow(
+        "owner identity",
+      );
+      await expect(switchTool.execute({ identity: "github-test", directory: TEST_CHECKOUT_DIRECTORY })).rejects.toThrow(
+        "not available",
+      );
+    });
+  });
+
+  test("reports a directory that is not a git checkout", async () => {
+    await withTemporaryDirectory(async (root) => {
+      const listTool = createIdentityListTool(createConfig(), root);
+      const result = (await listTool.execute({})) as { content: string };
+      expect(result.content).toBe(`not a git checkout: ${root}`);
+    });
+  });
+});

@@ -1,3 +1,4 @@
+import { GITEA_CLI_USER_ENV } from "../../constants";
 import { findTool } from "../git";
 import { getCommitIdentityEnv } from "./commit-identity";
 import { LayerError, type Config, type Identity } from "../types";
@@ -7,12 +8,11 @@ export interface ProviderEnv {
   config: [string, string][];
 }
 
+/** Builds commit author, remote rewrite and credential helper entries for a Gitea identity. */
 export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
   const host = config.hosts[identity.host];
   if (!host) throw new LayerError(`identity ${identity.id} names unknown host ${identity.host}`);
-  if (host.model && (!host.canonical || !host.web)) {
-    throw new LayerError(`host ${identity.host} is unresolved; check the workspace model`);
-  }
+  if (!host.gt_user) throw new LayerError(`host ${identity.host} needs gt_user`);
   if (!host.ssh_alias && !host.web) throw new LayerError(`host ${identity.host} needs ssh_alias or web`);
 
   const env = getCommitIdentityEnv(identity);
@@ -36,15 +36,16 @@ export function giteaGitEnv(config: Config, identity: Identity): ProviderEnv {
   return { env, config: entries };
 }
 
+/** Returns the environment that selects the configured gitea CLI account, when one exists. */
 export function giteaToolEnv(config: Config, identity: Identity): ProviderEnv {
   const host = config.hosts[identity.host];
-  if (!host?.gt_user) throw new LayerError(`host ${identity.host} has no gt_user`);
   return {
-    env: { GITEA_CLI_USER: host.gt_user },
+    env: host?.gt_user ? { [GITEA_CLI_USER_ENV]: host.gt_user } : {},
     config: [],
   };
 }
 
+/** Quotes one value for the shell command line of a git credential helper. */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }

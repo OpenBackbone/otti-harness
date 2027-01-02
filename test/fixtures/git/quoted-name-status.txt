@@ -1,4 +1,0 @@
-R100	old.txt	"n\303\252w.txt"
-D	removed.txt
-A	"requirements\303\251.txt"
-A	"ta\tb.txt"

@@ -1,116 +1,67 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
-import { BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, SHELL_CREATE_BEFORE_HOOK, WORKSPACE_ENV } from "../src/constants"
+import { existsSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { SHELL_CREATE_BEFORE_HOOK } from "../src/constants"
 import identityPlugin from "../src/identity/index"
-import { getOptionValue } from "../src/identity/command-line"
 import { createFakeContext } from "./helpers"
+import { TEST_PLUGIN_OPTIONS } from "./constants"
 
-/** Creates a temp workspace holding an identity registry and wrapper binaries. */
-function createIdentityWorkspace(): { workspace: string; opencodeDirectory: string; bin: string } {
-  const workspace = mkdtempSync(join(tmpdir(), "otti-identity-entry-"))
-  const opencodeDirectory = join(workspace, ".opencode")
-  const bin = join(opencodeDirectory, "bin")
-  mkdirSync(bin, { recursive: true })
-  writeFileSync(join(opencodeDirectory, "identities.yaml"), "{}\n")
-  for (const wrapper of ["git", "gh", "gt"]) {
-    writeFileSync(join(bin, wrapper), "#!/bin/sh\n")
-  }
-  return { workspace, opencodeDirectory, bin }
-}
 
-/** Sets up otti-identity against a fixture workspace and returns the fake context. */
-async function setupIdentityInWorkspace(workspace: string): Promise<ReturnType<typeof createFakeContext>> {
-  const fake = createFakeContext({
-    locationDirectory: workspace,
-    rawOptions: {},
-  })
+/** Sets up otti-identity with valid plugin options and returns the fake context. */
+async function setupIdentity(
+  rawOptions: Record<string, unknown> = TEST_PLUGIN_OPTIONS,
+): Promise<ReturnType<typeof createFakeContext>> {
+  const fake = createFakeContext({ rawOptions })
   await identityPlugin.setup(fake.context as never)
   return fake
 }
 
 describe("otti-identity entrypoint", () => {
-  test("registers wrapper PATH and both plugin-root env vars standalone", async () => {
-    const { workspace, bin } = createIdentityWorkspace()
-    try {
-      const fake = await setupIdentityInWorkspace(workspace)
-      const shellHook = fake.hooks[SHELL_CREATE_BEFORE_HOOK]
-      expect(shellHook).toBeDefined()
-      const event: { env: Record<string, string | undefined> } = { env: { PATH: "/usr/bin:/bin" } }
-      await shellHook!(event)
-      expect(event.env.PATH?.startsWith(`${bin}:`)).toBe(true)
-      expect(event.env[IDENTITY_ROOT_ENV]).toBe(event.env[PLUGIN_ROOT_ENV])
-      expect(existsSync(join(event.env[IDENTITY_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
-  })
-
   test("registers the bundled git identity skill", async () => {
-    const { workspace } = createIdentityWorkspace()
-    try {
-      const fake = await setupIdentityInWorkspace(workspace)
-      const skills = fake.skills as Array<{
-        id: string
-        name: string
-        description: string
-        autoinvoke: boolean
-        path: string
-        content: string
-      }>
-      expect(skills.map((skill) => skill.id)).toEqual(["git"])
-      const skill = skills[0]!
-      expect(skill.name).toBe("Git")
-      expect(skill.autoinvoke).toBe(true)
-      expect(skill.description).toContain("Agent git identity selection")
-      expect(existsSync(skill.path)).toBe(true)
-      expect(skill.content).toContain("## Procedures")
-      expect(existsSync(join(dirname(skill.path), "gitea.md"))).toBe(true)
-      expect(existsSync(join(dirname(skill.path), "github.md"))).toBe(true)
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
+    const fake = await setupIdentity()
+    const skills = fake.skills as Array<{
+      id: string
+      name: string
+      description: string
+      autoinvoke: boolean
+      path: string
+      content: string
+    }>
+    expect(skills.map((skill) => skill.id)).toEqual(["git"])
+    const skill = skills[0]!
+    expect(skill.name).toBe("Git")
+    expect(skill.autoinvoke).toBe(true)
+    expect(skill.description).toContain("Agent git identity selection")
+    expect(existsSync(skill.path)).toBe(true)
+    expect(skill.content).toContain("## Procedures")
+    expect(existsSync(join(dirname(skill.path), "gitea.md"))).toBe(true)
+    expect(existsSync(join(dirname(skill.path), "github.md"))).toBe(true)
   })
 
-  test("does not register identity skills when the plugin is disabled", async () => {
-    const { workspace } = createIdentityWorkspace()
+  test("registers the identity list and switch tools", async () => {
+    const fake = await setupIdentity()
+    expect(fake.tools.map((tool) => tool.name)).toEqual(["identity_list", "identity_switch"])
+    for (const tool of fake.tools) {
+      expect(tool.description.length).toBeGreaterThan(0)
+      expect(tool.options).toEqual({ codemode: true })
+    }
+    expect(fake.hooks[SHELL_CREATE_BEFORE_HOOK]).toBeDefined()
+  })
+
+  test("stays inactive when options are invalid", async () => {
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (message?: unknown) => {
+      warnings.push(String(message))
+    }
     try {
-      const fake = createFakeContext({
-        locationDirectory: workspace,
-        rawOptions: { identity: { enabled: false } },
-      })
-      await identityPlugin.setup(fake.context as never)
+      const fake = await setupIdentity({ identity: { enabled: false } })
       expect(fake.skills).toEqual([])
+      expect(fake.tools).toEqual([])
+      expect(fake.hooks[SHELL_CREATE_BEFORE_HOOK]).toBeUndefined()
+      expect(warnings.some((warning) => warning.includes("invalid options"))).toBe(true)
     } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
-  })
-
-  test("extracts workspace option values from CLI arguments", () => {
-    expect(getOptionValue(["check", "--ci", "--workspace", "/tmp/ws"], ["--workspace"])).toBe("/tmp/ws")
-    expect(getOptionValue(["use", "id", "--workspace=/tmp/ws"], ["--workspace"])).toBe("/tmp/ws")
-    expect(getOptionValue(["check", "--workspace", "first", "--workspace", "second"], ["--workspace"])).toBe("first")
-    expect(getOptionValue(["status"], ["--workspace"])).toBeUndefined()
-  })
-
-  test("publishes the identity environment to the process for plugin-spawned commands", async () => {
-    const { workspace, opencodeDirectory, bin } = createIdentityWorkspace()
-    const publishedKeys = [BIN_DIR_ENV, BIN_DIR_LIST_ENV, CONFIG_PATH_ENV, IDENTITY_ROOT_ENV, PLUGIN_ROOT_ENV, WORKSPACE_ENV] as const
-    const previous = new Map(publishedKeys.map((key) => [key, process.env[key]]))
-    try {
-      await setupIdentityInWorkspace(workspace)
-      expect(process.env[CONFIG_PATH_ENV]).toBe(join(opencodeDirectory, "identities.yaml"))
-      expect(process.env[WORKSPACE_ENV]).toBe(workspace)
-      expect(process.env[BIN_DIR_ENV]).toBe(bin)
-      expect(process.env[BIN_DIR_LIST_ENV]?.split(delimiter)).toContain(bin)
-      expect(process.env[IDENTITY_ROOT_ENV]).toBe(process.env[PLUGIN_ROOT_ENV])
-    } finally {
-      for (const [key, value] of previous) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-      rmSync(workspace, { recursive: true, force: true })
+      console.warn = originalWarn
     }
   })
 })

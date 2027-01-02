@@ -1,102 +1,61 @@
 import { describe, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { delimiter, join } from "node:path"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import {
-  BIN_DIR_ENV,
-  BIN_DIR_LIST_ENV,
-  CONFIG_PATH_ENV,
-  INGRESS_ROUTES_PATH_ENV,
-  PLUGIN_ROOT_ENV,
-  WORKSPACE_ENV,
-  WORKSPACE_LAYOUT_PATH_ENV,
-} from "../src/constants"
-import { createBunCommandRunner, registerSharedCommandEnvironment } from "../src/command"
+import { join } from "node:path"
+import { SHELL_CREATE_BEFORE_HOOK } from "../src/constants"
 import identityPlugin from "../src/identity/index"
-import { createIdentityCommandEnvironment } from "../src/identity/runtime"
-import { createFakeContext } from "./helpers"
+import {
+  createFakeContext,
+  createFakeToolDirectory,
+  createTestCheckout,
+  prependPath,
+  ToolEnvironment,
+} from "./helpers"
+import { GITEA_REMOTE_URL, TEMPORARY_DIRECTORY_PREFIX, TEST_PLUGIN_OPTIONS } from "./constants"
 
+/** Runs the otti-identity plugin setup against one fake context. */
 async function setupIdentity(fake: ReturnType<typeof createFakeContext>): Promise<void> {
   await identityPlugin.setup(fake.context as never)
 }
 
+/** Returns one registered fake tool by name. */
+function findTool(fake: ReturnType<typeof createFakeContext>, name: string) {
+  const tool = fake.tools.find((candidate) => candidate.name === name)
+  if (!tool) throw new Error(`missing tool ${name}`)
+  return tool
+}
+
 describe("plugin setup", () => {
-  test("registers identity shell PATH and environment hooks when a registry and wrappers exist", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-plugin-"))
+  test("switching identity injects env into later shell commands only", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), TEMPORARY_DIRECTORY_PREFIX))
+    const environment = new ToolEnvironment()
     try {
-      const opencode = join(workspace, ".opencode")
-      const bin = join(opencode, "bin")
-      mkdirSync(bin, { recursive: true })
-      writeFileSync(join(opencode, "identities.yaml"), "version: 1\nhosts: {}\nidentities: []\n")
-      writeFileSync(join(bin, "agent-identity"), "#!/bin/sh\n")
-      writeFileSync(join(bin, "git"), "#!/bin/sh\n")
-      const fake = createFakeContext({
-        locationDirectory: workspace,
-        rawOptions: {
-          identity: {
-            workspaceLayoutPath: "layout/workspace.yaml",
-            ingressRoutesPath: "layout/routes.yaml",
-          },
-        },
-      })
+      prependPath(environment, createFakeToolDirectory(workspace, "fake-tools", "gt"))
+      const fake = createFakeContext({ rawOptions: TEST_PLUGIN_OPTIONS, locationDirectory: workspace })
       await setupIdentity(fake)
-      const shellEvent: { env: Record<string, string | undefined> } = {
-        env: { PATH: "/usr/bin:/bin" },
-      }
-      await fake.hooks["create.before"]!(shellEvent)
-      expect(shellEvent.env.PATH?.startsWith(`${bin}:`)).toBe(true)
-      expect(shellEvent.env[CONFIG_PATH_ENV]).toBe(join(opencode, "identities.yaml"))
-      expect(shellEvent.env[BIN_DIR_ENV]).toBe(bin)
-      expect(shellEvent.env[BIN_DIR_LIST_ENV]?.split(delimiter)[0]).toBe(bin)
-      expect(shellEvent.env[WORKSPACE_ENV]).toBe(workspace)
-      expect(existsSync(join(shellEvent.env[PLUGIN_ROOT_ENV]!, "src", "identity", "cli.ts"))).toBe(true)
-      expect(shellEvent.env[WORKSPACE_LAYOUT_PATH_ENV]).toBe(join(workspace, "layout/workspace.yaml"))
-      expect(shellEvent.env[INGRESS_ROUTES_PATH_ENV]).toBe(join(workspace, "layout/routes.yaml"))
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
-  })
+      const selectedCheckout = createTestCheckout(workspace, "selected", GITEA_REMOTE_URL)
+      const unselectedCheckout = createTestCheckout(workspace, "unselected", GITEA_REMOTE_URL)
 
-  test("identity command runner executes identity wrappers first on PATH", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-identity-runner-"))
-    try {
-      const bin = join(workspace, ".opencode", "bin")
-      mkdirSync(bin, { recursive: true })
-      const wrapper = join(bin, "git")
-      writeFileSync(wrapper, "#!/bin/sh\necho wrapper-executed\n")
-      chmodSync(wrapper, 0o755)
-      const values = {
-        [CONFIG_PATH_ENV]: join(workspace, ".opencode", "identities.yaml"),
-        [BIN_DIR_ENV]: bin,
-        [WORKSPACE_ENV]: workspace,
-        [PLUGIN_ROOT_ENV]: join(import.meta.dir, ".."),
-        [WORKSPACE_LAYOUT_PATH_ENV]: "workspace.yaml",
-        [INGRESS_ROUTES_PATH_ENV]: "routes.yaml",
-      }
-      const environment = createIdentityCommandEnvironment(values, bin, ["git"])
-      const runner = createBunCommandRunner(environment)
-      const result = await runner("git", ["status"], { cwd: workspace })
-      expect(result.exitCode).toBe(0)
-      expect(result.stdout.trim()).toBe("wrapper-executed")
-    } finally {
-      rmSync(workspace, { recursive: true, force: true })
-    }
-  })
+      const switched = (await findTool(fake, "identity_switch").execute({
+        identity: "gitea-bot",
+        directory: selectedCheckout,
+      })) as { content: string }
+      expect(switched.content).toContain("selected gitea-bot")
 
-  test("shared command environment reaches plugin-spawned commands and explicit overrides win", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "otti-shared-env-"))
-    try {
-      const sharedRoot = join(workspace, "shared")
-      const explicitRoot = join(workspace, "explicit")
-      registerSharedCommandEnvironment({ [PLUGIN_ROOT_ENV]: sharedRoot })
-      const printPluginRoot = `printf %s "$${PLUGIN_ROOT_ENV}"`
-      const shared = await createBunCommandRunner()("sh", ["-c", printPluginRoot])
-      expect(shared.exitCode).toBe(0)
-      expect(shared.stdout).toBe(sharedRoot)
-      const explicit = await createBunCommandRunner({ [PLUGIN_ROOT_ENV]: explicitRoot })("sh", ["-c", printPluginRoot])
-      expect(explicit.exitCode).toBe(0)
-      expect(explicit.stdout).toBe(explicitRoot)
+      const selectedEvent = { cwd: selectedCheckout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> }
+      await fake.hooks[SHELL_CREATE_BEFORE_HOOK]!(selectedEvent)
+      expect(selectedEvent.env.GIT_AUTHOR_NAME).toBe("OpenCode Agent")
+      expect(selectedEvent.env.GIT_COMMITTER_EMAIL).toBe("example-agent@noreply.gitea.example.test")
+      expect(selectedEvent.env.GITEA_CLI_USER).toBe("example-agent")
+      expect(Number(selectedEvent.env.GIT_CONFIG_COUNT)).toBeGreaterThan(0)
+      expect(selectedEvent.env.PATH).toBe("/usr/bin:/bin")
+
+      const unselectedEvent = { cwd: unselectedCheckout, env: { PATH: "/usr/bin:/bin" } as Record<string, string | undefined> }
+      await fake.hooks[SHELL_CREATE_BEFORE_HOOK]!(unselectedEvent)
+      expect(unselectedEvent.env.GIT_AUTHOR_NAME).toBeUndefined()
+      expect(unselectedEvent.env.GIT_CONFIG_COUNT).toBeUndefined()
     } finally {
+      environment.restore()
       rmSync(workspace, { recursive: true, force: true })
     }
   })
